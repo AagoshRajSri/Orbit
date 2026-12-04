@@ -256,7 +256,6 @@ node scripts/smoke-dm.js
 - Node.js **18+** (v22 recommended)
 - MongoDB Atlas or local MongoDB instance
 - Redis Server (local or cloud instance)
-- Cloudinary account (for media storage)
 
 <br />
 

@@ -4,7 +4,6 @@ import NexusSenderKeyDistribution from "../models/nexusSenderKeyDistribution.mod
 import PrekeyBundle from "../models/prekeyBundle.model.js";
 import { getIO, emitToNexus } from "../socket/socket.js";
 import { getRealId, sanitizeForOrbit } from "../lib/obfuscation.js";
-import cloudinary from "../lib/cloudinary.js";
 import { z } from "zod";
 
 const escapeHtml = (str) => {
@@ -24,19 +23,11 @@ const sanitizeUsername = (username) => escapeHtml(String(username || "Unknown"))
 const nexusDataSchema = z.object({
   name: z.string().min(2).max(50).trim().optional(),
   description: z.string().max(500).optional(),
-  avatar: z
-    .string()
-    .regex(
-      /^data:image\/(png|jpeg|jpg|webp);base64,/,
-      "Only explicit PNG, JPEG, or WEBP base64 images are supported",
-    )
-    .optional(),
 });
 
 const nexusMessageSchema = z
   .object({
     text:           z.string().max(2000).nullable().optional(),
-    image:          z.string().max(5000000).nullable().optional(),
     idempotencyKey: z.string().optional(),
     // ── v4: Sender Key encrypted group message ──────────────────────────────
     v:          z.number().int().min(1).max(10).optional(),
@@ -46,8 +37,8 @@ const nexusMessageSchema = z
     sig:        z.string().optional(), // ECDSA signature
   })
   .refine(
-    (data) => data.text || data.image || data.ciphertext,
-    { message: "Message must contain either text, image, or encrypted content" }
+    (data) => data.text || data.ciphertext,
+    { message: "Message must contain either text or encrypted content" }
   );
 
 export const getNexus = async (req, res) => {
@@ -113,7 +104,7 @@ export const createNexus = async (req, res) => {
       });
     }
 
-    const { name, description, avatar } = parsed.data;
+    const { name, description } = parsed.data;
     const creatorId = req.user._id;
 
     if (!name) {
@@ -141,41 +132,12 @@ export const createNexus = async (req, res) => {
         });
     }
 
-    let avatarUrl = "";
-    if (avatar) {
-      try {
-        const uploadResponse = await cloudinary.uploader.upload(avatar, {
-          folder: "orbit_nexuses",
-          transformation: [
-            { width: 400, height: 400, crop: "fill", gravity: "face" },
-            { quality: "auto" },
-            { fetch_format: "auto" }
-          ]
-        });
-        avatarUrl = uploadResponse.secure_url;
-      } catch (uploadError) {
-        console.error(
-          "Cloudinary upload failed in createNexus:",
-          uploadError.message,
-        );
-        return res.status(400).json({
-          message:
-            "Failed to upload avatar. Please try again with a smaller image.",
-          error:
-            process.env.NODE_ENV === "development"
-              ? uploadError.message
-              : undefined,
-        });
-      }
-    }
-
     const newNexus = new Nexus({
       name,
       description,
       joinCode,
       creator: creatorId,
       members: [creatorId],
-      avatar: avatarUrl,
     });
 
     await newNexus.save();
@@ -285,7 +247,7 @@ export const updateNexus = async (req, res) => {
       return res.status(400).json({ message: "Invalid input data", errors: parsed.error.errors });
     }
 
-    const { name, description, avatar } = parsed.data;
+    const { name, description } = parsed.data;
     const nexus = await Nexus.findById(nexusId);
 
     if (!nexus) return res.status(404).json({ message: "Nexus not found" });
@@ -296,18 +258,6 @@ export const updateNexus = async (req, res) => {
 
     if (name) nexus.name = name;
     if (description) nexus.description = description;
-
-    if (avatar) {
-      const uploadResponse = await cloudinary.uploader.upload(avatar, {
-        folder: "orbit_nexuses",
-        transformation: [
-          { width: 400, height: 400, crop: "fill", gravity: "face" },
-          { quality: "auto" },
-          { fetch_format: "auto" }
-        ]
-      });
-      nexus.avatar = uploadResponse.secure_url;
-    }
 
     await nexus.save();
 
@@ -477,13 +427,12 @@ export const sendNexusMessage = async (req, res) => {
       });
     }
 
-    let { text, image, idempotencyKey, v, ciphertext, iv, n, sig } = parsed.data;
+    let { text, idempotencyKey, v, ciphertext, iv, n, sig } = parsed.data;
 
     // SECURITY BOUNDARY: Never accept plaintext alongside ciphertext
     // If a client (or attacker) sends both, force E2EE compliance by stripping plaintext
     if (ciphertext) {
       text = undefined;
-      image = undefined;
     }
 
     // Idempotency check: if we already saved this message, return it immediately
@@ -513,24 +462,10 @@ export const sendNexusMessage = async (req, res) => {
       return res.status(403).json({ message: "Access denied: Not a member of this Nexus" });
     }
 
-    let imageUrl = image;
-    if (image && image.startsWith("data:")) {
-      const uploadResponse = await cloudinary.uploader.upload(image, {
-        folder: "orbit_chats",
-        transformation: [
-          { width: 1200, crop: "limit" },
-          { quality: "auto" },
-          { fetch_format: "auto" }
-        ]
-      });
-      imageUrl = uploadResponse.secure_url;
-    }
-
     const newMessage = new Message({
       senderId,
       nexusId: realNexusId,
       text,
-      image: imageUrl,
       idempotencyKey,
       // v4: Sender Key encrypted group message
       v,

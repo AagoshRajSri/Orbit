@@ -10,7 +10,7 @@
 - `GET /health` in `backend/src/index.js` checks `global.mongoose?.connections`, which is not assigned by `backend/src/lib/db.js`, and uses a static `isRedisAvailable` flag rather than a live ping; in production/container runs without Redis or under standard Mongoose initialization, `/health` can report `mongodb: "disconnected"` / `redis: "disconnected"` regardless of actual state.
 - `/health` is exempted from the production HTTPS redirect by exact `req.path !== "/health"` match so local/Docker container healthchecks receive `200 OK`.
 - Both `/health` dependency checks (real live probes + tests) and production TLS/proxy redirect behavior must be rebuilt cleanly after the strip.
-- Strip Commits 6–9 remain pending (Cloudinary, server contacts/presence/receipts, Starweave/Constellation, and legacy crypto/wire formats/fallbacks).
+- Strip Commits 7–9 remain pending (server contacts/presence/receipts, Starweave/Constellation, and legacy crypto/wire formats/fallbacks).
 
 ## 3. `user.isLocked` Orphaned Readers
 - After removing admin endpoints in Commit 4, **zero writers remain** for `user.isLocked` (`User` schema + `auth.middleware.js` + `lib/utils.js` only read it; `moderationFlags` on `User` also has zero writers).

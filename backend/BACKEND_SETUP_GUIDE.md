@@ -19,7 +19,6 @@ cp .env.example .env
 # - MONGODB_URI: Your MongoDB connection string
 # - JWT_SECRET: Random 32+ character string
 # - CONSTELLATION_PEPPER: Random 32+ character string for pattern hashing
-# - CLOUDINARY_*: Your Cloudinary credentials
 # - FRONTEND_URL: Your frontend URL (usually http://localhost:5173 for dev)
 ```
 
@@ -36,12 +35,6 @@ The server will start on `http://localhost:5001` by default.
 ## Recent Improvements & Fixes
 
 ### Error Handling Enhancements
-
-✅ **Cloudinary Upload Errors**: All image upload operations now have proper error handling with user-friendly messages
-
-- Profile picture uploads
-- Nexus avatar uploads
-- Message image uploads
 
 ✅ **Socket.IO Connection Fallback**: Socket emission failures no longer crash the request - messages are still saved to the database
 
@@ -155,13 +148,6 @@ The server will start on `http://localhost:5001` by default.
 1. Ensure CONSTELLATION_PEPPER is set in .env
 2. Verify the nonce is being consumed properly
 3. Check that edges format is correct: `[{from: "A2", to: "F1"}]`
-
-### Image Upload Failures
-
-1. Verify Cloudinary credentials are correct
-2. Check that images are under 10MB
-3. Supported formats: PNG, JPEG, WEBP, GIF
-4. Check server logs for specific upload errors
 
 ### Socket.IO Issues
 

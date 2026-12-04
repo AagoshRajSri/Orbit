@@ -33,10 +33,6 @@ export function validateEnv(env = process.env) {
     "JWT_SECRET",
     // Constellation is still active until Commit 8
     "CONSTELLATION_PEPPER",
-    // Cloudinary is still active until Commit 6
-    "CLOUDINARY_CLOUD_NAME",
-    "CLOUDINARY_API_KEY",
-    "CLOUDINARY_SECRET_KEY",
   ];
 
   const missing = required.filter(

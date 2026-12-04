@@ -1,6 +1,5 @@
 import Message from "../models/message.model.js";
 import User from "../models/user.model.js";
-import cloudinary from "../lib/cloudinary.js";
 import { getIO, emitToUser } from "../socket/socket.js";
 import { getRealId, sanitizeForOrbit } from "../lib/obfuscation.js";
 import { z } from "zod";
@@ -8,7 +7,6 @@ import { z } from "zod";
 const messageSchema = z
   .object({
     text: z.string().max(2000).nullable().optional(),
-    image: z.string().max(5000000).nullable().optional(),
     idempotencyKey: z.string().optional(),
     // ── v3: Double Ratchet fields ───────────────────────────────────────────────
     v: z.number().int().min(1).max(10).optional(),
@@ -31,8 +29,8 @@ const messageSchema = z
     encryptedKeyForSender: z.string().optional(),
   })
   .refine(
-    (data) => data.text || data.image || data.encryptedContent || data.ciphertext,
-    { message: "Message must contain text, image, or encrypted content" }
+    (data) => data.text || data.encryptedContent || data.ciphertext,
+    { message: "Message must contain text or encrypted content" }
   );
 
 export const getUsersForSidebar = async (req, res) => {
@@ -154,7 +152,7 @@ export const sendMessage = async (req, res) => {
     }
 
     let {
-      text, image, idempotencyKey,
+      text, idempotencyKey,
       // v3: Double Ratchet (flat wire format matching doubleRatchet.js output)
       v, ciphertext, dh, n, pn, x3dh,
       // v2: ECDH-based E2EE
@@ -166,7 +164,6 @@ export const sendMessage = async (req, res) => {
     // SECURITY BOUNDARY: Never accept plaintext alongside ciphertext
     if (ciphertext || encryptedContent || encryptedKeyForReceiver) {
       text = undefined;
-      image = undefined;
     }
 
     const { id: receiverId } = req.params;
@@ -193,45 +190,10 @@ export const sendMessage = async (req, res) => {
       }
     }
 
-    let imageUrl = image;
-    if (image && image.startsWith("data:")) {
-      // Relaxed validation: allow image/ types OR application/octet-stream (encrypted blobs)
-      if (!image.match(/^data:(image\/(jpeg|png|webp)|application\/octet-stream);base64,/)) {
-        return res.status(400).json({ message: "Invalid media type." });
-      }
-
-      try {
-        const isEncrypted = image.startsWith("data:application/octet-stream");
-        const uploadResponse = await cloudinary.uploader.upload(image, {
-          folder: "orbit_chats",
-          // DO NOT transform encrypted blobs! It will corrupt the cipher.
-          ...(isEncrypted ? { resource_type: "raw" } : {
-            transformation: [
-              { width: 1200, crop: "limit" },
-              { quality: "auto" },
-              { fetch_format: "auto" }
-            ]
-          })
-        });
-        imageUrl = uploadResponse.secure_url;
-      } catch (uploadError) {
-        console.error("Cloudinary upload failed:", uploadError.message);
-        return res.status(400).json({
-          message:
-            "Failed to upload image. Please try again with a smaller image.",
-          error:
-            process.env.NODE_ENV === "development"
-              ? uploadError.message
-              : undefined,
-        });
-      }
-    }
-
     const newMessage = new Message({
       senderId,
       receiverId: realReceiverId,
       text,
-      image: imageUrl,
       idempotencyKey,
       // v3: Double Ratchet
       v,
@@ -300,24 +262,6 @@ export const deleteMessage = async (req, res) => {
 
     if (message.senderId.toString() !== userId.toString()) {
       return res.status(403).json({ success: false, error: { code: "FORBIDDEN", message: "Unauthorized" } });
-    }
-
-    // Delete image from Cloudinary if it exists
-    if (message.image) {
-      try {
-        // Extract public_id from secure_url
-        // URL format: .../upload/v12345/orbit_chats/abcde.jpg
-        const parts = message.image.split("/");
-        const folderIndex = parts.indexOf("orbit_chats");
-        if (folderIndex !== -1) {
-          const publicIdWithExt = parts.slice(folderIndex).join("/");
-          const publicId = publicIdWithExt.split(".")[0];
-          await cloudinary.uploader.destroy(publicId);
-          console.info(`[Cloudinary] Deleted asset: ${publicId}`);
-        }
-      } catch (cloudinaryErr) {
-        console.warn("[Cloudinary] Asset deletion failed:", cloudinaryErr.message);
-      }
     }
 
     await Message.findByIdAndDelete(messageId);

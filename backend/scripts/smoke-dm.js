@@ -121,10 +121,6 @@ async function main() {
         STARWEAVE_SECRET: "smoke_test_starweave_secret_32_chars_minimum",
         ALLOW_SIGNUP: "true",
         FRONTEND_URL: "http://127.0.0.1:5173",
-        // Pre-strip validateEnv() placeholders until Cloudinary is stripped:
-        CLOUDINARY_CLOUD_NAME: "smoke_unused",
-        CLOUDINARY_API_KEY: "smoke_unused",
-        CLOUDINARY_SECRET_KEY: "smoke_unused",
       };
 
       serverProc = spawn(process.execPath, ["src/index.js"], {

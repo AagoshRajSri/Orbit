@@ -3,7 +3,6 @@ import { nanoid } from "nanoid";
 import User from "../models/user.model.js";
 import Session from "../models/session.model.js";
 import AuditLog from "../models/auditLog.model.js";
-import cloudinary from "../lib/cloudinary.js";
 import bcrypt from "bcryptjs";
 import crypto from "crypto";
 import { z } from "zod";
@@ -606,7 +605,6 @@ export const logout = async (req, res) => {
 export const updateProfile = async (req, res) => {
   try {
     const updateProfileSchema = z.object({
-      profilePic: z.string().regex(/^data:image\/.+;base64,/, "Only explicit base64 images are supported").optional(),
       username: z.string().min(2, "Username too short").max(50, "Username too long").trim().optional(),
       email: z.string().email("Invalid email").optional(),
       bio: z.string().max(500, "Bio too long").optional(),
@@ -620,30 +618,10 @@ export const updateProfile = async (req, res) => {
       });
     }
 
-    const { profilePic, username, email, bio } = parsed.data;
+    const { username, email, bio } = parsed.data;
     const userId = req.user._id;
 
     const updater = {};
-
-    if (profilePic) {
-      try {
-        const uploadResponse = await cloudinary.uploader.upload(profilePic);
-        updater.profilePic = `${uploadResponse.secure_url}?v=${Date.now()}`;
-      } catch (uploadError) {
-        console.error(
-          "Cloudinary upload failed in updateProfile:",
-          uploadError.message,
-        );
-        return res.status(400).json({
-          message:
-            "Failed to upload profile picture. Please try again with a smaller image.",
-          error:
-            process.env.NODE_ENV === "development"
-              ? uploadError.message
-              : undefined,
-        });
-      }
-    }
 
     if (username) updater.username = username;
     if (email) updater.email = email;

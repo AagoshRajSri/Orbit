@@ -18,9 +18,6 @@ const validBase = {
   MONGODB_URI: "mongodb://127.0.0.1:27017/orbit_smoke",
   JWT_SECRET: "test_jwt_secret_minimum_32_characters_long",
   CONSTELLATION_PEPPER: "test_constellation_pepper_32_chars_minimum",
-  CLOUDINARY_CLOUD_NAME: "test_unused",
-  CLOUDINARY_API_KEY: "test_unused",
-  CLOUDINARY_SECRET_KEY: "test_unused",
   ALLOW_SIGNUP: "true",
 };
 
