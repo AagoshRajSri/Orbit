@@ -5,8 +5,7 @@ import { test, expect } from "@playwright/test";
  *
  * Automates a real browser session validating:
  * 1. Authentication flow (Login session initiation)
- * 2. Feed navigation and optimistic post upvoting
- * 3. Real-time chat navigation and message dispatch verification
+ * 2. Real-time chat navigation and message dispatch verification
  */
 
 test.describe("Orbit Core Production Workflow", () => {
@@ -16,23 +15,6 @@ test.describe("Orbit Core Production Workflow", () => {
     email: "aagosh@orbit.network",
     normalizedHandle: "aagosh",
     profilePic: "",
-  };
-
-  const MOCK_POST = {
-    _id: "6ae62db950e5fdfc90c24acb",
-    title: "Orbit Distributed Engine Stress Test Post",
-    content: "Validating optimistic score mutations and real-time fan-out.",
-    score: 42,
-    upvotes: 42,
-    downvotes: 0,
-    commentCount: 5,
-    userVote: 0,
-    authorId: {
-      _id: "6a0ebfc41f3db12beb14a59f",
-      username: "aagosh",
-      profilePic: "",
-    },
-    createdAt: new Date().toISOString(),
   };
 
   const MOCK_PEER = {
@@ -118,38 +100,6 @@ test.describe("Orbit Core Production Workflow", () => {
       });
     });
 
-    await page.route(/\/api\/feed/, async (route) => {
-      if (route.request().method() === "POST" && route.request().url().includes("/vote")) {
-        await route.fulfill({
-          status: 200,
-          contentType: "application/json",
-          body: JSON.stringify({
-            success: true,
-            data: {
-              postId: MOCK_POST._id,
-              delta: 1,
-              newScore: 43,
-              upvotes: 43,
-              downvotes: 0,
-            },
-          }),
-        });
-      } else {
-        await route.fulfill({
-          status: 200,
-          contentType: "application/json",
-          body: JSON.stringify({
-            success: true,
-            data: {
-              posts: [MOCK_POST],
-              hasMore: false,
-              nextCursor: null,
-            },
-          }),
-        });
-      }
-    });
-
     await page.route(/\/api\/message\/users/, async (route) => {
       await route.fulfill({
         status: 200,
@@ -193,7 +143,7 @@ test.describe("Orbit Core Production Workflow", () => {
     });
   });
 
-  test("Complete user journey: Login -> Feed Upvote -> Chat Message Send", async ({ page }) => {
+  test("Complete user journey: Login -> Chat Message Send", async ({ page }) => {
     // ── STEP 1: AUTHENTICATION ───────────────────────────────────────────────
     await page.goto("/login");
 
@@ -221,32 +171,7 @@ test.describe("Orbit Core Production Workflow", () => {
       localStorage.setItem("orbit-auth-storage", JSON.stringify(mockAuth));
     }, TEST_USER);
 
-    // ── STEP 2: FEED NAVIGATION & UPVOTING ────────────────────────────────────
-    await page.goto("/feed");
-    await page.waitForLoadState("domcontentloaded");
-
-    // Locate the Upvote button and score badge
-    const upvoteButton = page.locator("button[aria-label='Upvote']").first();
-    await expect(upvoteButton).toBeVisible({ timeout: 10000 });
-
-    const scoreBadge = page.locator(".tabular-nums").first();
-    await expect(scoreBadge).toBeVisible();
-    const initialScoreText = (await scoreBadge.textContent())?.trim() || "+42";
-
-    // Click the Upvote button
-    await upvoteButton.click();
-
-    // ── STEP 3: VERIFY OPTIMISTIC SCORE UI UPDATE ────────────────────────────
-    await expect(async () => {
-      const hasActiveClass = await upvoteButton.evaluate((el) =>
-        el.className.includes("text-orange-400") || el.className.includes("bg-orange-500")
-      );
-      const currentScoreText = (await scoreBadge.textContent())?.trim();
-      const scoreChanged = currentScoreText !== initialScoreText || currentScoreText.includes("43");
-      expect(hasActiveClass || scoreChanged).toBeTruthy();
-    }).toPass({ timeout: 5000 });
-
-    // ── STEP 4: CHAT NAVIGATION & MESSAGE DISPATCH ───────────────────────────
+    // ── STEP 2: CHAT NAVIGATION & MESSAGE DISPATCH ───────────────────────────
     await page.goto("/");
     await page.waitForLoadState("domcontentloaded");
 

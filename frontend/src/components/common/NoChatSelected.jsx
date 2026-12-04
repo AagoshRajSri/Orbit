@@ -1,7 +1,7 @@
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Bell, Zap, MessageCircle, Settings, Gamepad2, Lock,
-  Hash, ChevronRight, Plus, UserPlus, Flame
+  Hash, ChevronRight, Plus, UserPlus
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import React, { memo, useMemo, useState, useEffect, useRef, useCallback } from "react";
@@ -329,14 +329,6 @@ const NoChatSelected = () => {
   };
 
   const infoBoxes = useMemo(() => [
-    {
-      id: 2,
-      icon: Flame,
-      title: "Community Feed",
-      description: "Explore discussions, nested threads, and realtime votes.",
-      action: () => navigate("/feed"),
-      colors: { gamer: "#ff4500", pastel: "rgba(255,107,74,0.2)", default: "#e05338" }
-    },
     {
       id: 3,
       icon: UserPlus,

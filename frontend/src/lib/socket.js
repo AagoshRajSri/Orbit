@@ -30,7 +30,7 @@ const createSocketProxy = () => {
 };
 
 const isPublicRoute = () => {
-  return ["/feed", "/posts", "/login", "/signup", "/verify-email"].some(
+  return ["/login", "/signup", "/verify-email"].some(
     (p) => window.location.pathname.startsWith(p)
   );
 };

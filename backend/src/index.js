@@ -30,17 +30,12 @@ import prekeyRoutes from "./routes/prekey.route.js";
 import deviceRoutes from "./routes/device.route.js";
 import keyVaultRoutes from "./routes/keyVault.route.js";
 import contactsRoutes from "./routes/contacts.route.js";
-import feedRoutes from "./routes/feed.route.js";
-import { setupGraphQL } from "./graphql/index.js";
 import { connectDB } from "./lib/db.js";
 import { initializeConfig } from "./lib/config.init.js";
 import { initializeSocketIO } from "./socket/socket.js";
 import "./services/insights.service.js"; // Initialize rule engine on startup
-import { registerFeedEvents } from "./socket/feed-events.js";
 import { pubClient, subClient, connectRedis, isRedisAvailable } from "./lib/redis.js";
 import { createAdapter } from "@socket.io/redis-adapter";
-import { loadVoteScripts } from "./services/vote.service.js";
-import { startVoteWorker } from "./services/voteWorker.service.js";
 import dotenv from "dotenv";
 
 dotenv.config();
@@ -218,10 +213,6 @@ app.use("/api/config", configRoutes);
 app.use("/api/prekeys", prekeyRoutes);
 app.use("/api/devices", deviceRoutes);
 app.use("/api/keyvault", keyVaultRoutes);
-app.use("/api/feed", feedRoutes);
-
-// ── GraphQL API Layer ─────────────────────────────────────────────────────────
-await setupGraphQL(app);
 
 app.get("/", (req, res) => {
   res.json({ message: "Orbit API is running", version: "1.0.0", security: "zero-trust-v3" });
@@ -304,19 +295,10 @@ async function initApp() {
   if (isRedisAvailable) {
     io.adapter(createAdapter(pubClient, subClient));
     console.log("[Socket.IO] Redis adapter attached.");
-    // Preload Lua vote scripts into Redis script cache
-    await loadVoteScripts();
-    // Start background vote persistence worker only on worker 0/primary
-    const isPrimaryWorker = !process.env.pm_id || process.env.pm_id === "0" || process.env.NODE_APP_INSTANCE === "0" || cluster.worker?.id === 1;
-    if (isPrimaryWorker) {
-      startVoteWorker();
-    }
   } else {
     console.log("[Socket.IO] Using default in-memory adapter (single-node).");
   }
   initializeSocketIO(io);
-  // Register feed socket events (additive — does not touch existing handlers)
-  registerFeedEvents(io);
   global.io = io;
 }
 

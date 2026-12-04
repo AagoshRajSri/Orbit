@@ -27,7 +27,6 @@ dist/
 build/
 frontend/dist/
 backend/dist/
-.next/
 out/
 .vercel
 .render

@@ -68,7 +68,6 @@ const AUTH_ENDPOINTS = [
   "/auth/logout",
   "/starweave/login",
   "/starweave/enroll",
-  "/feed",
 ];
 
 axiosInstance.interceptors.response.use(
@@ -140,7 +139,7 @@ axiosInstance.interceptors.response.use(
           localStorage.removeItem("orbit-auth-storage");
         } catch (_) {}
         
-        const isPublicPage = ["/feed", "/posts", "/login", "/signup", "/verify-email"].some(
+        const isPublicPage = ["/login", "/signup", "/verify-email"].some(
           (p) => window.location.pathname.startsWith(p)
         );
         if (!isPublicPage && window.location.pathname !== "/login") {

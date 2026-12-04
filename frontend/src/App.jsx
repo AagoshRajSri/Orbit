@@ -11,7 +11,6 @@ const LoginPage = lazy(() => import("./pages/LoginPage"));
 const ForgotPasswordPage = lazy(() => import("./pages/ForgotPasswordPage"));
 const SettingsPage = lazy(() => import("./pages/SettingsPage"));
 const ProfilePage = lazy(() => import("./pages/ProfilePage"));
-const FeedPage = lazy(() => import("./pages/FeedPage"));
 const TetherApproval = lazy(() => import("./pages/TetherApproval"));
 
 const VerifyEmailPage = lazy(() => import("./pages/VerifyEmailPage"));
@@ -793,12 +792,6 @@ const AppContent = () => {
                           ) : (
                             <Navigate to="/login" />
                           )
-                        }
-                      />
-                      <Route
-                        path="/feed"
-                        element={
-                          authUser ? <FeedPage /> : isCheckingAuth ? <div className="flex-1 auth-loading-placeholder" /> : <Navigate to="/login" />
                         }
                       />
                       <Route
