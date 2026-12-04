@@ -165,8 +165,6 @@ app.get("/health", async (req, res) => {
 
 ## 5. Rollout & Zero-Downtime Deployment Checklist
 
-1. [ ] Build frontend production bundle: `npm run build` in `frontend/`.
-2. [ ] Validate tests: `npm run test` and `npx playwright test`.
-3. [ ] Verify backend database migrations and indexes (`strict-orbit-verify.js`).
-4. [ ] Trigger zero-downtime rolling reload: `pm2 reload orbit-cluster`.
-5. [ ] Execute curl to `GET /health` to assert `"status": "ok"` and `"services.mongodb": "connected"`.
+1. [ ] Verify backend syntax checks (`node --check`) and golden-path smoke check (`backend/scripts/smoke-dm.js`).
+2. [ ] Trigger zero-downtime rolling reload: `pm2 reload orbit-cluster`.
+3. [ ] Execute curl to `GET /health` to assert `"status": "ok"`.

@@ -87,7 +87,7 @@ app.set("trust proxy", 1);
 // ── Enforce HTTPS in Production ──────────────────────────────────────────────
 if (process.env.NODE_ENV === "production") {
   app.use((req, res, next) => {
-    if (req.header("x-forwarded-proto") !== "https") {
+    if (req.path !== "/health" && req.header("x-forwarded-proto") !== "https") {
       res.redirect(`https://${req.header("host")}${req.url}`);
     } else {
       next();
@@ -232,22 +232,6 @@ app.get("/health", async (req, res) => {
     responseTime: Date.now() - startTime,
   });
 });
-
-// ── Static Files (Production) ────────────────────────────────────────────────
-if (process.env.NODE_ENV === "production") {
-  const publicPath = "public";
-  app.use(express.static(publicPath));
-
-  // Catch-all for SPA: serve index.html for non-API routes if it exists
-  app.get(/^(?!\/api).*/, (req, res, next) => {
-    res.sendFile("index.html", { root: publicPath }, (err) => {
-      if (err) {
-        // If file not found, fall back to 404 handler
-        next();
-      }
-    });
-  });
-}
 
 app.use((req, res) => {
   res.status(404).json({ message: "Route not found" });

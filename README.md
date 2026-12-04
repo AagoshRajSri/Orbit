@@ -18,7 +18,7 @@
 <br />
 
 > **Orbit is undergoing transformation into a blind-relay, end-to-end encrypted messenger.**  
-> Currently built on Express, Socket.IO, Redis, and WebCrypto (X3DH + Double Ratchet). *(Social feed, GraphQL, Spotify, and Next.js SSR have been removed.)*
+> Currently backend-only (`backend/`) while the legacy `frontend/` client has been removed ahead of the `packages/core` and strict TypeScript redesign. *(Archived reference client crypto lives in [`learning/legacy-client-crypto/`](learning/legacy-client-crypto/README.md).)*
 
 <br />
 
@@ -55,31 +55,6 @@ Most social platforms store your passwords in plain text or basic hashes and deg
 | 🌐 | **Nexus Groups** | Private community spaces with join codes, E2EE sender keys, and role-based access control. |
 | 🛡️ | **Zero-Trust Security** | Hardware device binding, instant session revocation, CSRF double-submit cookies, HPP, and automated IP threat tarpitting. |
 | 🎨 | **6 Immersive Themes** | Amoled, Dark Cyberpunk, Pastel, Light, Gamer, Retro — with ambient audio crossfading. |
-
-<br />
-
----
-
-<br />
-
-## 🚀 Frontend Performance & UI Reliability
-
-To ensure a consumer-grade user experience, the React/Vite client implements aggressive code-splitting via `React.lazy()` and `<Suspense>`, isolating heavy renders (like 3D Canvas and Emoji engines) from the critical render path.
-
-<br />
-
-**Core Web Vitals (Lighthouse CI - 5 Run Median)**
-
-| Metric | Measured Result | Optimization Strategy |
-| :--- | :--- | :--- |
-| **First Contentful Paint (FCP)** | **974.4 ms** | Critical CSS and JS extraction. |
-| **Total Blocking Time (TBT)** | **0.0 ms** | Zero main-thread CPU blocking due to asynchronous chunking. |
-| **Cumulative Layout Shift (CLS)** | **0.0002** | Strict CSS grid constraints and absolute-positioned skeleton loaders. |
-
-<br />
-
-**Deterministic E2E Testing (Playwright)**  
-The frontend state machine and optimistic UI mutations are strictly validated via concurrent headless browser testing. The critical path (Auth → Virtualized Feed → Optimistic Upvote → Real-time Chat Dispatch) executes with a **0.00% flake rate** under 4-worker concurrent load across 10 continuous repetitions.
 
 <br />
 
@@ -191,40 +166,19 @@ Under high concurrency, re-verifying active user sessions and system configs aga
 
 ```mermaid
 graph TD
-    Client["⬡ React + Vite Client\n(Zustand · Socket.IO · WebCrypto)"]
-    Gateway["⬡ Clustered Gateway\n(16 Cores · Helmet · Rate-Limit · HPP)"]
-    Auth["⬡ Auth & Session Middleware\n(JWT · In-Memory 30s Cache · Zero-Trust)"]
-    FeedCtrl["⬡ Feed & Thread Controller\n(Cursor Pagination · Redis Pipeline)"]
-    VoteEngine["⬡ Redis Lua Voting Engine\n(Single Round-Trip · ZSET Ranks)"]
-    Socket["⬡ Socket.IO Server\n(Coalescing Accumulator · Redis Adapter)"]
-    Mongo["⬡ MongoDB Atlas\n(Materialized Paths · Pool: 200)"]
-    Redis["⬡ Redis State Store\n(Lua Cache · Presence · Dirty Queue)"]
-    Worker["⬡ Background Vote Worker\n(Micro-Batched MongoDB Flush)"]
+    Client["⬡ Future TS Client / CLI\n(packages/core · Blind-Relay Protocol)"]
+    Gateway["⬡ Clustered Gateway\n(Helmet · Rate-Limit · HPP)"]
+    Auth["⬡ Auth & Session Middleware\n(JWT · Zero-Trust)"]
+    Socket["⬡ Socket.IO Server\n(Redis Adapter)"]
 
     Client -->|HTTP Authorization| Gateway
     Client <-->|WebSocket bi-directional| Socket
     Gateway --> Auth
-    Auth --> FeedCtrl
-    FeedCtrl -->|Compound Index Query| Mongo
-    FeedCtrl -->|Batch Stats Pipeline| Redis
-    FeedCtrl --> VoteEngine
-    VoteEngine -->|Atomic Lua Eval| Redis
-    Redis -->|Pub/Sub Event| Socket
-    Socket -->|Coalesced Metrics Sync| Client
-    Redis -.->|Dirty Set| Worker
-    Worker -.->|Bulk Write| Mongo
 ```
 
 <br />
 
 ### Technology Stack
-
-#### Frontend Application
-- **Runtime & Build:** React 18, Vite, React Router v6
-- **State Architecture:** Zustand with atomic selector pattern
-- **Realtime Networking:** Socket.IO Client v4
-- **Local Cryptography:** Web Crypto API, IndexedDB secure key store
-- **Styling & Assets:** Vanilla CSS custom design tokens, Lucide icons, Canvas API
 
 #### Backend Infrastructure
 - **Runtime:** Node.js v22 (ESM) with native multi-core `cluster`
@@ -320,14 +274,10 @@ cp .env.example .env       # Provide your MongoDB, JWT, and Redis credentials
 
 # 3. Start Multi-Core Clustered Backend
 npm run cluster            # Spawns cluster across all CPU cores on :5001
-
-# 4. Start the Vite Single-Page Client
-cd ../frontend
-npm install
-npm run dev                # Starts Vite dev server on :5173
 ```
 
-- Vite SPA Client: [http://localhost:5173](http://localhost:5173)
+- Backend API & Socket.IO Server: [http://localhost:5001](http://localhost:5001)
+- No standalone client is currently shipped on this branch (see [KNOWN_ISSUES.md](KNOWN_ISSUES.md)).
 
 <br />
 
