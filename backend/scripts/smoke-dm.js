@@ -1,23 +1,43 @@
 /**
  * Golden-path smoke test: signup -> login -> send DM -> receive (Socket.IO + HTTP fetch)
  *
- * Requires a running Orbit backend (or spawns one against local MongoDB + Redis).
+ * Forces local MongoDB (mongodb://127.0.0.1:27017/orbit_smoke) and
+ * local Redis (redis://127.0.0.1:6379), ignoring backend/.env.
+ * Aborts immediately if any URI references mongodb+srv or mongodb.net.
  *
  * Usage (from backend/):
- *   ORBIT_URL=http://127.0.0.1:5001 node scripts/smoke-dm.js
- *
- * Or let the script spawn src/index.js against local MongoDB + Redis:
- *   MONGODB_URI=mongodb://127.0.0.1:27017/orbit_smoke \
- *   REDIS_URL=redis://127.0.0.1:6379 \
- *   JWT_SECRET=smoke_test_jwt_secret_minimum_32_characters_long \
- *   node scripts/smoke-dm.js --spawn
+ *   node scripts/smoke-dm.js
+ *   ORBIT_URL=http://127.0.0.1:5001 node scripts/smoke-dm.js --no-spawn
  */
 
 import { io } from "socket.io-client";
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
+import os from "node:os";
 
-const SPAWN_SERVER = process.argv.includes("--spawn");
+const LOCAL_MONGO_URI = "mongodb://127.0.0.1:27017/orbit_smoke";
+const LOCAL_REDIS_URL = "redis://127.0.0.1:6379";
+
+// Guardrail: abort if any caller-supplied URI points at Atlas / remote mongodb.net
+for (const key of ["MONGODB_URI", "DB_URI", "ORBIT_URL", "REDIS_URL"]) {
+  const val = process.env[key];
+  if (val && (/mongodb\+srv/i.test(val) || /mongodb\.net/i.test(val))) {
+    console.error(`ABORTING: ${key} contains forbidden remote MongoDB host/scheme.`);
+    process.exit(2);
+  }
+}
+
+// Force local Mongo/Redis and ignore backend/.env
+process.env.MONGODB_URI = LOCAL_MONGO_URI;
+process.env.DB_URI = LOCAL_MONGO_URI;
+process.env.REDIS_URL = LOCAL_REDIS_URL;
+
+if (/mongodb\+srv/i.test(LOCAL_MONGO_URI) || /mongodb\.net/i.test(LOCAL_MONGO_URI)) {
+  console.error("ABORTING: Invalid MongoDB URI.");
+  process.exit(2);
+}
+
+const SPAWN_SERVER = !process.argv.includes("--no-spawn");
 const PORT = process.env.SMOKE_PORT || "5099";
 const BASE_URL = (process.env.ORBIT_URL || `http://127.0.0.1:${SPAWN_SERVER ? PORT : (process.env.PORT || "5001")}`).replace(/\/$/, "");
 
@@ -27,7 +47,7 @@ function assert(cond, msg) {
   }
 }
 
-async function waitForHealth(url, timeoutMs = 20_000) {
+async function waitForHealth(url, timeoutMs = 25_000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
@@ -83,26 +103,46 @@ async function main() {
 
   try {
     if (SPAWN_SERVER) {
-      if (!process.env.MONGODB_URI && !process.env.DB_URI) {
-        throw new Error("MONGODB_URI (or DB_URI) is required with --spawn");
-      }
+      const childEnv = {
+        PATH: process.env.PATH,
+        SYSTEMROOT: process.env.SYSTEMROOT,
+        TEMP: process.env.TEMP,
+        TMP: process.env.TMP,
+        NODE_ENV: "development",
+        PORT,
+        DOTENV_CONFIG_PATH: os.devNull,
+        MONGODB_URI: LOCAL_MONGO_URI,
+        DB_URI: LOCAL_MONGO_URI,
+        REDIS_URL: LOCAL_REDIS_URL,
+        JWT_SECRET: "smoke_test_jwt_secret_minimum_32_characters_long",
+        OBFUSCATION_SECRET: "smoke_test_obfuscation_secret_32_chars_minimum",
+        TOKEN_ENCRYPTION_SECRET: "smoke_test_token_enc_secret_32_chars_minimum",
+        CONSTELLATION_PEPPER: "smoke_test_constellation_pepper_32_chars_min",
+        STARWEAVE_SECRET: "smoke_test_starweave_secret_32_chars_minimum",
+        FRONTEND_URL: "http://127.0.0.1:5173",
+        // Pre-strip validateEnv() placeholders until Cloudinary is stripped:
+        CLOUDINARY_CLOUD_NAME: "smoke_unused",
+        CLOUDINARY_API_KEY: "smoke_unused",
+        CLOUDINARY_SECRET_KEY: "smoke_unused",
+      };
+
       serverProc = spawn(process.execPath, ["src/index.js"], {
-        env: {
-          ...process.env,
-          NODE_ENV: "development",
-          PORT,
-          // Keep pre-strip validateEnv() satisfied until Cloudinary is removed in Step 4:
-          CLOUDINARY_CLOUD_NAME: process.env.CLOUDINARY_CLOUD_NAME || "smoke_unused",
-          CLOUDINARY_API_KEY: process.env.CLOUDINARY_API_KEY || "smoke_unused",
-          CLOUDINARY_SECRET_KEY: process.env.CLOUDINARY_SECRET_KEY || "smoke_unused",
-        },
+        env: childEnv,
         stdio: ["ignore", "pipe", "pipe"],
+      });
+      serverProc.stdout.on("data", (d) => {
+        const line = d.toString();
+        if (line.includes("MongoDB") || line.includes("Redis") || line.includes("Server is running")) {
+          process.stdout.write(`[server] ${line}`);
+        }
       });
       serverProc.stderr.on("data", (d) => process.stderr.write(`[server] ${d}`));
     }
 
     const health = await waitForHealth(BASE_URL);
     console.log("[smoke] /health OK:", JSON.stringify(health.services));
+    assert(health.services?.mongodb === "connected", `Expected mongodb connected, got ${health.services?.mongodb}`);
+    assert(health.services?.redis === "connected", `Expected redis connected, got ${health.services?.redis}`);
 
     const suffix = crypto.randomBytes(3).toString("hex");
     const password = `SmokeTest!${suffix}9`;
@@ -131,12 +171,12 @@ async function main() {
     const inA = await jsonPost("/api/auth/login", { email: userA.email, password });
     assert(inA.status === 200 && inA.data?.data?.authToken, `Login A failed: ${inA.status}`);
     const tokenA = inA.data.data.authToken;
-    const idA = inA.data.data.id;
 
     const inB = await jsonPost("/api/auth/login", { email: userB.email, password });
     assert(inB.status === 200 && inB.data?.data?.authToken, `Login B failed: ${inB.status}`);
     const tokenB = inB.data.data.authToken;
     const idB = inB.data.data.id;
+    const idA = inA.data.data.id;
     console.log("[smoke] 2/4 Login passed for Alice and Bob");
 
     // 3. Connect Bob's Socket.IO client & listen for newMessage
@@ -197,7 +237,7 @@ async function main() {
     for (const acc of createdAccounts) {
       await deleteAccount(acc.token, acc.password).catch(() => {});
     }
-    if (serverProc) {
+    if (serverProc && !serverProc.killed) {
       serverProc.kill("SIGTERM");
     }
   }
