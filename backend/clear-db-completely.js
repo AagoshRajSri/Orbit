@@ -5,8 +5,6 @@ import Message from "./src/models/message.model.js";
 import Session from "./src/models/session.model.js";
 import PrekeyBundle from "./src/models/prekeyBundle.model.js";
 import DeviceRegistry from "./src/models/deviceRegistry.model.js";
-import NexusSenderKeyDistribution from "./src/models/nexusSenderKeyDistribution.model.js";
-import Nexus from "./src/models/nexus.model.js";
 import KeyVault from "./src/models/keyVault.model.js";
 import SyncManifest from "./src/models/syncManifest.model.js";
 
@@ -21,11 +19,7 @@ const main = async () => {
     const msgResult = await Message.deleteMany({});
     console.log(`Successfully deleted ${msgResult.deletedCount} message(s) from database.`);
 
-    // 2. Delete all E2EE sender key distributions
-    const keyResult = await NexusSenderKeyDistribution.deleteMany({});
-    console.log(`Successfully deleted ${keyResult.deletedCount} E2EE sender key distribution(s) from database.`);
-
-    // 3. Delete all prekey bundles
+    // 2. Delete all prekey bundles
     const prekeyResult = await PrekeyBundle.deleteMany({});
     console.log(`Successfully deleted ${prekeyResult.deletedCount} prekey bundle(s) from database.`);
 
@@ -37,15 +31,11 @@ const main = async () => {
     const sessionResult = await Session.deleteMany({});
     console.log(`Successfully deleted ${sessionResult.deletedCount} session(s) from database.`);
 
-    // 7. Delete all users
+    // 5. Delete all users
     const userResult = await User.deleteMany({});
     console.log(`Successfully deleted ${userResult.deletedCount} user(s) from database.`);
 
-    // 8. Delete all group nexuses (to prevent membership and E2E key discrepancies)
-    const nexusResult = await Nexus.deleteMany({});
-    console.log(`Successfully deleted ${nexusResult.deletedCount} nexus group(s) from database.`);
-
-    // 9. Delete all E2EE key vaults
+    // 6. Delete all E2EE key vaults
     const vaultResult = await KeyVault.deleteMany({});
     console.log(`Successfully deleted ${vaultResult.deletedCount} KeyVault(s) from database.`);
 

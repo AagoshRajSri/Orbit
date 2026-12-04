@@ -1,6 +1,6 @@
 /**
  * reset_db.js
- * Wipes users, sessions, nexuses, and messages so you can test fresh.
+ * Wipes users, sessions, and messages so you can test fresh.
  */
 import mongoose from 'mongoose';
 import dotenv from 'dotenv';
@@ -15,7 +15,7 @@ console.log('✓ Connected to MongoDB');
 
 const db = mongoose.connection.db;
 
-const COLLECTIONS = ['users', 'sessions', 'nexuses', 'messages', 'nexusmessages'];
+const COLLECTIONS = ['users', 'sessions', 'messages'];
 
 for (const col of COLLECTIONS) {
   const result = await db.collection(col).deleteMany({});

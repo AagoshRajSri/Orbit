@@ -1,12 +1,13 @@
 /**
- * Strict wire-format validation tests (Commit 9):
- *  1. Unit tests against exported DM messageSchema (v3 strict) & Nexus nexusMessageSchema (v4 strict).
+ * Strict wire-format validation tests (post Nexus seal, strip-complete-2):
+ *  1. Unit tests against exported DM messageSchema (v3 strict), Prekey, Device, and KeyVault Zod schemas.
  *  2. HTTP integration tests against a spawned local server verifying:
  *     - Plaintext payloads (text / image) rejected with 400
- *     - Legacy versions (v1 RSA-OAEP, v2 ECDH, missing/unknown v) rejected with 400
+ *     - Legacy versions (v1 RSA-OAEP, v2 ECDH, v4 Nexus, missing/unknown v) rejected with 400
  *     - Unknown fields rejected with 400
  *     - Mixed plaintext + ciphertext rejected with 400 (NOT silently stripped)
- *     - Valid v3 DM payload accepted (201) and Nexus plaintext/unknown rejected (400)
+ *     - Over-cap fields rejected with 400
+ *     - Valid v3 DM payload accepted (201)
  *
  * Forces local MongoDB/Redis (127.0.0.1) and ignores backend/.env.
  *
@@ -19,7 +20,6 @@ import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import os from "node:os";
 import { messageSchema } from "../src/controllers/message.controller.js";
-import { nexusMessageSchema } from "../src/controllers/nexus.controller.js";
 import { publishBundleSchema } from "../src/controllers/prekey.controller.js";
 import { registerDeviceSchema } from "../src/controllers/device.controller.js";
 import { upsertVaultSchema } from "../src/controllers/keyVault.controller.js";
@@ -49,18 +49,8 @@ const validV3 = {
   },
 };
 
-const validV4 = {
-  v: 4,
-  ciphertext: Buffer.from("encrypted-nexus-payload").toString("base64"),
-  iv: Buffer.from("123456789012").toString("base64"),
-  n: 1,
-  sig: Buffer.from("ecdsa-sig").toString("base64"),
-};
-
 function runSchemaUnitTests() {
-  // Valid envelopes
   assert.equal(messageSchema.safeParse(validV3).success, true, "Valid v3 DM envelope must pass");
-  assert.equal(nexusMessageSchema.safeParse(validV4).success, true, "Valid v4 Nexus envelope must pass");
 
   // 1. Plaintext payloads rejected
   for (const payload of [
@@ -69,12 +59,10 @@ function runSchemaUnitTests() {
     { text: "hello", image: "data:image/png;base64,AAA" },
   ]) {
     assert.equal(messageSchema.safeParse(payload).success, false, `DM plaintext rejected: ${JSON.stringify(payload)}`);
-    assert.equal(nexusMessageSchema.safeParse(payload).success, false, `Nexus plaintext rejected: ${JSON.stringify(payload)}`);
   }
 
-  // 2. Legacy / unknown versions rejected
+  // 2. Legacy / unknown / sealed v4 versions rejected
   for (const payload of [
-    // v1 RSA-OAEP
     {
       v: 1,
       encryptedContent: "abc",
@@ -82,7 +70,6 @@ function runSchemaUnitTests() {
       encryptedKeyForSender: "k2",
       iv: "iv",
     },
-    // v2 ECDH
     {
       v: 2,
       ephemeralPublicKey: "eph",
@@ -90,7 +77,6 @@ function runSchemaUnitTests() {
       aad: "aad",
       iv: "iv",
     },
-    // Missing v
     {
       ciphertext: validV3.ciphertext,
       dh: validV3.dh,
@@ -98,20 +84,10 @@ function runSchemaUnitTests() {
       pn: 0,
       iv: validV3.iv,
     },
-    // Wrong version on DM (v4 instead of v3)
     { ...validV3, v: 4 },
-    // Unknown version
     { ...validV3, v: 99 },
   ]) {
     assert.equal(messageSchema.safeParse(payload).success, false, `DM legacy/bad version rejected: v=${payload.v}`);
-  }
-
-  for (const payload of [
-    { ...validV4, v: 2 },
-    { ...validV4, v: 3 },
-    { ciphertext: validV4.ciphertext, iv: validV4.iv, n: 1, sig: validV4.sig },
-  ]) {
-    assert.equal(nexusMessageSchema.safeParse(payload).success, false, `Nexus bad version rejected: v=${payload.v}`);
   }
 
   // 3. Unknown fields rejected (.strict())
@@ -128,11 +104,6 @@ function runSchemaUnitTests() {
     false,
     "DM unknown nested x3dh field must fail"
   );
-  assert.equal(
-    nexusMessageSchema.safeParse({ ...validV4, extra: 123 }).success,
-    false,
-    "Nexus unknown top-level field must fail"
-  );
 
   // 4. Mixed plaintext + ciphertext rejected (never silently stripped)
   assert.equal(
@@ -145,13 +116,8 @@ function runSchemaUnitTests() {
     false,
     "DM mixed image+ciphertext must fail"
   );
-  assert.equal(
-    nexusMessageSchema.safeParse({ ...validV4, text: "leak" }).success,
-    false,
-    "Nexus mixed text+ciphertext must fail"
-  );
 
-  // 5. Max-length caps across message, nexus, prekey, device, and keyVault schemas
+  // 5. Max-length caps across message, prekey, device, and keyVault schemas
   assert.equal(messageSchema.safeParse({ ...validV3, ciphertext: "A".repeat(65537) }).success, false, "DM ciphertext cap enforced");
   assert.equal(messageSchema.safeParse({ ...validV3, dh: "A".repeat(513) }).success, false, "DM dh cap enforced");
   assert.equal(messageSchema.safeParse({ ...validV3, iv: "A".repeat(65) }).success, false, "DM iv cap enforced");
@@ -159,10 +125,6 @@ function runSchemaUnitTests() {
   assert.equal(messageSchema.safeParse({ ...validV3, x3dh: { ...validV3.x3dh, identityKey: "A".repeat(513) } }).success, false, "DM x3dh.identityKey cap enforced");
   assert.equal(messageSchema.safeParse({ ...validV3, x3dh: { ...validV3.x3dh, ephemeralKey: "A".repeat(513) } }).success, false, "DM x3dh.ephemeralKey cap enforced");
   assert.equal(messageSchema.safeParse({ ...validV3, x3dh: { ...validV3.x3dh, opkId: "A".repeat(129) } }).success, false, "DM x3dh.opkId cap enforced");
-
-  assert.equal(nexusMessageSchema.safeParse({ ...validV4, ciphertext: "A".repeat(65537) }).success, false, "Nexus ciphertext cap enforced");
-  assert.equal(nexusMessageSchema.safeParse({ ...validV4, iv: "A".repeat(65) }).success, false, "Nexus iv cap enforced");
-  assert.equal(nexusMessageSchema.safeParse({ ...validV4, sig: "A".repeat(513) }).success, false, "Nexus sig cap enforced");
 
   const validBundle = {
     identityKey: "A".repeat(32),
@@ -196,7 +158,7 @@ function runSchemaUnitTests() {
   assert.equal(upsertVaultSchema.safeParse({ ...validVault, eMEKEnvelope: { ...validVault.eMEKEnvelope, eMEK: "A".repeat(4097) } }).success, false, "KeyVault eMEK cap enforced");
   assert.equal(upsertVaultSchema.safeParse({ ...validVault, extra: 1 }).success, false, "KeyVault unknown field rejected");
 
-  console.log("[unit] Strict DM, Nexus, Prekey, Device, and KeyVault schema assertions passed");
+  console.log("[unit] Strict DM, Prekey, Device, and KeyVault schema assertions passed");
 }
 
 async function waitForHealth(baseUrl, timeoutMs = 15000) {
@@ -237,7 +199,6 @@ async function main() {
 
   let serverProc = null;
   const accounts = [];
-  let createdNexusId = null;
 
   try {
     serverProc = spawn(process.execPath, ["src/index.js"], {
@@ -282,17 +243,12 @@ async function main() {
     const idB = upB.data.data.id;
     accounts.push({ token: upB.data.data.authToken, password });
 
-    // Create a nexus for Nexus strict validation HTTP checks
-    const nxRes = await postJson(`${BASE_URL}/api/nexus/create`, { name: `mv_${suffix}` }, tokenA);
-    assert.equal(nxRes.status, 201, `Nexus create failed: ${nxRes.status}`);
-    const nexusId = nxRes.data._id;
-    createdNexusId = nexusId;
-
     // HTTP rejections for DM
     for (const [label, badBody] of [
       ["DM plaintext", { text: "hello" }],
       ["DM v1 legacy", { v: 1, encryptedContent: "x", encryptedKeyForReceiver: "k1", encryptedKeyForSender: "k2", iv: "iv" }],
       ["DM v2 legacy", { v: 2, ephemeralPublicKey: "e", encryptedContent: "x", aad: "a", iv: "iv" }],
+      ["DM v4 sealed", { ...validV3, v: 4 }],
       ["DM unknown field", { ...validV3, evilExtra: true }],
       ["DM mixed text+ciphertext", { ...validV3, text: "sneaky" }],
       ["DM mixed image+ciphertext", { ...validV3, image: "sneaky.png" }],
@@ -305,33 +261,12 @@ async function main() {
       assert.equal(r.data?.error?.code, "VALIDATION_ERROR", `${label}: expected VALIDATION_ERROR`);
     }
 
-    // HTTP rejections for Nexus
-    for (const [label, badBody] of [
-      ["Nexus plaintext", { text: "hello nexus" }],
-      ["Nexus legacy v2", { ...validV4, v: 2 }],
-      ["Nexus unknown field", { ...validV4, unexpected: 1 }],
-      ["Nexus mixed text+ciphertext", { ...validV4, text: "sneaky" }],
-    ]) {
-      const r = await postJson(`${BASE_URL}/api/nexus/${nexusId}/send`, badBody, tokenA);
-      assert.equal(r.status, 400, `${label}: expected 400, got ${r.status} (${JSON.stringify(r.data)})`);
-      assert.equal(r.data?.error?.code, "VALIDATION_ERROR", `${label}: expected VALIDATION_ERROR`);
-    }
-
-    // Valid v3 DM & v4 Nexus still succeed
+    // Valid v3 DM still succeeds
     const okDm = await postJson(`${BASE_URL}/api/message/send/${idB}`, validV3, tokenA);
     assert.equal(okDm.status, 201, `Valid v3 DM expected 201, got ${okDm.status}`);
 
-    const okNx = await postJson(`${BASE_URL}/api/nexus/${nexusId}/send`, validV4, tokenA);
-    assert.equal(okNx.status, 201, `Valid v4 Nexus expected 201, got ${okNx.status}`);
-
     console.log("MESSAGE STRICT VALIDATION TESTS PASSED");
   } finally {
-    if (createdNexusId && accounts[0]?.token) {
-      await fetch(`${BASE_URL}/api/nexus/${createdNexusId}`, {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${accounts[0].token}` },
-      }).catch(() => {});
-    }
     for (const acc of accounts) {
       await fetch(`${BASE_URL}/api/auth/delete-account`, {
         method: "DELETE",

@@ -51,7 +51,6 @@ Most social platforms store your passwords in plain text or basic hashes and deg
 | ✦ | Capability | Architectural Implementation |
 |:--|:--|:--|
 | 🔐 | **End-to-End Encryption** | X3DH handshake + Double Ratchet algorithm. Per-message ratchet keys with AES-256-GCM. |
-| 🌐 | **Nexus Groups** | Private community spaces with join codes, E2EE sender keys, and role-based access control. |
 | 🛡️ | **Zero-Trust Security** | Hardware device binding, instant session revocation, CSRF double-submit cookies, HPP, and automated IP threat tarpitting. |
 | 🎨 | **6 Immersive Themes** | Amoled, Dark Cyberpunk, Pastel, Light, Gamer, Retro — with ambient audio crossfading. |
 
@@ -199,7 +198,6 @@ graph TD
 | `POST` | `/api/auth/signup` | Register an account (controlled by `ALLOW_SIGNUP`) |
 | `POST` | `/api/auth/login` | Authenticate and establish a session |
 | `POST` | `/api/message/send/:receiverId` | Dispatch an end-to-end encrypted direct message |
-| `GET` | `/api/nexus/:id/messages` | Paginated encrypted group message history |
 | `DELETE` | `/api/devices/:deviceId` | Revoke a specific hardware session globally |
 | `GET` | `/health` | Live cluster health telemetry (Mongo, Redis, Sockets) |
 

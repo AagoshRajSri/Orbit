@@ -98,6 +98,10 @@ async function main() {
       ["POST", "/api/contacts/request"],
       ["POST", "/api/prekeys/hybrid-bundle"],
       ["PATCH", "/api/message/000000000000000000000000"],
+      ["GET", "/api/nexus/my"],
+      ["POST", "/api/nexus/create"],
+      ["POST", "/api/nexus/000000000000000000000000/send"],
+      ["GET", "/api/nexus/000000000000000000000000/messages"],
     ];
 
     try {

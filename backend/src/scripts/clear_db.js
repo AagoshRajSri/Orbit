@@ -22,7 +22,6 @@ const clearDB = async () => {
       "users",
       "sessions",
       "messages",
-      "nexuses",
       "auditlogs"
     ];
 

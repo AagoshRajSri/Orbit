@@ -168,13 +168,9 @@ export const deleteMessage = async (req, res) => {
     // Emit deletion event via socket
     try {
       const io = getIO();
-      if (message.receiverId) {
-        io.to(userId.toString())
-          .to(message.receiverId.toString())
-          .emit("messageDeleted", { messageId });
-      } else {
-        io.to(message.nexusId.toString()).emit("messageDeleted", { messageId });
-      }
+      io.to(userId.toString())
+        .to(message.receiverId.toString())
+        .emit("messageDeleted", { messageId });
     } catch (socketErr) {
       console.warn("[Message Delete] Socket emission failed:", socketErr.message);
     }

@@ -21,7 +21,7 @@
   - `AuditLog`, `BlockedIP`, `GET /api/auth/security-logs`, and `DeviceRegistry` (`registrationIp`, `lastSeenIp`) store IP addresses in MongoDB, contradicting the no-IP-logging claim in `docs/CLAIMS.md`.
   - `PUT /api/auth/update-profile` and email/password/session auth are temporary until plan step 7 (keypair identity).
   - Messages are persisted in MongoDB (temporary until plan step 9 RAM-only relay rewrite).
-- All 9 backend strip commits are complete (`strip-complete` tag). Next phase: plan step 7 (keypair identity), `packages/core`, and step 9 (relay rewrite).
+- All 9 backend strip commits (`strip-complete`) plus the Nexus seal (`sealed/nexus` branch, `strip-complete-2` tag) are complete. Next phase: design gate (crypto choice, RAM-only relay architecture, port plan, protocol skeleton), then `packages/core` and `apps/relay`.
 
 ## 3. Open DM Send Authorization & Removed Server Abuse Controls (Commit 7 & Commit 9)
 - `POST /api/message/send/:id` (`sendMessage` in `backend/src/controllers/message.controller.js`) never enforced contact membership or `blockedContacts` checks; only `protectRoute` gates delivery.
@@ -29,7 +29,7 @@
 - In Commit 9, `User.isLocked` (which had zero remaining writers after admin removal) was also deleted from `User`, `auth.middleware.js`, and `lib/utils.js`.
 
 ## 4. Removed Plaintext & Legacy Crypto Surface (Commit 9)
-- DM `POST /api/message/send/:id` accepts strictly `v: 3` Double Ratchet envelopes (`.strict()` schema); Nexus `POST /api/nexus/:nexusId/send` accepts strictly `v: 4` Sender Key envelopes (`.strict()` schema).
+- DM `POST /api/message/send/:id` accepts strictly `v: 3` Double Ratchet envelopes (`.strict()` schema); group messaging (Nexus) has been sealed to branch `sealed/nexus` (`strip-complete-2`).
 - Plaintext `text`/`image` fields, v1 RSA-OAEP, v2 ECDH, unknown fields, and `PATCH /api/message/:messageId` (`updateMessage`) are removed and rejected with `400 VALIDATION_ERROR` (no silent stripping).
 - `hybridKem` (`/api/prekeys/hybrid-bundle`) and unused `lib/encryption.js` were deleted.
 

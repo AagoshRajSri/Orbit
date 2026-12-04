@@ -21,7 +21,6 @@ import { requestLogger } from "./middleware/logger.middleware.js";
 
 import authRoutes from "./routes/auth.route.js";
 import messageRoutes from "./routes/message.route.js";
-import nexusRoutes from "./routes/nexus.route.js";
 import prekeyRoutes from "./routes/prekey.route.js";
 import deviceRoutes from "./routes/device.route.js";
 import keyVaultRoutes from "./routes/keyVault.route.js";
@@ -203,7 +202,6 @@ app.use(threatDetectionMiddleware);
 // ── Routes ────────────────────────────────────────────────────────────────────
 app.use("/api/auth", authRoutes);
 app.use("/api/message", messageRoutes);
-app.use("/api/nexus", nexusRoutes);
 app.use("/api/prekeys", prekeyRoutes);
 app.use("/api/devices", deviceRoutes);
 app.use("/api/keyvault", keyVaultRoutes);

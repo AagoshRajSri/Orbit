@@ -58,9 +58,7 @@ The server will start on `http://localhost:5001` by default.
 
 ### Code Safety Improvements
 
-✅ **Nonce-based Join Code Generation**: Added max attempts limit to prevent infinite loops in Nexus creation
-
-✅ **Password Strength Validation**: Reset password endpoint now validates:
+### Password & Validation Improvements
 
 - Minimum 6 characters
 - Maximum 128 characters
@@ -81,15 +79,7 @@ The server will start on `http://localhost:5001` by default.
 ### Messages
 
 - `GET /api/message/:id` - Get messages with a user
-- `POST /api/message/:id` - Send message
-
-### Nexus (Group Chats)
-
-- `POST /api/nexus` - Create a nexus
-- `GET /api/nexus` - Get user's nexuses
-- `PUT /api/nexus/:nexusId` - Update nexus info
-- `POST /api/nexus/join` - Join a nexus with code
-- `POST /api/nexus/:nexusId/message` - Send message to nexus
+- `POST /api/message/send/:id` - Send encrypted v3 DM
 
 ---
 

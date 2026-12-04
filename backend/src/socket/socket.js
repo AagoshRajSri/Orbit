@@ -2,7 +2,6 @@ import jwt from "jsonwebtoken";
 import User from "../models/user.model.js";
 import { redisClient, isRedisAvailable } from "../lib/redis.js";
 import securityService from "../services/security.service.js";
-import Nexus from "../models/nexus.model.js";
 
 // In-memory rate limiting fallback
 const memRateLimit = new Map();
@@ -160,41 +159,6 @@ export const initializeSocketIO = (io) => {
     // Immediate join to personal room
     socket.join(socket.userId);
 
-    // Join all nexus rooms for this user immediately upon connection
-    const nexuses = await Nexus.find({ members: socket.userId }).lean();
-    for (const n of nexuses) {
-      socket.join(n._id.toString());
-    }
-
-    socket.on("joinNexusRoom", async (nexusId) => {
-      try {
-        const nexus = await Nexus.findById(nexusId);
-        if (nexus && nexus.members.some(m => m.toString() === socket.userId)) {
-          socket.join(nexusId.toString());
-        } else {
-          console.warn(`[Socket Security] User ${socket.userId} tried to join Nexus room ${nexusId} without membership.`);
-        }
-      } catch (e) {
-        console.error("joinNexusRoom error:", e);
-      }
-    });
-
-    socket.on("request-sender-key-distribution", async ({ nexusId, targetUserId }) => {
-      try {
-        const nexus = await Nexus.findById(nexusId);
-        if (!nexus || !nexus.members.some(m => m.toString() === socket.userId)) {
-          console.warn(`[Socket] Non-member ${socket.userId} tried to request sender key for ${nexusId}`);
-          return;
-        }
-        if (!targetUserId || !nexus.members.some(m => m.toString() === targetUserId.toString())) {
-          return;
-        }
-        emitToUser(targetUserId, "sender-key-distribution-requested", { nexusId });
-      } catch (e) {
-        console.error("[Socket] sender-key-distribution error:", e);
-      }
-    });
-
     // ── Vault Sync Events ───────────────────────────────────────────────────
     // Notify all other devices owned by this user that the vault has been updated.
     socket.on("vault:updated", async (payload) => {
@@ -248,19 +212,6 @@ export const initializeSocketIO = (io) => {
       }
     });
 
-    socket.on("leaveNexusRoom", async (nexusId) => {
-      try {
-        const nexus = await Nexus.findById(nexusId);
-        if (nexus && nexus.members.some(m => m.toString() === socket.userId)) {
-          socket.leave(nexusId.toString());
-        } else {
-          console.warn(`[Socket Security] User ${socket.userId} tried to leave Nexus room ${nexusId} without membership.`);
-        }
-      } catch (e) {
-        console.error("leaveNexusRoom error:", e);
-      }
-    });
-
     socket.on("disconnect", (reason) => {
       console.log(`User disconnected: ${socket.userId} | ${reason}`);
     });
@@ -294,62 +245,6 @@ export const emitToUser = async (userId, event, data) => {
       console.debug(`[Socket] Message queued for offline user: ${userIdStr}`);
     } catch (e) {
       console.error("Reliable emit queuing error:", e);
-    }
-  }
-};
-
-// Cache for Nexus memberships to avoid DB hit on every message
-// Key: nexusId, Value: { members: string[], expires: number }
-const nexusMembersCache = new Map();
-const NEXUS_CACHE_TTL = 30000; // 30 seconds
-
-export const emitToNexus = async (nexusId, event, data) => {
-  if (!ioInstance) return;
-  const nexusIdStr = nexusId.toString();
-  
-  // 1. Broadcast IMMEDIATELY to all online/active members in the room
-  ioInstance.to(nexusIdStr).emit(event, data);
-
-  // 2. Queue for offline members in Redis if it's a critical message and Redis is available
-  if (event === "newNexusMessage" && isRedisAvailable) {
-    try {
-      let members = null;
-      const cached = nexusMembersCache.get(nexusIdStr);
-      
-      if (cached && cached.expires > Date.now()) {
-        members = cached.members;
-      } else {
-        const nexus = await Nexus.findById(nexusIdStr).select("members").lean();
-        if (nexus && nexus.members) {
-          members = nexus.members.map(m => m.toString());
-          nexusMembersCache.set(nexusIdStr, {
-            members,
-            expires: Date.now() + NEXUS_CACHE_TTL
-          });
-        }
-      }
-
-      if (members && members.length > 0) {
-        // Check connected sockets per member room (no global online directory)
-        const offlineChecks = await Promise.all(
-          members.map(async (memberId) => {
-            const sockets = await ioInstance.in(memberId).fetchSockets();
-            return sockets.length === 0 ? memberId : null;
-          })
-        );
-        const offlineMembers = offlineChecks.filter(Boolean);
-        
-        if (offlineMembers.length > 0) {
-          const pipeline = redisClient.pipeline();
-          for (const memberId of offlineMembers) {
-            pipeline.lpush(`offline_queue:${memberId}`, JSON.stringify({ ...data, _event: event }));
-          }
-          await pipeline.exec();
-          console.debug(`[Socket] Nexus message queued via pipeline for ${offlineMembers.length} offline users`);
-        }
-      }
-    } catch (e) {
-      console.error("[Socket] Reliable Nexus offline queue emit failed:", e.message);
     }
   }
 };

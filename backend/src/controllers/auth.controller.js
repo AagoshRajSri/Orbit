@@ -575,18 +575,11 @@ export const deleteAccount = async (req, res) => {
     }
 
     // Dynamically load all related models to perform a complete, deep purge
-    const Nexus = (await import("../models/nexus.model.js")).default;
     const Message = (await import("../models/message.model.js")).default;
     const DeviceRegistry = (await import("../models/deviceRegistry.model.js")).default;
     const PrekeyBundle = (await import("../models/prekeyBundle.model.js")).default;
 
-    // 1. Remove from all Nexus memberships and admin arrays
-    await Nexus.updateMany(
-      { $or: [{ members: userId }, { admins: userId }] },
-      { $pull: { members: userId, admins: userId } }
-    );
-
-    // 2. Clear all direct and nexus messages sent by the user
+    // 1. Clear all direct messages sent by the user
     await Message.deleteMany({ senderId: userId });
 
     // 3. Revoke registered devices
