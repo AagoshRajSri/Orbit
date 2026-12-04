@@ -1,0 +1,16 @@
+Orbit (internal codename)
+Copyright 2025-2026 [YOUR LEGAL NAME]
+
+This product includes software developed by [YOUR LEGAL NAME].
+
+Third-Party Dependencies, Specifications, and Assets
+----------------------------------------------------
+Orbit is implemented from standard libraries and public cryptographic
+specifications. No source code is copied from Signal, Shhh, Session,
+SimpleX, or other third-party messaging applications.
+
+- Runtime dependencies and their licenses are tracked via automated license
+  auditing (excluding GPL/AGPL dependencies unless explicitly approved).
+- Any permissively-licensed fonts, icons, or media assets retained in the
+  application will be itemized in this NOTICE file prior to release.
+
