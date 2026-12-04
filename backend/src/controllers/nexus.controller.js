@@ -5,7 +5,6 @@ import PrekeyBundle from "../models/prekeyBundle.model.js";
 import { getIO, emitToNexus } from "../socket/socket.js";
 import { getRealId, sanitizeForOrbit } from "../lib/obfuscation.js";
 import cloudinary from "../lib/cloudinary.js";
-import { systemEmitter } from "../lib/systemEmitter.js";
 import { z } from "zod";
 
 const escapeHtml = (str) => {
@@ -188,8 +187,6 @@ export const createNexus = async (req, res) => {
 
     const io = getIO();
     io.to(creatorId.toString()).emit("nexusJoined", populatedNexus);
-
-    systemEmitter.broadcast('nexus_created', { nexusId: populatedNexus._id, name: populatedNexus.name, creatorId });
 
     res.status(201).json(sanitizeForOrbit(populatedNexus.toObject()));
   } catch (error) {

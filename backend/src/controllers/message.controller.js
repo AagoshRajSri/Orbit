@@ -3,8 +3,6 @@ import User from "../models/user.model.js";
 import cloudinary from "../lib/cloudinary.js";
 import { getIO, emitToUser } from "../socket/socket.js";
 import { getRealId, sanitizeForOrbit } from "../lib/obfuscation.js";
-
-import { systemEmitter } from "../lib/systemEmitter.js";
 import { z } from "zod";
 
 const messageSchema = z
@@ -279,8 +277,6 @@ export const sendMessage = async (req, res) => {
     } catch (socketError) {
       console.warn("Socket.IO emission failed:", socketError.message);
     }
-
-    systemEmitter.broadcast('message_sent', { messageId: populatedMessage._id, senderId });
 
     res.status(201).json(sanitizeForOrbit(populatedMessage));
   } catch (error) {

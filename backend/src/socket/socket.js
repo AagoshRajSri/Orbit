@@ -141,19 +141,12 @@ export const initializeSocketIO = (io) => {
         token = null;
       }
 
-      // Check for admin cookie first to prioritize admin room access
-      if (socket.handshake.headers.cookie) {
+      // Check for regular user jwt cookie if no auth token or auth header
+      if (!token && socket.handshake.headers.cookie) {
         const cookies = socket.handshake.headers.cookie.split(";");
-        const adminJwtCookie = cookies.find((c) => c.trim().startsWith("admin_jwt="));
-        if (adminJwtCookie) {
-          token = adminJwtCookie.split("=")[1];
-          socket.isAdmin = true;
-        } else if (!token) {
-          // If no admin cookie and no auth token, check for regular user jwt cookie
-          const jwtCookie = cookies.find((c) => c.trim().startsWith("jwt="));
-          if (jwtCookie) {
-            token = jwtCookie.split("=")[1];
-          }
+        const jwtCookie = cookies.find((c) => c.trim().startsWith("jwt="));
+        if (jwtCookie) {
+          token = jwtCookie.split("=")[1];
         }
       }
 
@@ -166,13 +159,11 @@ export const initializeSocketIO = (io) => {
         return next(new Error("Access Denied: No identity established"));
       }
 
-      // 3. Token Verification
-      const decoded = jwt.verify(token, process.env.JWT_SECRET || (socket.isAdmin ? "fallback_secret" : process.env.JWT_SECRET));
-      
-      if (socket.isAdmin && decoded.role === "admin") {
-        socket.userId = "admin";
-        return next();
+      // 3. Token Verification (fail-closed)
+      if (!process.env.JWT_SECRET) {
+        throw new Error("JWT_SECRET environment variable is missing");
       }
+      const decoded = jwt.verify(token, process.env.JWT_SECRET);
 
       // Resolve real ID if it was obfuscated at the client layer
       const realUserId = getRealId(decoded.userId);
@@ -204,12 +195,6 @@ export const initializeSocketIO = (io) => {
   });
 
   io.on("connection", async (socket) => {
-    if (socket.isAdmin) {
-      console.log("Admin connected to socket");
-      socket.join("admin_room");
-      return; // Admins don't need the standard user presence tracking
-    }
-
     console.log(`User connected: ${socket.userId || 'Guest(Tether)'}`);
     
     if (socket.userId) {
@@ -752,11 +737,4 @@ export const emitToNexus = async (nexusId, event, data) => {
 export const getIO = () => {
   if (!ioInstance) throw new Error("Socket.IO not initialized");
   return ioInstance;
-};
-
-export const getOnlineUsersCount = async () => {
-  if (isRedisAvailable) {
-    return await redisClient.scard("global:online_users");
-  }
-  return memOnlineUsers.size;
 };

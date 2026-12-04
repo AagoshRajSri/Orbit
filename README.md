@@ -270,7 +270,7 @@ cd Orbit
 # 2. Configure Backend
 cd backend
 npm install
-cp .env.example .env       # Provide your MongoDB, JWT, and Redis credentials
+cp .env.example .env       # Provide MONGODB_URI, JWT_SECRET, CONSTELLATION_PEPPER, ALLOW_SIGNUP ("true"|"false"), REDIS_URL
 
 # 3. Start Multi-Core Clustered Backend
 npm run cluster            # Spawns cluster across all CPU cores on :5001

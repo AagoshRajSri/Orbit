@@ -105,6 +105,7 @@ export const refreshAccessToken = async (req, res) => {
     await session.save();
 
     const user = await User.findById(session.userId).select("-password");
+    // TODO: zero writers remain for user.isLocked after admin removal; delete in Commit 9 unless re-wired to abuse controls.
     if (!user || user.isLocked) {
       return res.status(401).json({ code: "INVALID_SESSION", message: "User not found or locked" });
     }

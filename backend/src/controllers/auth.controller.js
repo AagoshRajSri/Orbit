@@ -26,8 +26,7 @@ import {
 } from "../services/constellation.service.js";
 import { issueNonce, consumeNonce } from "../lib/nonceStore.js";
 import securityService from "../services/security.service.js";
-import AppConfig from "../models/config.model.js";
-import { systemEmitter } from "../lib/systemEmitter.js";
+import { getAppConfig } from "../lib/env.js";
 import { sanitizeForOrbit } from "../lib/obfuscation.js";
 
 const passwordSchema = z
@@ -213,11 +212,10 @@ export const signup = async (req, res) => {
   let savedUser = null;
 
   try {
-    const config = await AppConfig.findOne();
-    if (config && !config.registrationEnabled) {
+    if (!getAppConfig().allowSignup) {
       return res.status(403).json({
         success: false,
-        error: { code: "REGISTRATION_DISABLED", message: "Registrations are currently disabled by the administrator." },
+        error: { code: "REGISTRATION_DISABLED", message: "Registrations are currently disabled." },
       });
     }
 
@@ -351,8 +349,6 @@ export const signup = async (req, res) => {
         error: { code: "TOKEN_ERROR", message: "Error generating authentication token" },
       });
     }
-
-    systemEmitter.broadcast('user_signup', { username: newUser.username, email: newUser.email });
 
     res.status(201).json({
       success: true,
@@ -550,7 +546,6 @@ export const login = async (req, res) => {
     if (!user || !user.password) {
       // Dummy verify to prevent timing attacks and enumeration
       await bcrypt.compare(validation.data.password, "$2a$12$DUMMYHASHXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX");
-      systemEmitter.broadcast('login_failed', { email, reason: "invalid_user" }, "warning");
       return res.status(401).json({
         success: false,
         error: { code: "INVALID_CREDENTIALS", message: "Invalid credentials" },
@@ -559,7 +554,6 @@ export const login = async (req, res) => {
 
     const isPasswordValid = await bcrypt.compare(validation.data.password, user.password);
     if (!isPasswordValid) {
-      systemEmitter.broadcast('login_failed', { email, reason: "invalid_password" }, "warning");
       return res.status(401).json({
         success: false,
         error: { code: "INVALID_CREDENTIALS", message: "Invalid credentials" },
@@ -593,8 +587,6 @@ export const login = async (req, res) => {
       }),
       message: "Login successful",
     });
-
-    systemEmitter.broadcast('user_login', { userId: user._id, username: user.username, email: user.email });
   } catch (error) {
     console.error("Error in login controller:", error.message);
     res.status(500).json({

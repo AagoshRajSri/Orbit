@@ -13,8 +13,8 @@ const userSchema = new mongoose.Schema(
     profilePic: { type: String, default: "" },
     bio: { type: String, default: "", maxlength: 500 },
     publicKey: { type: String, default: "" }, // For E2E encryption
+    // TODO: zero writers remain for isLocked after admin removal; delete in Commit 9 unless re-wired to abuse controls.
     isLocked: { type: Boolean, default: false },
-    isDeleted: { type: Boolean, default: false },
     contacts: [
       {
         type: mongoose.Schema.Types.ObjectId,

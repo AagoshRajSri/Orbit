@@ -23,22 +23,27 @@ import authRoutes from "./routes/auth.route.js";
 import messageRoutes from "./routes/message.route.js";
 import nexusRoutes from "./routes/nexus.route.js";
 import starweaveRoutes from "./routes/starweave.route.js";
-import adminRoutes from "./routes/admin.route.js";
 import notificationRoutes from "./routes/notification.route.js";
-import configRoutes from "./routes/config.route.js";
 import prekeyRoutes from "./routes/prekey.route.js";
 import deviceRoutes from "./routes/device.route.js";
 import keyVaultRoutes from "./routes/keyVault.route.js";
 import contactsRoutes from "./routes/contacts.route.js";
 import { connectDB } from "./lib/db.js";
-import { initializeConfig } from "./lib/config.init.js";
 import { initializeSocketIO } from "./socket/socket.js";
-import "./services/insights.service.js"; // Initialize rule engine on startup
+import { initEnvConfig } from "./lib/env.js";
 import { pubClient, subClient, connectRedis, isRedisAvailable } from "./lib/redis.js";
 import { createAdapter } from "@socket.io/redis-adapter";
 import dotenv from "dotenv";
 
-dotenv.config();
+dotenv.config({ quiet: true });
+
+try {
+  initEnvConfig();
+  console.log("✓ Environment variables validated");
+} catch (error) {
+  console.error("✗ Failed to validate startup environment:", error.message);
+  process.exit(1);
+}
 
 // ── Global Error Handling (Anti-Crash) ────────────────────────────────────────
 process.on('uncaughtException', (err) => {
@@ -207,9 +212,7 @@ app.use("/api/message", messageRoutes);
 app.use("/api/nexus", nexusRoutes);
 app.use("/api/contacts", contactsRoutes);
 app.use("/api/starweave", starweaveRoutes);
-app.use("/api/admin", adminRoutes);
 app.use("/api/notifications", notificationRoutes);
-app.use("/api/config", configRoutes);
 app.use("/api/prekeys", prekeyRoutes);
 app.use("/api/devices", deviceRoutes);
 app.use("/api/keyvault", keyVaultRoutes);
@@ -274,7 +277,6 @@ const io = new Server(httpServer, {
 
 async function initApp() {
   await connectDB();
-  await initializeConfig();
   await connectRedis();
   if (isRedisAvailable) {
     io.adapter(createAdapter(pubClient, subClient));
@@ -289,53 +291,10 @@ async function initApp() {
 await initApp();
 // startServer() is called at the end of the file; we'll let it handle the listen.
 
-// ── Env validation ────────────────────────────────────────────────────────────
-const validateEnv = () => {
-  const required = [
-    "MONGODB_URI",
-    "JWT_SECRET",
-    "CLOUDINARY_CLOUD_NAME",
-    "CLOUDINARY_API_KEY",
-    "CLOUDINARY_SECRET_KEY",
-  ];
-  const optional = [
-    "CONSTELLATION_PEPPER",
-    "FRONTEND_URL",
-    "NODE_ENV",
-    "PORT",
-    "OBFUSCATION_SECRET",
-    "TOKEN_ENCRYPTION_SECRET",
-  ];
-
-  const missing = required.filter((key) => !process.env[key]);
-  if (missing.length > 0) {
-    throw new Error(`Missing required environment variables: ${missing.join(", ")}`);
-  }
-
-  if (process.env.NODE_ENV === "production") {
-    const missingOptional = optional.filter((key) => !process.env[key]);
-    
-    if (!process.env.SMTP_USER || !process.env.SMTP_PASS) {
-      console.warn("⚠️  Warning: SMTP credentials (SMTP_USER/PASS) are missing. Mail system will not work in production.");
-    }
-
-    if (missingOptional.length > 0) {
-      console.warn(`Warning: Missing optional env vars in production: ${missingOptional.join(", ")}`);
-    }
-
-    if (!process.env.CONSTELLATION_PEPPER) {
-      throw new Error("CONSTELLATION_PEPPER is required in production");
-    }
-  }
-
-  return true;
-};
-
 // ── Server startup ────────────────────────────────────────────────────────────
 const startServer = async () => {
   try {
-    validateEnv();
-    console.log("✓ Environment variables validated");
+    // Env was validated up-front by initEnvConfig() before initApp().
 
     // We don't call connectDB() here because initApp() handles it.
 
