@@ -88,9 +88,6 @@ The server will start on `http://localhost:5001` by default.
 - `GET /api/auth/constellation/challenge` - Get constellation nonce
 - `POST /api/auth/constellation/signup` - Constellation pattern signup
 - `POST /api/auth/constellation/login` - Constellation pattern login
-- `POST /api/auth/forgot-password` - Request password reset OTP
-- `POST /api/auth/verify-otp` - Verify OTP code
-- `POST /api/auth/reset-password` - Reset password with OTP
 - `PUT /api/auth/update-profile` - Update user profile
 - `DELETE /api/auth/delete-account` - Delete user account
 - `GET /api/auth/check` - Check authentication status
@@ -193,7 +190,6 @@ Before deploying to production:
 - [ ] Set DEV_AUTH_BYPASS=false
 - [ ] Configure MongoDB replica set for session persistence
 - [ ] Set proper FRONTEND_URL values
-- [ ] Configure email service for password resets
 - [ ] Set up HTTPS/SSL certificates
 - [ ] Enable security headers in production
 - [ ] Set up logging and monitoring
@@ -212,10 +208,6 @@ When `DEV_AUTH_BYPASS=true` and `NODE_ENV=development`:
 - Authentication checks are skipped
 - A dev user is automatically injected: `DevUser` with email `dev@orbit.app`
 - Useful for testing UI without authentication
-
-### OTP Display
-
-In development, generated OTPs are logged to console and returned in API responses for testing.
 
 ---
 

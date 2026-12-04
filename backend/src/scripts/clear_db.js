@@ -24,7 +24,6 @@ const clearDB = async () => {
       "messages",
       "nexuses",
       "constellationprofiles",
-      "otps",
       "starweaves",
       "auditlogs"
     ];

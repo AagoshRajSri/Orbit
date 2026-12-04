@@ -5,8 +5,6 @@ import Session from "../models/session.model.js";
 import AuditLog from "../models/auditLog.model.js";
 import cloudinary from "../lib/cloudinary.js";
 import bcrypt from "bcryptjs";
-import { generateOTP, storeOTP, verifyOTP, clearOTP } from "../lib/otp.js";
-import { sendOTP } from "../lib/mailer.js";
 import crypto from "crypto";
 import { z } from "zod";
 import ConstellationProfile from "../models/constellationProfile.model.js";
@@ -316,25 +314,10 @@ export const signup = async (req, res) => {
       email: validation.data.email,
       password: hashedPassword,
       recoveryPassphraseHash: null,
-      isEmailVerified: true,
       similarityMetadata, // Attached internally for moderation
     });
 
     savedUser = await newUser.save();
-
-    /* 
-    const otp = generateOTP();
-    await storeOTP(validation.data.email, otp);
-    
-    // Background the email dispatch
-    sendOTP(validation.data.email, otp, "verification", "email").then(mailResult => {
-      if (!mailResult.success) {
-        console.warn(`[Signup] Verification dispatch failed for ${validation.data.email}: ${mailResult.error}. OTP: ${otp}`);
-      } else {
-        console.log(`[Signup] Verification sent via email to ${validation.data.email}`);
-      }
-    }).catch(err => console.error("[Signup] Dispatch error:", err.message));
-    */
 
     let tokens;
     try {
@@ -361,7 +344,6 @@ export const signup = async (req, res) => {
         profilePic: newUser.profilePic,
         createdAt: newUser.createdAt,
         updatedAt: newUser.updatedAt,
-        isEmailVerified: newUser.isEmailVerified,
         authToken: tokens.accessToken,
         sessionId: tokens.sessionId
       }),
@@ -581,7 +563,6 @@ export const login = async (req, res) => {
         profilePic: user.profilePic,
         createdAt: user.createdAt,
         updatedAt: user.updatedAt,
-        isEmailVerified: user.isEmailVerified,
         authToken: tokens.accessToken,
         sessionId: tokens.sessionId
       }),
@@ -1234,211 +1215,6 @@ export const checkAuth = async (req, res) => {
   }
 };
 
-// Forgot Password - Send OTP
-export const forgotPassword = async (req, res) => {
-  try {
-    const emailSchemaObj = z.object({
-      email: emailSchema, // Reusing global emailSchema from auth controller imports
-    });
-
-    const parsed = emailSchemaObj.safeParse(req.body);
-    if (!parsed.success) {
-      return res.status(400).json({
-        message: "Valid email is required",
-        errors: parsed.error.issues.map(e => ({ field: e.path.join("."), message: e.message })),
-      });
-    }
-
-    const { email } = parsed.data;
-
-    // Check if user exists
-    const user = await User.findOne({ email });
-    if (!user) {
-      return res
-        .status(404)
-        .json({ message: "No account found with this email" });
-    }
-
-    // Generate and store OTP
-    const otp = generateOTP();
-    await storeOTP(email, otp);
-
-    // Background the dispatch
-    const dispatchTo = email;
-    const method = "email";
-    
-    sendOTP(dispatchTo, otp, "reset", method).then(res => {
-      if (!res.success) console.warn(`[Forgot Password] Dispatch failed: ${res.error}. OTP: ${otp}`);
-    }).catch(err => console.error("[Forgot Password] Dispatch error:", err.message));
-
-    res.status(200).json({
-      success: true,
-      message: `OTP sent to your ${method}`
-    });
-  } catch (error) {
-    console.error("Error in forgotPassword controller:", error);
-    res.status(500).json({
-      message: "Failed to send OTP",
-      error: process.env.NODE_ENV === "development" ? error.message : undefined,
-    });
-  }
-};
-
-// Verify OTP
-export const verifyPasswordOTP = async (req, res) => {
-  try {
-    const otpSchema = z.object({
-      email: emailSchema,
-      otp: z.string().length(6, "OTP must be exactly 6 digits"),
-    });
-
-    const parsed = otpSchema.safeParse(req.body);
-    if (!parsed.success) {
-      return res.status(400).json({
-        message: "Invalid input data",
-        errors: parsed.error.issues.map(e => ({ field: e.path.join("."), message: e.message })),
-      });
-    }
-
-    const { email, otp } = parsed.data;
-
-    // Verify OTP
-    if (!(await verifyOTP(email, otp))) {
-      return res.status(401).json({ message: "Invalid or expired OTP" });
-    }
-
-    res.status(200).json({ message: "OTP verified successfully" });
-  } catch (error) {
-    console.error("Error in verifyPasswordOTP controller:", error);
-    res.status(500).json({
-      message: "Failed to verify OTP",
-      error: process.env.NODE_ENV === "development" ? error.message : undefined,
-    });
-  }
-};
-
-export const resetPassword = async (req, res) => {
-  try {
-    const { email, otp, newPassword } = req.body;
-
-    const validation = z.object({
-      email: emailSchema,
-      otp: z.string().length(6, "OTP must be 6 digits"),
-      newPassword: passwordSchema,
-    }).safeParse({ email, otp, newPassword });
-
-    if (!validation.success) {
-      return res.status(400).json({
-        success: false,
-        error: {
-          code: "VALIDATION_ERROR",
-          message: "Validation failed",
-          details: validation.error.issues.map(e => ({ field: e.path.join("."), message: e.message })),
-        },
-      });
-    }
-
-    if (!(await verifyOTP(validation.data.email, validation.data.otp))) {
-      return res.status(401).json({
-        success: false,
-        error: { code: "INVALID_OTP", message: "Invalid or expired OTP" },
-      });
-    }
-
-    const user = await User.findOne({ email: validation.data.email });
-    if (!user) {
-      return res.status(404).json({
-        success: false,
-        error: { code: "USER_NOT_FOUND", message: "User not found" },
-      });
-    }
-
-    const salt = await bcrypt.genSalt(12);
-    const hashedPassword = await bcrypt.hash(validation.data.newPassword, salt);
-
-    user.password = hashedPassword;
-    await user.save();
-
-    await Session.updateMany(
-      { userId: user._id, isValid: true },
-      { isValid: false }
-    );
-
-    await clearOTP(validation.data.email);
-
-    res.status(200).json({
-      success: true,
-      message: "Password reset successfully. Please login with your new password.",
-    });
-  } catch (error) {
-    console.error("Error in resetPassword controller:", error);
-    res.status(500).json({
-      success: false,
-      error: { code: "SERVER_ERROR", message: "Failed to reset password" },
-    });
-  }
-};
-
-export const verifyEmail = async (req, res) => {
-  try {
-    const { email, otp } = req.body;
-    if (!email || !otp) {
-      return res.status(400).json({ message: "Email and OTP are required" });
-    }
-
-    if (!(await verifyOTP(email, otp))) {
-      return res.status(400).json({ message: "Invalid or expired OTP" });
-    }
-
-    const user = await User.findOne({ email });
-    if (!user) {
-      return res.status(404).json({ message: "User not found" });
-    }
-
-    user.isEmailVerified = true;
-    await user.save();
-
-    res.status(200).json({ success: true, message: "Email verified successfully" });
-  } catch (error) {
-    console.error("Error in verifyEmail:", error);
-    res.status(500).json({ message: "Failed to verify email" });
-  }
-};
-
-export const resendVerificationEmail = async (req, res) => {
-  try {
-    const { email } = req.body;
-    if (!email) {
-      return res.status(400).json({ message: "Email is required" });
-    }
-
-    const user = await User.findOne({ email });
-    if (!user) {
-      return res.status(404).json({ message: "User not found" });
-    }
-
-    if (user.isEmailVerified) {
-      return res.status(400).json({ message: "Email is already verified" });
-    }
-
-    const otp = generateOTP();
-    await storeOTP(email, otp);
-    
-    // Background dispatch
-    sendOTP(email, otp, "verification", "email").then(res => {
-      if (!res.success) console.warn(`[Email Verification] Dispatch failed: ${res.error}. OTP: ${otp}`);
-    }).catch(err => console.error("[Email Verification] Dispatch error:", err.message));
-
-    res.status(200).json({ 
-      success: true, 
-      message: "Verification code sent via email"
-    });
-  } catch (error) {
-    console.error("Error in resendVerificationEmail:", error);
-    res.status(500).json({ message: "Failed to send verification email" });
-  }
-};
-
 // ─────────────────────────────────────────────────────────────────────────────
 // Constellation Auth — Challenge / Signup / Login
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1529,19 +1305,7 @@ export const constellationSignup = async (req, res) => {
       normalizedHandle,
       email,
       password: hashedDummyPassword,
-      isEmailVerified: true,
     }).save();
-
-    /*
-    // Generate and store email verification OTP
-    const otp = generateOTP();
-    await storeOTP(email, otp);
-    
-    // Background dispatch constellation verification email
-    sendOTP(email, otp).then(res => {
-      if (!res.success) console.warn(`[Constellation Signup] Email failed: ${res.error}. OTP: ${otp}`);
-    }).catch(err => console.error("[Constellation Signup] Email error:", err.message));
-    */
 
     // ── Hash pattern with Argon2id + salt + pepper ───────────────────────
     const salt = generateSalt();
@@ -1696,12 +1460,6 @@ export const constellationLogin = async (req, res) => {
       // Generic message — do not leak whether the account exists
       return res.status(401).json({ message: "Authentication failed." });
     }
-
-    /*
-    if (!user.isEmailVerified) {
-      return res.status(403).json({ message: "Please verify your email to log in." });
-    }
-    */
 
     // ── Per-user lockout check ────────────────────────────────────────────
     const lockout = await checkLockout(user._id);

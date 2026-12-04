@@ -80,16 +80,6 @@ export const loginLimiter = createLimiter({
   message: { success: false, error: { code: "RATE_LIMIT", message: "Too many login attempts. Please try again later." } },
 });
 
-// 2.5 Password Reset Limiter - 3 attempts per 15 minutes
-export const passwordResetLimiter = createLimiter({
-  name: "passwordReset",
-  windowMs: 15 * 60 * 1000,
-  max: 3,
-  standardHeaders,
-  legacyHeaders,
-  message: { success: false, error: { code: "RATE_LIMIT", message: "Too many password reset attempts. Please try again later." } },
-});
-
 // 3. Account Creation Limiter - 5 accounts per hour
 export const signupLimiter = createLimiter({
   name: "signup",

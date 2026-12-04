@@ -1,5 +1,5 @@
 import express from "express";
-import { loginLimiter, signupLimiter, apiLimiter, passwordResetLimiter } from "../middleware/rate-limit.middleware.js";
+import { loginLimiter, signupLimiter, apiLimiter } from "../middleware/rate-limit.middleware.js";
 import {
   login,
   logout,
@@ -11,11 +11,6 @@ import {
   addContact,
   removeContact,
   renameContact,
-  forgotPassword,
-  verifyPasswordOTP,
-  resetPassword,
-  verifyEmail,
-  resendVerificationEmail,
   constellationChallenge,
   constellationSignup,
   constellationLogin,
@@ -50,10 +45,6 @@ router.post("/login", loginLimiter, login);
 router.post("/logout", logout);
 router.post("/refresh", refreshAccessToken);
 
-// Email Verification
-router.post("/verify-email", loginLimiter, verifyEmail);
-router.post("/resend-verification", loginLimiter, resendVerificationEmail);
-
 // Profile & Contacts
 router.get("/profile/:userId", protectRoute, getUserProfile);
 router.put("/update-profile", protectRoute, updateProfile);
@@ -72,11 +63,6 @@ router.post("/contacts/:contactId/unblock", protectRoute, unblockContact);
 router.post("/contacts/:contactId/report", protectRoute, reportContact);
 router.delete("/contacts/:contactId", protectRoute, removeContact);
 router.put("/contacts/:contactId", protectRoute, renameContact);
-
-// Password Reset
-router.post("/forgot-password", passwordResetLimiter, forgotPassword);
-router.post("/verify-otp", passwordResetLimiter, verifyPasswordOTP);
-router.post("/reset-password", passwordResetLimiter, resetPassword);
 
 // Constellation Auth
 router.get("/constellation/challenge", apiLimiter, constellationChallenge);

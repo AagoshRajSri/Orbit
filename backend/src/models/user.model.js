@@ -7,7 +7,6 @@ const userSchema = new mongoose.Schema(
     orbitTag: { type: String, required: true },
     normalizedHandle: { type: String, required: true, unique: true, index: true },
     email: { type: String, required: true, unique: true, index: true },
-    isEmailVerified: { type: Boolean, default: false },
     recoveryPassphraseHash: { type: String, default: null },
     password: { type: String, required: true, minlength: 8 },
     profilePic: { type: String, default: "" },
