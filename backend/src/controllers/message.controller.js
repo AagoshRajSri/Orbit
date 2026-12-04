@@ -1,37 +1,26 @@
 import Message from "../models/message.model.js";
-import User from "../models/user.model.js";
 import { getIO, emitToUser } from "../socket/socket.js";
-import { getRealId, sanitizeForOrbit } from "../lib/obfuscation.js";
 import { z } from "zod";
 
-const messageSchema = z
+export const messageSchema = z
   .object({
-    text: z.string().max(2000).nullable().optional(),
-    idempotencyKey: z.string().optional(),
-    // ── v3: Double Ratchet fields ───────────────────────────────────────────────
-    v: z.number().int().min(1).max(10).optional(),
-    ciphertext: z.string().optional(),  // AES-GCM encrypted payload
-    dh: z.string().optional(),          // Sender's ratchet DH pub key (base64)
-    n:  z.number().int().optional(),    // Message counter
-    pn: z.number().int().optional(),    // Previous chain length
-    iv: z.string().optional(),          // AES-GCM IV (also used by v2)
-    x3dh: z.object({
-      identityKey:  z.string(),
-      ephemeralKey: z.string(),
-      opkId: z.string().nullable().optional(),
-    }).optional(),
-    // ── v2: ECDH + HKDF + AES-GCM fields ─────────────────────────────────
-    ephemeralPublicKey: z.string().max(1024).optional(),
-    encryptedContent: z.string().optional(),
-    aad: z.string().max(512).optional(),
-    // ── v1 legacy: RSA-OAEP fields ───────────────────────────────────────────
-    encryptedKeyForReceiver: z.string().optional(),
-    encryptedKeyForSender: z.string().optional(),
+    v: z.literal(3),
+    ciphertext: z.string().min(1),
+    dh: z.string().min(1),
+    n: z.number().int().min(0),
+    pn: z.number().int().min(0),
+    iv: z.string().min(1),
+    idempotencyKey: z.string().min(1).optional(),
+    x3dh: z
+      .object({
+        identityKey: z.string().min(1),
+        ephemeralKey: z.string().min(1),
+        opkId: z.string().min(1).nullable().optional(),
+      })
+      .strict()
+      .optional(),
   })
-  .refine(
-    (data) => data.text || data.encryptedContent || data.ciphertext,
-    { message: "Message must contain text or encrypted content" }
-  );
+  .strict();
 
 export const getMessage = async (req, res) => {
   try {
@@ -41,12 +30,10 @@ export const getMessage = async (req, res) => {
 
     const parsedLimit = Math.min(Math.max(parseInt(limit) || 50, 1), 100);
 
-    const realUserToChatId = getRealId(userToChatId);
-    
     const query = {
       $or: [
-        { senderId: myId, receiverId: realUserToChatId },
-        { senderId: realUserToChatId, receiverId: myId },
+        { senderId: myId, receiverId: userToChatId },
+        { senderId: userToChatId, receiverId: myId },
       ],
     };
 
@@ -65,11 +52,7 @@ export const getMessage = async (req, res) => {
 
     messages = messages.reverse();
 
-    // Sanitize IDs so the format is consistent with socket-emitted messages.
-    // Without this, loaded messages have real MongoDB IDs but socket messages have
-    // obfuscated IDs, causing isMatch() in addMessage to fail and preventing
-    // real-time deduplication from working correctly.
-    res.status(200).json(sanitizeForOrbit(messages));
+    res.status(200).json(messages);
   } catch (error) {
     console.error("error in getMessages controller: ", error.message);
     res.status(500).json({
@@ -94,24 +77,10 @@ export const sendMessage = async (req, res) => {
       });
     }
 
-    let {
-      text, idempotencyKey,
-      // v3: Double Ratchet (flat wire format matching doubleRatchet.js output)
-      v, ciphertext, dh, n, pn, x3dh,
-      // v2: ECDH-based E2EE
-      ephemeralPublicKey, encryptedContent, aad, iv,
-      // v1 legacy
-      encryptedKeyForReceiver, encryptedKeyForSender,
-    } = parsed.data;
-
-    // SECURITY BOUNDARY: Never accept plaintext alongside ciphertext
-    if (ciphertext || encryptedContent || encryptedKeyForReceiver) {
-      text = undefined;
-    }
+    const { idempotencyKey, v, ciphertext, dh, n, pn, iv, x3dh } = parsed.data;
 
     const { id: receiverId } = req.params;
     const senderId = req.user._id;
-    const realReceiverId = getRealId(receiverId);
 
     // Idempotency check: if we already saved this message, return it immediately
     if (idempotencyKey) {
@@ -123,36 +92,26 @@ export const sendMessage = async (req, res) => {
       if (existing) {
         // Re-emit for reliability: ensure receiver gets it even if first emit failed
         try {
-          const sanitizedExisting = sanitizeForOrbit(existing);
-          await emitToUser(senderId, "newMessage", sanitizedExisting);
-          await emitToUser(realReceiverId, "newMessage", sanitizedExisting);
+          await emitToUser(senderId, "newMessage", existing);
+          await emitToUser(receiverId, "newMessage", existing);
         } catch (e) {
           console.warn("Socket.IO replay emission failed:", e.message);
         }
-        return res.status(200).json(sanitizeForOrbit(existing));
+        return res.status(200).json(existing);
       }
     }
 
     const newMessage = new Message({
       senderId,
-      receiverId: realReceiverId,
-      text,
+      receiverId,
       idempotencyKey,
-      // v3: Double Ratchet
       v,
       ciphertext,
       dh,
       n,
       pn,
-      x3dh,
-      // v2: ECDH-based E2EE
-      ephemeralPublicKey,
-      encryptedContent,
-      aad,
       iv,
-      // v1 legacy
-      encryptedKeyForReceiver,
-      encryptedKeyForSender,
+      x3dh,
     });
 
     await newMessage.save();
@@ -166,7 +125,7 @@ export const sendMessage = async (req, res) => {
         profilePic: req.user.profilePic,
       },
       receiverId: {
-        _id: realReceiverId.toString(), // Use the real ID here; sanitizeForOrbit will obfuscate it once
+        _id: receiverId.toString(),
       },
       createdAt: newMessage.createdAt.toISOString(),
       updatedAt: newMessage.updatedAt.toISOString()
@@ -174,16 +133,13 @@ export const sendMessage = async (req, res) => {
 
     // Emit socket event for real-time messaging
     try {
-      const sanitizedMessage = sanitizeForOrbit(populatedMessage);
-      // Emit to sender using their real ID
-      await emitToUser(senderId, "newMessage", sanitizedMessage);
-      // Emit to receiver using their real ID
-      await emitToUser(realReceiverId, "newMessage", sanitizedMessage);
+      await emitToUser(senderId, "newMessage", populatedMessage);
+      await emitToUser(receiverId, "newMessage", populatedMessage);
     } catch (socketError) {
       console.warn("Socket.IO emission failed:", socketError.message);
     }
 
-    res.status(201).json(sanitizeForOrbit(populatedMessage));
+    res.status(201).json(populatedMessage);
   } catch (error) {
     console.error("error in sendMessage controller: ", error.message);
     res.status(500).json({
@@ -226,80 +182,6 @@ export const deleteMessage = async (req, res) => {
     res.status(200).json({ success: true, message: "Message deleted successfully" });
   } catch (error) {
     console.error("error in deleteMessage controller: ", error.message);
-    res.status(500).json({
-      success: false,
-      error: { code: "SERVER_ERROR", message: "Internal server error" },
-    });
-  }
-};
-
-export const updateMessage = async (req, res) => {
-  try {
-    const { messageId } = req.params;
-    const { text } = req.body;
-    const userId = req.user._id;
-
-    const updateSchema = z.object({
-      text: z.string().min(1, "Text cannot be empty").max(2000, "Text too long").trim()
-    });
-
-    const parsed = updateSchema.safeParse({ text });
-    if (!parsed.success) {
-      return res.status(400).json({
-        success: false,
-        error: { code: "VALIDATION_ERROR", message: parsed.error.issues[0].message },
-      });
-    }
-
-    const sanitizedText = parsed.data.text;
-
-    const message = await Message.findById(messageId);
-    if (!message) {
-      return res.status(404).json({ success: false, error: { code: "NOT_FOUND", message: "Message not found" } });
-    }
-
-    if (message.senderId.toString() !== userId.toString()) {
-      return res.status(403).json({ success: false, error: { code: "FORBIDDEN", message: "Unauthorized" } });
-    }
-
-    if (message.ciphertext || message.encryptedContent || message.v) {
-      return res.status(400).json({ success: false, error: { code: "BAD_REQUEST", message: "Cannot edit an encrypted message in plaintext." } });
-    }
-
-    message.text = sanitizedText;
-    await message.save();
-
-    // Construct populated message for socket emission without re-fetching
-    const populatedMessage = {
-      ...message.toObject(),
-      _id: message._id.toString(),
-      senderId: {
-        _id: req.user._id.toString(),
-        username: req.user.username,
-        profilePic: req.user.profilePic,
-      },
-      receiverId: message.receiverId ? { _id: message.receiverId.toString() } : undefined,
-      nexusId: message.nexusId ? { _id: message.nexusId.toString() } : undefined,
-      createdAt: message.createdAt ? message.createdAt.toISOString() : undefined,
-      updatedAt: message.updatedAt ? message.updatedAt.toISOString() : undefined,
-    };
-
-    // Emit update event via socket
-    const io = getIO();
-    if (message.receiverId) {
-      io.to(userId.toString())
-        .to(message.receiverId.toString())
-        .emit("messageUpdated", populatedMessage);
-    } else {
-      io.to(message.nexusId.toString()).emit(
-        "messageUpdated",
-        populatedMessage,
-      );
-    }
-
-    res.status(200).json(populatedMessage);
-  } catch (error) {
-    console.error("error in updateMessage controller: ", error.message);
     res.status(500).json({
       success: false,
       error: { code: "SERVER_ERROR", message: "Internal server error" },

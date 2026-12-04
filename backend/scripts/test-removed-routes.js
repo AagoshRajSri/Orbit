@@ -8,6 +8,7 @@
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import crypto from "node:crypto";
 import os from "node:os";
 
 const LOCAL_MONGO_URI = "mongodb://127.0.0.1:27017/orbit_smoke";
@@ -51,11 +52,11 @@ async function main() {
       DB_URI: LOCAL_MONGO_URI,
       REDIS_URL: LOCAL_REDIS_URL,
       JWT_SECRET: "removed_routes_test_jwt_secret_32_chars_min",
-      OBFUSCATION_SECRET: "removed_routes_test_obf_secret_32_chars_min",
-      TOKEN_ENCRYPTION_SECRET: "removed_routes_test_tok_secret_32_chars_min",
-      ALLOW_SIGNUP: "false",
+      ALLOW_SIGNUP: "true",
       FRONTEND_URL: "http://127.0.0.1:5173",
     };
+
+    let tempAccount = null;
 
     serverProc = spawn(process.execPath, ["src/index.js"], {
       env: childEnv,
@@ -64,6 +65,23 @@ async function main() {
     serverProc.stderr.on("data", (d) => process.stderr.write(`[server] ${d}`));
 
     await waitForHealth(BASE_URL);
+
+    // Sign up temporary user so protected route prefixes (prekeys, message) hit 404 instead of 401
+    const suffix = crypto.randomBytes(3).toString("hex");
+    const password = `RemRoute!${suffix}9`;
+    const upRes = await fetch(`${BASE_URL}/api/auth/signup`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        handle: `rem_${suffix}#TagR1`,
+        email: `rem_${suffix}@example.com`,
+        password,
+      }),
+    });
+    const upJson = await upRes.json();
+    assert.equal(upRes.status, 201, `Temp signup failed: ${upRes.status}`);
+    const authToken = upJson.data.authToken;
+    tempAccount = { token: authToken, password };
 
     const removedEndpoints = [
       ["GET", "/api/starweave/challenge"],
@@ -78,34 +96,49 @@ async function main() {
       ["POST", "/api/auth/contacts"],
       ["GET", "/api/contacts/search?q=abc"],
       ["POST", "/api/contacts/request"],
+      ["POST", "/api/prekeys/hybrid-bundle"],
+      ["PATCH", "/api/message/000000000000000000000000"],
     ];
 
-    // Confirm /api/message/users is no longer a dedicated route (falls through to protected /:id -> 401)
-    const msgUsersRes = await fetch(`${BASE_URL}/api/message/users`, {
-      method: "GET",
-      headers: { Authorization: "Bearer dummy-route-probe-token" },
-    });
-    assert.equal(msgUsersRes.status, 401, `Expected /api/message/users to hit protected /:id -> 401, got ${msgUsersRes.status}`);
-    console.log("[shadow-check] GET /api/message/users -> falls through to protected /:id (401) OK");
-
-    for (const [method, endpoint] of removedEndpoints) {
-      const res = await fetch(`${BASE_URL}${endpoint}`, {
-        method,
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: "Bearer dummy-route-probe-token",
-        },
-        body: method === "GET" ? undefined : JSON.stringify({}),
+    try {
+      // Confirm /api/message/users is no longer a dedicated route (falls through to protected /:id -> 401 unauth)
+      const msgUsersRes = await fetch(`${BASE_URL}/api/message/users`, {
+        method: "GET",
+        headers: { Authorization: "Bearer dummy-route-probe-token" },
       });
-      assert.equal(
-        res.status,
-        404,
-        `Expected ${method} ${endpoint} -> 404, got ${res.status}`
-      );
-      console.log(`[404-check] ${method} ${endpoint} -> 404 OK`);
-    }
+      assert.equal(msgUsersRes.status, 401, `Expected /api/message/users to hit protected /:id -> 401, got ${msgUsersRes.status}`);
+      console.log("[shadow-check] GET /api/message/users -> falls through to protected /:id (401) OK");
 
-    console.log("REMOVED ROUTES 404 TEST PASSED");
+      for (const [method, endpoint] of removedEndpoints) {
+        const res = await fetch(`${BASE_URL}${endpoint}`, {
+          method,
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${authToken}`,
+          },
+          body: method === "GET" ? undefined : JSON.stringify({}),
+        });
+        assert.equal(
+          res.status,
+          404,
+          `Expected ${method} ${endpoint} -> 404, got ${res.status}`
+        );
+        console.log(`[404-check] ${method} ${endpoint} -> 404 OK`);
+      }
+
+      console.log("REMOVED ROUTES 404 TEST PASSED");
+    } finally {
+      if (tempAccount) {
+        await fetch(`${BASE_URL}/api/auth/delete-account`, {
+          method: "DELETE",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${tempAccount.token}`,
+          },
+          body: JSON.stringify({ password: tempAccount.password }),
+        }).catch(() => {});
+      }
+    }
   } finally {
     if (serverProc && !serverProc.killed) {
       serverProc.kill("SIGTERM");

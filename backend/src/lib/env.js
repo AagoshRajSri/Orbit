@@ -45,8 +45,6 @@ export function validateEnv(env = process.env) {
   if (env.NODE_ENV === "production") {
     const recommended = [
       "FRONTEND_URL",
-      "OBFUSCATION_SECRET",
-      "TOKEN_ENCRYPTION_SECRET",
     ];
     const missingRecommended = recommended.filter(
       (key) => !env[key] || String(env[key]).trim() === ""

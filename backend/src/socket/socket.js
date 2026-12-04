@@ -2,7 +2,6 @@ import jwt from "jsonwebtoken";
 import User from "../models/user.model.js";
 import { redisClient, isRedisAvailable } from "../lib/redis.js";
 import securityService from "../services/security.service.js";
-import { getRealId } from "../lib/obfuscation.js";
 import Nexus from "../models/nexus.model.js";
 
 // In-memory rate limiting fallback
@@ -61,9 +60,7 @@ export const initializeSocketIO = (io) => {
       }
       const decoded = jwt.verify(token, process.env.JWT_SECRET);
 
-      // Resolve real ID if it was obfuscated at the client layer
-      const realUserId = getRealId(decoded.userId);
-      const user = await User.findById(realUserId).select("-password");
+      const user = await User.findById(decoded.userId).select("-password");
 
       if (!user) {
         return next(new Error("Identity Mismatch: User record purged or invalid"));
@@ -171,10 +168,9 @@ export const initializeSocketIO = (io) => {
 
     socket.on("joinNexusRoom", async (nexusId) => {
       try {
-        const realNexusId = getRealId(nexusId);
-        const nexus = await Nexus.findById(realNexusId);
+        const nexus = await Nexus.findById(nexusId);
         if (nexus && nexus.members.some(m => m.toString() === socket.userId)) {
-          socket.join(realNexusId.toString());
+          socket.join(nexusId.toString());
         } else {
           console.warn(`[Socket Security] User ${socket.userId} tried to join Nexus room ${nexusId} without membership.`);
         }
@@ -185,17 +181,15 @@ export const initializeSocketIO = (io) => {
 
     socket.on("request-sender-key-distribution", async ({ nexusId, targetUserId }) => {
       try {
-        const realNexusId = getRealId(nexusId);
-        const nexus = await Nexus.findById(realNexusId);
+        const nexus = await Nexus.findById(nexusId);
         if (!nexus || !nexus.members.some(m => m.toString() === socket.userId)) {
-          console.warn(`[Socket] Non-member ${socket.userId} tried to request sender key for ${realNexusId}`);
+          console.warn(`[Socket] Non-member ${socket.userId} tried to request sender key for ${nexusId}`);
           return;
         }
-        const realTargetUserId = getRealId(targetUserId);
-        if (!realTargetUserId || !nexus.members.some(m => m.toString() === realTargetUserId.toString())) {
+        if (!targetUserId || !nexus.members.some(m => m.toString() === targetUserId.toString())) {
           return;
         }
-        emitToUser(realTargetUserId, "sender-key-distribution-requested", { nexusId });
+        emitToUser(targetUserId, "sender-key-distribution-requested", { nexusId });
       } catch (e) {
         console.error("[Socket] sender-key-distribution error:", e);
       }
@@ -256,10 +250,9 @@ export const initializeSocketIO = (io) => {
 
     socket.on("leaveNexusRoom", async (nexusId) => {
       try {
-        const realNexusId = getRealId(nexusId);
-        const nexus = await Nexus.findById(realNexusId);
+        const nexus = await Nexus.findById(nexusId);
         if (nexus && nexus.members.some(m => m.toString() === socket.userId)) {
-          socket.leave(realNexusId.toString());
+          socket.leave(nexusId.toString());
         } else {
           console.warn(`[Socket Security] User ${socket.userId} tried to leave Nexus room ${nexusId} without membership.`);
         }

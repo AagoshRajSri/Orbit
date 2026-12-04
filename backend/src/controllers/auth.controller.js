@@ -7,7 +7,6 @@ import bcrypt from "bcryptjs";
 import { z } from "zod";
 import securityService from "../services/security.service.js";
 import { getAppConfig } from "../lib/env.js";
-import { sanitizeForOrbit } from "../lib/obfuscation.js";
 
 const passwordSchema = z
   .string()
@@ -317,7 +316,8 @@ export const signup = async (req, res) => {
 
     res.status(201).json({
       success: true,
-      data: sanitizeForOrbit({
+      data: {
+        id: newUser._id.toString(),
         _id: newUser._id,
         username: newUser.username,
         orbitTag: newUser.orbitTag,
@@ -328,7 +328,7 @@ export const signup = async (req, res) => {
         updatedAt: newUser.updatedAt,
         authToken: tokens.accessToken,
         sessionId: tokens.sessionId
-      }),
+      },
       message: "User registered successfully",
     });
   } catch (error) {
@@ -421,7 +421,8 @@ export const login = async (req, res) => {
 
     res.status(200).json({
       success: true,
-      data: sanitizeForOrbit({
+      data: {
+        id: user._id.toString(),
         _id: user._id,
         username: user.username,
         orbitTag: user.orbitTag,
@@ -431,7 +432,7 @@ export const login = async (req, res) => {
         updatedAt: user.updatedAt,
         authToken: tokens.accessToken,
         sessionId: tokens.sessionId
-      }),
+      },
       message: "Login successful",
     });
   } catch (error) {
@@ -503,7 +504,7 @@ export const updateProfile = async (req, res) => {
       runValidators: true,
     });
 
-    res.status(200).json(sanitizeForOrbit(updatedUser.toObject()));
+    res.status(200).json(updatedUser.toObject());
   } catch (error) {
     console.error("error in update profile:", error);
     res.status(500).json({
@@ -636,11 +637,12 @@ export const checkAuth = async (req, res) => {
 
     res.status(200).json({
       success: true,
-      data: sanitizeForOrbit({
+      data: {
         ...userObj,
+        id: userObj._id.toString(),
         sessionId: req.sessionId,
         socketToken: req.cookies?.jwt || req.headers["x-auth-token"] || req.headers.authorization?.split(" ")[1],
-      }),
+      },
     });
   } catch (error) {
     console.error("Error in checkAuth controller:", {

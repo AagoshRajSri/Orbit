@@ -200,9 +200,6 @@ import { csrfMiddleware } from "./middleware/csrf.middleware.js";
 app.use(csrfMiddleware);
 app.use(threatDetectionMiddleware);
 
-import { resolveOrbitIds } from "./lib/idResolver.middleware.js";
-app.use("/api", resolveOrbitIds);
-
 // ── Routes ────────────────────────────────────────────────────────────────────
 app.use("/api/auth", authRoutes);
 app.use("/api/message", messageRoutes);

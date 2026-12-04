@@ -1,6 +1,5 @@
 import PrekeyBundle from "../models/prekeyBundle.model.js";
 import User from "../models/user.model.js";
-import { getRealId } from "../lib/obfuscation.js";
 import { z } from "zod";
 
 // ── Validation schemas ────────────────────────────────────────────────────────
@@ -130,7 +129,7 @@ export const replenishOneTimePrekeys = async (req, res) => {
  */
 export const getPrekeyBundle = async (req, res) => {
   try {
-    const realId = getRealId(req.params.userId);
+    const realId = req.params.userId;
     if (!realId) {
       return res.status(400).json({
         success: false,
@@ -198,8 +197,9 @@ export const getPrekeyBundle = async (req, res) => {
  */
 export const getPrekeyStatus = async (req, res) => {
   try {
+    // Check own OPK count / bundle status
     const bundle = await PrekeyBundle.findOne({ userId: req.user._id })
-      .select("oneTimePrekeys spkCreatedAt hybridKem")
+      .select("oneTimePrekeys spkCreatedAt")
       .lean();
 
     if (!bundle) {
@@ -211,77 +211,12 @@ export const getPrekeyStatus = async (req, res) => {
       opkCount: bundle.oneTimePrekeys?.length ?? 0,
       spkCreatedAt: bundle.spkCreatedAt,
       lowWaterMark: (bundle.oneTimePrekeys?.length ?? 0) < 5,
-      hybridKem: bundle.hybridKem?.algorithm
-        ? { algorithm: bundle.hybridKem.algorithm, publishedAt: bundle.hybridKem.publishedAt }
-        : null,
     });
   } catch (error) {
     console.error("[Prekeys] getPrekeyStatus error:", error.message);
     return res.status(500).json({
       success: false,
       error: { code: "SERVER_ERROR", message: "Internal server error" },
-    });
-  }
-};
-
-// ── Phase 4: Hybrid KEM bundle ────────────────────────────────────────────────
-
-const hybridBundleSchema = z.object({
-  classicalPublicKey: z.string().min(20).max(2048),
-  kyberPublicKey:     z.string().min(20).max(8192).nullable().optional(),
-  algorithm:          z.enum(["hybrid-kem-v1", "classical-kem-v1"]),
-});
-
-/**
- * POST /api/prekeys/hybrid-bundle
- * Publish or update the caller's Phase 4 Hybrid KEM public keys.
- * Stored alongside the existing X3DH bundle — backward compatible.
- */
-export const publishHybridBundle = async (req, res) => {
-  try {
-    const parsed = hybridBundleSchema.safeParse(req.body);
-    if (!parsed.success) {
-      return res.status(400).json({
-        success: false,
-        error: { code: "VALIDATION_ERROR", details: parsed.error.issues },
-      });
-    }
-
-    const { classicalPublicKey, kyberPublicKey, algorithm } = parsed.data;
-
-    // Upsert hybrid KEM fields onto the existing prekey bundle
-    // (bundle must exist — classical X3DH bundle is required first)
-    const result = await PrekeyBundle.findOneAndUpdate(
-      { userId: req.user._id },
-      {
-        $set: {
-          "hybridKem.classicalPublicKey": classicalPublicKey,
-          "hybridKem.kyberPublicKey":     kyberPublicKey ?? null,
-          "hybridKem.algorithm":          algorithm,
-          "hybridKem.publishedAt":        new Date(),
-        },
-      },
-      { new: true }
-    );
-
-    if (!result) {
-      return res.status(404).json({
-        success: false,
-        error: { code: "NO_BUNDLE", message: "Publish classical X3DH bundle first before hybrid KEM." },
-      });
-    }
-
-    console.log(`[Phase 4] Hybrid KEM bundle stored for user ${req.user._id} — ${algorithm}`);
-    return res.status(200).json({
-      success:   true,
-      algorithm,
-      pqEnabled: algorithm === "hybrid-kem-v1" && !!kyberPublicKey,
-    });
-  } catch (error) {
-    console.error("[Prekeys] publishHybridBundle error:", error.message);
-    return res.status(500).json({
-      success: false,
-      error: { code: "SERVER_ERROR" },
     });
   }
 };

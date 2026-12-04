@@ -3,43 +3,23 @@ import Message from "../models/message.model.js";
 import NexusSenderKeyDistribution from "../models/nexusSenderKeyDistribution.model.js";
 import PrekeyBundle from "../models/prekeyBundle.model.js";
 import { getIO, emitToNexus } from "../socket/socket.js";
-import { getRealId, sanitizeForOrbit } from "../lib/obfuscation.js";
 import { z } from "zod";
-
-const escapeHtml = (str) => {
-  if (!str) return "";
-  const htmlEscapes = {
-    "&": "&amp;",
-    "<": "&lt;",
-    ">": "&gt;",
-    '"': "&quot;",
-    "'": "&#39;",
-  };
-  return String(str).replace(/[&<>"']/g, (char) => htmlEscapes[char]);
-};
-
-const sanitizeUsername = (username) => escapeHtml(String(username || "Unknown"));
 
 const nexusDataSchema = z.object({
   name: z.string().min(2).max(50).trim().optional(),
   description: z.string().max(500).optional(),
 });
 
-const nexusMessageSchema = z
+export const nexusMessageSchema = z
   .object({
-    text:           z.string().max(2000).nullable().optional(),
-    idempotencyKey: z.string().optional(),
-    // ── v4: Sender Key encrypted group message ──────────────────────────────
-    v:          z.number().int().min(1).max(10).optional(),
-    ciphertext: z.string().optional(), // AES-GCM encrypted payload
-    iv:         z.string().optional(), // 96-bit IV
-    n:          z.number().int().optional(), // Chain counter
-    sig:        z.string().optional(), // ECDSA signature
+    v: z.literal(4),
+    ciphertext: z.string().min(1),
+    iv: z.string().min(1),
+    n: z.number().int().min(0),
+    sig: z.string().min(1),
+    idempotencyKey: z.string().min(1).optional(),
   })
-  .refine(
-    (data) => data.text || data.ciphertext,
-    { message: "Message must contain either text or encrypted content" }
-  );
+  .strict();
 
 export const getNexus = async (req, res) => {
   try {
@@ -150,7 +130,7 @@ export const createNexus = async (req, res) => {
     const io = getIO();
     io.to(creatorId.toString()).emit("nexusJoined", populatedNexus);
 
-    res.status(201).json(sanitizeForOrbit(populatedNexus.toObject()));
+    res.status(201).json(populatedNexus.toObject());
   } catch (error) {
     console.error("Error in createNexus:", error);
     res.status(500).json({ message: "Internal server error" });
@@ -204,28 +184,9 @@ export const removeNexusMember = async (req, res) => {
 
     const realNexusId = nexus._id.toString();
     const io = getIO();
-    const safeUsername = sanitizeUsername(req.user.username);
-    const systemMsg = new Message({
-      senderId: userId,
-      nexusId: realNexusId,
-      text: `${safeUsername} removed a member from the Nexus`,
-      isSystem: true,
-    });
-    await systemMsg.save();
-
-    // Construct populated system message manually
-    const populated = {
-      ...systemMsg.toObject(),
-      senderId: {
-        _id: req.user._id,
-        username: req.user.username,
-        profilePic: req.user.profilePic,
-      },
-    };
-    io.to(realNexusId).emit("newNexusMessage", populated);
 
     io.to(realNexusId).emit("memberRemovedFromNexus", {
-      nexusId: nexusId, // Keep obfuscated ID for client matching
+      nexusId: realNexusId,
       userId: memberId,
       username: removedUsername,
     });
@@ -321,26 +282,8 @@ export const joinNexus = async (req, res) => {
       .populate("creator", "username profilePic")
       .populate("members", "username profilePic");
 
-    // Inform other members via socket (optional but good for "User joined" notifications)
+    // Inform other members via socket
     const io = getIO();
-
-    const systemMsg = new Message({
-      senderId: userId,
-      nexusId: nexus._id,
-      text: `${sanitizeUsername(req.user.username)} joined the Nexus`,
-      isSystem: true,
-    });
-    await systemMsg.save();
-
-    const populated = {
-      ...systemMsg.toObject(),
-      senderId: {
-        _id: req.user._id,
-        username: req.user.username,
-        profilePic: req.user.profilePic,
-      },
-    };
-    io.to(nexus._id.toString()).emit("newNexusMessage", populated);
 
     io.to(nexus._id.toString()).emit("userJoinedNexus", {
       nexusId: nexus._id,
@@ -365,7 +308,7 @@ export const getMyNexuses = async (req, res) => {
       .populate("members", "username profilePic")
       .sort({ updatedAt: -1 });
 
-    res.status(200).json(sanitizeForOrbit(nexuses.map(n => n.toObject())));
+    res.status(200).json(nexuses.map(n => n.toObject()));
   } catch (error) {
     console.error("Error in getMyNexuses:", error.message);
     res.status(500).json({ message: "Internal server error" });
@@ -376,13 +319,12 @@ export const getMyNexuses = async (req, res) => {
   try {
     const { nexusId } = req.params;
     const { cursor, limit = 50 } = req.query;
-    const realNexusId = getRealId(nexusId);
     const userId = req.user._id;
 
     const parsedLimit = Math.min(Math.max(parseInt(limit) || 50, 1), 100);
 
     // Check if user is a member
-    const nexus = await Nexus.findById(realNexusId);
+    const nexus = await Nexus.findById(nexusId);
     if (
       !nexus ||
       !nexus.members.some((id) => id.toString() === userId.toString())
@@ -390,7 +332,7 @@ export const getMyNexuses = async (req, res) => {
       return res.status(403).json({ message: "Access denied" });
     }
 
-    const query = { nexusId: realNexusId };
+    const query = { nexusId };
     if (cursor) {
       query._id = { $lt: cursor };
     }
@@ -404,10 +346,7 @@ export const getMyNexuses = async (req, res) => {
 
     messages = messages.reverse();
 
-    // Sanitize IDs to match the format of socket-emitted nexus messages (obfuscated).
-    // Without this, loaded messages have real MongoDB IDs but incoming socket messages
-    // have obfuscated IDs — causing isNexusMatch() in addNexusMessage to fail.
-    res.status(200).json(sanitizeForOrbit(messages));
+    res.status(200).json(messages);
   } catch (error) {
     console.error("Error in getNexusMessages:", error.message);
     res.status(500).json({ message: "Internal server error" });
@@ -422,18 +361,16 @@ export const sendNexusMessage = async (req, res) => {
     const parsed = nexusMessageSchema.safeParse(req.body);
     if (!parsed.success) {
       return res.status(400).json({
-        message: "Invalid input data",
-        errors: parsed.error.errors,
+        success: false,
+        error: {
+          code: "VALIDATION_ERROR",
+          message: "Invalid input data",
+          details: parsed.error.issues,
+        },
       });
     }
 
-    let { text, idempotencyKey, v, ciphertext, iv, n, sig } = parsed.data;
-
-    // SECURITY BOUNDARY: Never accept plaintext alongside ciphertext
-    // If a client (or attacker) sends both, force E2EE compliance by stripping plaintext
-    if (ciphertext) {
-      text = undefined;
-    }
+    const { idempotencyKey, v, ciphertext, iv, n, sig } = parsed.data;
 
     // Idempotency check: if we already saved this message, return it immediately
     if (idempotencyKey) {
@@ -442,13 +379,12 @@ export const sendNexusMessage = async (req, res) => {
         "username profilePic"
       );
       if (existing) {
-        return res.status(200).json(sanitizeForOrbit(existing));
+        return res.status(200).json(existing);
       }
     }
 
     // Check if user is a member
-    const realNexusId = getRealId(nexusId);
-    const nexus = await Nexus.findById(realNexusId);
+    const nexus = await Nexus.findById(nexusId);
     if (!nexus) {
       return res.status(404).json({ message: "Nexus not found" });
     }
@@ -464,8 +400,7 @@ export const sendNexusMessage = async (req, res) => {
 
     const newMessage = new Message({
       senderId,
-      nexusId: realNexusId,
-      text,
+      nexusId,
       idempotencyKey,
       // v4: Sender Key encrypted group message
       v,
@@ -485,20 +420,19 @@ export const sendNexusMessage = async (req, res) => {
         username: req.user.username,
         profilePic: req.user.profilePic,
       },
-      nexusId: realNexusId.toString(),
+      nexusId: nexusId.toString(),
       createdAt: newMessage.createdAt.toISOString(),
       updatedAt: newMessage.updatedAt.toISOString(),
     };
 
-    // Emit to all nexus members using the REAL room ID
+    // Emit to all nexus members
     try {
-      const sanitizedMessage = sanitizeForOrbit(populatedMessage);
-      emitToNexus(realNexusId, "newNexusMessage", sanitizedMessage);
+      emitToNexus(nexusId, "newNexusMessage", populatedMessage);
     } catch (socketError) {
       console.warn("Nexus socket emission failed:", socketError.message);
     }
 
-    res.status(201).json(sanitizeForOrbit(populatedMessage));
+    res.status(201).json(populatedMessage);
   } catch (error) {
     console.error("Error in sendNexusMessage:", error.message);
     res.status(500).json({ message: "Internal server error" });
@@ -530,27 +464,9 @@ export const leaveNexus = async (req, res) => {
     await nexus.save();
 
     const realNexusIdStr = nexus._id.toString();
-    const systemMsg = new Message({
-      senderId: userId,
-      nexusId: realNexusIdStr,
-      text: `${sanitizeUsername(req.user.username)} left the Nexus`,
-      isSystem: true,
-    });
-    await systemMsg.save();
-
-    const populated = {
-      ...systemMsg.toObject(),
-      senderId: {
-        _id: req.user._id,
-        username: req.user.username,
-        profilePic: req.user.profilePic,
-      },
-    };
-
     const io = getIO();
-    io.to(realNexusIdStr).emit("newNexusMessage", populated);
     io.to(realNexusIdStr).emit("userLeftNexus", {
-      nexusId: nexusId, // Keep obfuscated ID for client
+      nexusId: realNexusIdStr,
       userId,
       username: req.user.username,
     });
@@ -656,7 +572,6 @@ export const publishSenderKeyDistributions = async (req, res) => {
   try {
     const { nexusId } = req.params;
     const senderId    = req.user._id;
-    const realNexusId = getRealId(nexusId);
 
     const schema = z.object({
       distributions: z.array(z.object({
@@ -682,7 +597,7 @@ export const publishSenderKeyDistributions = async (req, res) => {
     }
 
     // Verify sender is a nexus member
-    const nexus = await Nexus.findById(realNexusId).select("members");
+    const nexus = await Nexus.findById(nexusId).select("members");
     if (!nexus || !nexus.members.some((m) => m.toString() === senderId.toString())) {
       return res.status(403).json({ success: false, error: { code: "FORBIDDEN", message: "Not a member" } });
     }
@@ -696,9 +611,9 @@ export const publishSenderKeyDistributions = async (req, res) => {
     const ops = distributions.map(({ recipientId, ciphertext, iv, x3dh }) => ({
       updateOne: {
         filter: {
-          nexusId:     realNexusId,
+          nexusId,
           senderId,
-          recipientId: getRealId(recipientId),
+          recipientId,
         },
         update: { $set: { ciphertext, iv, x3dh, updatedAt: new Date() } },
         upsert: true,
@@ -710,10 +625,9 @@ export const publishSenderKeyDistributions = async (req, res) => {
     try {
       const io = getIO();
       distributions.forEach(({ recipientId }) => {
-        const realRecipientId = getRealId(recipientId);
-        io.to(realRecipientId.toString()).emit("sender-key-distribution-published", {
+        io.to(recipientId.toString()).emit("sender-key-distribution-published", {
           nexusId,
-          senderId: sanitizeForOrbit(senderId.toString())
+          senderId: senderId.toString(),
         });
       });
     } catch (socketError) {
@@ -735,32 +649,15 @@ export const getSenderKeyDistributions = async (req, res) => {
   try {
     const { nexusId } = req.params;
     const userId      = req.user._id;
-    const realNexusId = getRealId(nexusId);
 
     const distributions = await NexusSenderKeyDistribution.find({
-      nexusId:     realNexusId,
+      nexusId,
       recipientId: userId,
     }).lean();
 
-    // Preserve raw x3dh.opkId — it's a UUID key identifier, not a DB ObjectId
-    const rawOpkIds = new Map();
-    for (const d of distributions) {
-      if (d.x3dh?.opkId) rawOpkIds.set(d._id.toString(), d.x3dh.opkId);
-    }
-
-    const sanitized = sanitizeForOrbit(distributions);
-
-    for (const d of sanitized) {
-      const id = d._id?.toString() || d.id;
-      const realId = getRealId(id);
-      if (realId && rawOpkIds.has(realId) && d.x3dh) {
-        d.x3dh.opkId = rawOpkIds.get(realId);
-      }
-    }
-
     return res.status(200).json({
       success: true,
-      distributions: sanitized,
+      distributions,
     });
   } catch (error) {
     console.error("[Nexus] getSenderKeyDistributions error:", error.message);
@@ -777,9 +674,8 @@ export const getMemberPublicKeys = async (req, res) => {
   try {
     const { nexusId } = req.params;
     const userId      = req.user._id;
-    const realNexusId = getRealId(nexusId);
 
-    const nexus = await Nexus.findById(realNexusId).select("members");
+    const nexus = await Nexus.findById(nexusId).select("members");
     if (!nexus || !nexus.members.some((m) => m.toString() === userId.toString())) {
       return res.status(403).json({ success: false, error: { code: "FORBIDDEN" } });
     }
@@ -794,7 +690,6 @@ export const getMemberPublicKeys = async (req, res) => {
 
     // Pop one OPK per member atomically
     const result = [];
-    const rawOpkIds = new Map(); // preserve original OPK IDs — sanitizeForOrbit
     for (const bundle of bundles) {
       let oneTimePrekey   = null;
       let oneTimePrekeyId = null;
@@ -818,20 +713,9 @@ export const getMemberPublicKeys = async (req, res) => {
         oneTimePrekey,
         oneTimePrekeyId,
       });
-      if (oneTimePrekeyId) rawOpkIds.set(bundle.userId.toString(), oneTimePrekeyId);
     }
 
-    const sanitized = sanitizeForOrbit(result);
-
-    // Restore original oneTimePrekeyId — it's an internal key identifier,
-    // not a database ObjectId, so sanitizeForOrbit must not obfuscate it.
-    for (const member of sanitized) {
-      const realId = getRealId(member.userId);
-      const original = rawOpkIds.get(realId);
-      if (original) member.oneTimePrekeyId = original;
-    }
-
-    return res.status(200).json({ success: true, members: sanitized });
+    return res.status(200).json({ success: true, members: result });
   } catch (error) {
     console.error("[Nexus] getMemberPublicKeys error:", error.message);
     return res.status(500).json({ success: false, error: { code: "SERVER_ERROR" } });

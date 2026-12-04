@@ -20,29 +20,30 @@ const messageSchema = new mongoose.Schema(
       required: function() { return !this.receiverId; },
       index: true,
     },
-    text: {
-      type: String, // Kept for legacy/fallback, but will be encrypted client-side
-    },
-    image: {
-      type: String,
-    },
-    // ── Protocol version ───────────────────────────────────────────────────────
+    // ── Protocol version (3 = Double Ratchet DM, 4 = Sender Key Nexus) ─────────
     v: {
       type: Number,
-      default: null, // null = legacy, 2 = ECDH, 3 = Double Ratchet
+      required: true,
+      enum: [3, 4],
     },
-    // ── v3: Double Ratchet fields (flat wire format) ───────────────────────────
+    // ── v3: Double Ratchet & v4: Sender Key envelope fields ────────────────────
     ciphertext: {
-      type: String, // Base64 AES-GCM ciphertext of the ratchet-encrypted payload
+      type: String,
+      required: true,
     },
     dh: {
-      type: String, // Sender's current ratchet DH public key (base64 SPKI)
+      type: String, // Sender's current ratchet DH public key (base64 SPKI, v3)
     },
     n: {
       type: Number, // Message number in current sending chain
+      required: true,
     },
     pn: {
       type: Number, // Number of messages in previous sending chain (v3)
+    },
+    iv: {
+      type: String,
+      required: true,
     },
     // v4 Nexus Sender Key — ECDSA signature over "<n>:<ciphertext>"
     sig: {
@@ -52,18 +53,6 @@ const messageSchema = new mongoose.Schema(
       identityKey:  { type: String }, // Sender's long-term IK (base64)
       ephemeralKey: { type: String }, // Sender's ephemeral EK (base64)
       opkId:        { type: String }, // ID of consumed one-time prekey (or null)
-    },
-    // ── v2: ECDH + HKDF + AES-GCM fields (legacy, kept for backward compat) ──
-    ephemeralPublicKey: { type: String },
-    encryptedContent:   { type: String },
-    aad: { type: String },
-    iv:  { type: String },
-    // ── v1 legacy: RSA-OAEP fields ────────────────────────────────────────────
-    encryptedKeyForReceiver: { type: String },
-    encryptedKeyForSender:   { type: String },
-    isSystem: {
-      type: Boolean,
-      default: false,
     },
     idempotencyKey: {
       type: String,

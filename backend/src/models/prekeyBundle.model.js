@@ -12,11 +12,6 @@ import mongoose from "mongoose";
  *   - signedPrekey:   Medium-term ECDH public key (rotated ~weekly)
  *   - spkSignature:   ECDSA signature of signedPrekey by signingKey
  *   - oneTimePrekeys: Array of single-use ECDH public keys (consumed on handshake)
- *
- * Phase 4 (Post-Quantum) additions:
- *   - hybridKem.classicalPublicKey: P-256 ECDH public key (classical KEM component)
- *   - hybridKem.kyberPublicKey:     ML-KEM-768 (Kyber) public key (PQ component)
- *   - hybridKem.algorithm:          "hybrid-kem-v1" | "classical-kem-v1"
  */
 const prekeyBundleSchema = new mongoose.Schema(
   {
@@ -57,19 +52,6 @@ const prekeyBundleSchema = new mongoose.Schema(
         publicKey: { type: String, required: true },
       },
     ],
-
-    // ── Phase 4: Hybrid KEM bundle (Post-Quantum) ─────────────────────────────
-    // Optional — present only if the client supports ML-KEM-768.
-    // When absent, the server falls back to serving the classical X3DH bundle only.
-    hybridKem: {
-      // P-256 ECDH public key (base64 SPKI) — classical component of hybrid KEM
-      classicalPublicKey: { type: String, default: null },
-      // ML-KEM-768 public key (base64) — post-quantum component
-      kyberPublicKey:     { type: String, default: null },
-      // "hybrid-kem-v1" when both keys present, "classical-kem-v1" when PQ unavailable
-      algorithm:          { type: String, default: null },
-      publishedAt:        { type: Date,   default: null },
-    },
   },
   { timestamps: true }
 );

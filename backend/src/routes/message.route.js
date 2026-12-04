@@ -5,7 +5,6 @@ import {
   getMessage,
   sendMessage,
   deleteMessage,
-  updateMessage,
 } from "../controllers/message.controller.js";
 
 const router = express.Router();
@@ -14,6 +13,5 @@ router.get("/:id", protectRoute, apiLimiter, getMessage);
 
 router.post("/send/:id", protectRoute, messageLimiter, sendMessage);
 router.delete("/:messageId", protectRoute, deleteMessage);
-router.patch("/:messageId", protectRoute, updateMessage);
 
 export default router;

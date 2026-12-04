@@ -23,7 +23,6 @@ const CSRF_EXEMPT_PATHS = new Set([
   "/api/auth/logout",       // Session destruction is safe to exempt
   "/api/prekeys/bundle",
   "/api/prekeys/replenish",
-  "/api/prekeys/hybrid-bundle",
 ]);
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);

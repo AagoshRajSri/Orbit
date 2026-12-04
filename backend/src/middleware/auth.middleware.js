@@ -93,13 +93,6 @@ export const protectRoute = async (req, res, next) => {
       return res.status(404).json({ success: false, error: { code: "USER_NOT_FOUND", message: "User not found" } });
     }
 
-    // TODO: zero writers remain for user.isLocked after admin removal; delete in Commit 9 unless re-wired to abuse controls.
-    if (user.isLocked) {
-      userCache.delete(decoded.userId);
-      console.warn("[AuthMiddleware] User is locked/banned:", decoded.userId);
-      return res.status(403).json({ success: false, error: { code: "USER_LOCKED", message: "Account has been suspended by an administrator." } });
-    }
-
     const lastActiveTime = activeSession.lastActive ? new Date(activeSession.lastActive).getTime() : 0;
     if (now - lastActiveTime > 60000) {
       activeSession.lastActive = new Date();

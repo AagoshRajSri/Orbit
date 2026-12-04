@@ -14,15 +14,18 @@
 - `GET /health` in `backend/src/index.js` checks `global.mongoose?.connections`, which is not assigned by `backend/src/lib/db.js`, and uses a static `isRedisAvailable` flag rather than a live ping; in production/container runs without Redis or under standard Mongoose initialization, `/health` can report `mongodb: "disconnected"` / `redis: "disconnected"` regardless of actual state.
 - `/health` is exempted from the production HTTPS redirect by exact `req.path !== "/health"` match so local/Docker container healthchecks receive `200 OK`.
 - Both `/health` dependency checks (real live probes + tests) and production TLS/proxy redirect behavior must be rebuilt cleanly after the strip.
-- Strip Commit 9 remains pending (legacy crypto/wire formats/fallbacks).
+- **Raw IDs in interim (Commit 9):** `obfuscation.js` (`orb_*` ID encryption + `orbit-default-obfuscation-secret`) and `idResolver.middleware.js` were deleted. HTTP routes, payloads, and Socket.IO events now pass/return raw Mongo ObjectIds directly until keypair identity replaces ObjectId identifiers in plan step 7.
+- All 9 backend strip commits are complete (`strip-complete` tag). Next phase: plan step 7 (keypair identity), `packages/core`, and step 9 (relay rewrite).
 
-## 3. Open DM Send Authorization & Removed Server Abuse Controls (Commit 7)
+## 3. Open DM Send Authorization & Removed Server Abuse Controls (Commit 7 & Commit 9)
 - `POST /api/message/send/:id` (`sendMessage` in `backend/src/controllers/message.controller.js`) never enforced contact membership or `blockedContacts` checks; only `protectRoute` gates delivery.
 - Removing contacts, `blockedContacts`, `reportContact`, and `User.moderationFlags` in Commit 7 removes the only server-side block/report controls, leaving **no server-side sender blocklist, allowlist, or per-pair anti-spam gate** against unsolicited DMs from any authenticated user who knows a `receiverId` until sealed-sender / client-side blocking / relay rate controls are designed.
+- In Commit 9, `User.isLocked` (which had zero remaining writers after admin removal) was also deleted from `User`, `auth.middleware.js`, and `lib/utils.js`.
 
-## 4. `user.isLocked` Orphaned Readers
-- After removing admin endpoints in Commit 4, **zero writers remain** for `user.isLocked` (`User` schema + `auth.middleware.js` + `lib/utils.js` only read it).
-- Marked with `TODO` comments; remove `isLocked` in Commit 9 unless re-wired to automated abuse controls.
+## 4. Removed Plaintext & Legacy Crypto Surface (Commit 9)
+- DM `POST /api/message/send/:id` accepts strictly `v: 3` Double Ratchet envelopes (`.strict()` schema); Nexus `POST /api/nexus/:nexusId/send` accepts strictly `v: 4` Sender Key envelopes (`.strict()` schema).
+- Plaintext `text`/`image` fields, v1 RSA-OAEP, v2 ECDH, unknown fields, and `PATCH /api/message/:messageId` (`updateMessage`) are removed and rejected with `400 VALIDATION_ERROR` (no silent stripping).
+- `hybridKem` (`/api/prekeys/hybrid-bundle`) and unused `lib/encryption.js` were deleted.
 
 ## 4. PII in Logs (To Sanitize After Strip)
 Audit of remaining `logger.*` and `console.*` calls in `backend/src/` (intentionally left untouched in Commit 4):
