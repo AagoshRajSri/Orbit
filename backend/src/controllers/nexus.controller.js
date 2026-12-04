@@ -13,11 +13,11 @@ const nexusDataSchema = z.object({
 export const nexusMessageSchema = z
   .object({
     v: z.literal(4),
-    ciphertext: z.string().min(1),
-    iv: z.string().min(1),
-    n: z.number().int().min(0),
-    sig: z.string().min(1),
-    idempotencyKey: z.string().min(1).optional(),
+    ciphertext: z.string().min(1).max(65536),
+    iv: z.string().min(1).max(64),
+    n: z.number().int().min(0).max(1_000_000_000),
+    sig: z.string().min(1).max(512),
+    idempotencyKey: z.string().min(1).max(128).optional(),
   })
   .strict();
 
@@ -575,16 +575,16 @@ export const publishSenderKeyDistributions = async (req, res) => {
 
     const schema = z.object({
       distributions: z.array(z.object({
-        recipientId:  z.string().min(1),
-        ciphertext:   z.string().min(1),
-        iv:           z.string().min(1),
+        recipientId:  z.string().min(1).max(128),
+        ciphertext:   z.string().min(1).max(8192),
+        iv:           z.string().min(1).max(64),
         x3dh: z.object({
-          identityKey:  z.string(),
-          ephemeralKey: z.string(),
-          opkId:        z.string().nullable().optional(),
-        }),
-      })).min(0).max(500),
-    });
+          identityKey:  z.string().min(1).max(512),
+          ephemeralKey: z.string().min(1).max(512),
+          opkId:        z.string().min(1).max(128).nullable().optional(),
+        }).strict(),
+      }).strict()).min(0).max(500),
+    }).strict();
 
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {

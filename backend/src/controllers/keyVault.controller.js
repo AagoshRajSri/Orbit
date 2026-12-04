@@ -1,6 +1,44 @@
 import KeyVault from "../models/keyVault.model.js";
 import SyncManifest from "../models/syncManifest.model.js";
 import { createHash } from "crypto"; // Node.js crypto (server-side only)
+import { z } from "zod";
+
+const vaultPayloadSchema = z.object({
+  version: z.number().int().min(1).max(100),
+  epoch:   z.number().int().min(0).max(1_000_000_000),
+  keyId:   z.string().min(1).max(128),
+  nonce:   z.string().min(1).max(64),
+  ts:      z.number().int().min(0),
+  ct:      z.string().min(1).max(16384),
+}).strict();
+
+const eMEKEnvelopeSchema = z.object({
+  version: z.number().int().min(1).max(100),
+  epoch:   z.number().int().min(0).max(1_000_000_000),
+  salt:    z.string().min(1).max(256),
+  eMEK:    z.string().min(1).max(4096),
+  ts:      z.number().int().min(0),
+}).strict();
+
+export const upsertVaultSchema = z.object({
+  epoch:        z.number().int().min(0).max(1_000_000_000),
+  counter:      z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  eMEKEnvelope: eMEKEnvelopeSchema,
+  senderKeys:   z.record(z.string().min(1).max(128), vaultPayloadSchema)
+                  .refine((r) => Object.keys(r).length <= 500, "Too many senderKeys entries")
+                  .optional(),
+  prevHash:     z.string().min(1).max(128).nullable().optional(),
+  signature:    z.string().min(1).max(1024),
+  deviceId:     z.string().min(1).max(128),
+  eventType:    z.enum(["vault-init", "vault-update", "key-rotation", "sender-key-update", "device-link", "device-revoke"])
+                  .default("vault-update"),
+  diffSummary:  z.object({
+    addedContexts:   z.array(z.string().max(128)).max(500).optional(),
+    updatedContexts: z.array(z.string().max(128)).max(500).optional(),
+    removedContexts: z.array(z.string().max(128)).max(500).optional(),
+    epochChanged:    z.boolean().optional(),
+  }).strict().default({}),
+}).strict();
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -93,6 +131,15 @@ export const getVault = async (req, res) => {
 export const upsertVault = async (req, res) => {
   try {
     const userId = req.user._id.toString();
+    const parsed = upsertVaultSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({
+        success: false,
+        code: "VALIDATION_ERROR",
+        details: parsed.error.issues,
+      });
+    }
+
     const {
       epoch,
       eMEKEnvelope,
@@ -101,23 +148,9 @@ export const upsertVault = async (req, res) => {
       prevHash,
       signature,
       deviceId,
-      eventType = "vault-update",
-      diffSummary = {},
-    } = req.body;
-
-    // ── Input validation ─────────────────────────────────────────────────────
-    if (typeof epoch !== "number" || epoch < 0) {
-      return res.status(400).json({ success: false, code: "INVALID_EPOCH" });
-    }
-    if (typeof counter !== "number" || counter < 0) {
-      return res.status(400).json({ success: false, code: "INVALID_COUNTER" });
-    }
-    if (!eMEKEnvelope?.eMEK || !eMEKEnvelope?.salt || !eMEKEnvelope?.version) {
-      return res.status(400).json({ success: false, code: "INVALID_EMEK_ENVELOPE" });
-    }
-    if (!signature || !deviceId) {
-      return res.status(400).json({ success: false, code: "MISSING_SIGNATURE_OR_DEVICE" });
-    }
+      eventType,
+      diffSummary,
+    } = parsed.data;
 
     // ── Load current vault ───────────────────────────────────────────────────
     const existing = await KeyVault.findOne({ userId });

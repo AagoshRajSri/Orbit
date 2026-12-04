@@ -41,21 +41,21 @@ const verifyAttestation = async (deviceId, userId, timestamp, attestation, devic
 
 // ── Controller functions ──────────────────────────────────────────────────────
 
+export const registerDeviceSchema = z.object({
+  deviceId:        z.string().min(10).max(128),
+  devicePublicKey: z.string().min(20).max(1024),
+  deviceName:      z.string().min(1).max(128).default("Unknown Device"),
+  timestamp:       z.string().datetime().max(64),
+  attestation:     z.string().min(20).max(1024),
+}).strict();
+
 /**
  * POST /api/devices/register
  * Register (or update) the calling user's current device.
  */
 export const registerDevice = async (req, res) => {
   try {
-    const schema = z.object({
-      deviceId:        z.string().min(10).max(128),
-      devicePublicKey: z.string().min(20),
-      deviceName:      z.string().max(128).default("Unknown Device"),
-      timestamp:       z.string().datetime(),
-      attestation:     z.string().min(20),
-    });
-
-    const parsed = schema.safeParse(req.body);
+    const parsed = registerDeviceSchema.safeParse(req.body);
     if (!parsed.success) {
       return res.status(400).json({ success: false, error: { code: "VALIDATION_ERROR", details: parsed.error.issues } });
     }

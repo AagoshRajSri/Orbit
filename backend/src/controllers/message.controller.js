@@ -5,17 +5,17 @@ import { z } from "zod";
 export const messageSchema = z
   .object({
     v: z.literal(3),
-    ciphertext: z.string().min(1),
-    dh: z.string().min(1),
-    n: z.number().int().min(0),
-    pn: z.number().int().min(0),
-    iv: z.string().min(1),
-    idempotencyKey: z.string().min(1).optional(),
+    ciphertext: z.string().min(1).max(65536),
+    dh: z.string().min(1).max(512),
+    n: z.number().int().min(0).max(1_000_000_000),
+    pn: z.number().int().min(0).max(1_000_000_000),
+    iv: z.string().min(1).max(64),
+    idempotencyKey: z.string().min(1).max(128).optional(),
     x3dh: z
       .object({
-        identityKey: z.string().min(1),
-        ephemeralKey: z.string().min(1),
-        opkId: z.string().min(1).nullable().optional(),
+        identityKey: z.string().min(1).max(512),
+        ephemeralKey: z.string().min(1).max(512),
+        opkId: z.string().min(1).max(128).nullable().optional(),
       })
       .strict()
       .optional(),

@@ -20,6 +20,9 @@ import crypto from "node:crypto";
 import os from "node:os";
 import { messageSchema } from "../src/controllers/message.controller.js";
 import { nexusMessageSchema } from "../src/controllers/nexus.controller.js";
+import { publishBundleSchema } from "../src/controllers/prekey.controller.js";
+import { registerDeviceSchema } from "../src/controllers/device.controller.js";
+import { upsertVaultSchema } from "../src/controllers/keyVault.controller.js";
 
 const LOCAL_MONGO_URI = "mongodb://127.0.0.1:27017/orbit_smoke";
 const LOCAL_REDIS_URL = "redis://127.0.0.1:6379";
@@ -148,7 +151,52 @@ function runSchemaUnitTests() {
     "Nexus mixed text+ciphertext must fail"
   );
 
-  console.log("[unit] Strict DM & Nexus Zod schema assertions passed");
+  // 5. Max-length caps across message, nexus, prekey, device, and keyVault schemas
+  assert.equal(messageSchema.safeParse({ ...validV3, ciphertext: "A".repeat(65537) }).success, false, "DM ciphertext cap enforced");
+  assert.equal(messageSchema.safeParse({ ...validV3, dh: "A".repeat(513) }).success, false, "DM dh cap enforced");
+  assert.equal(messageSchema.safeParse({ ...validV3, iv: "A".repeat(65) }).success, false, "DM iv cap enforced");
+  assert.equal(messageSchema.safeParse({ ...validV3, idempotencyKey: "A".repeat(129) }).success, false, "DM idempotencyKey cap enforced");
+  assert.equal(messageSchema.safeParse({ ...validV3, x3dh: { ...validV3.x3dh, identityKey: "A".repeat(513) } }).success, false, "DM x3dh.identityKey cap enforced");
+  assert.equal(messageSchema.safeParse({ ...validV3, x3dh: { ...validV3.x3dh, ephemeralKey: "A".repeat(513) } }).success, false, "DM x3dh.ephemeralKey cap enforced");
+  assert.equal(messageSchema.safeParse({ ...validV3, x3dh: { ...validV3.x3dh, opkId: "A".repeat(129) } }).success, false, "DM x3dh.opkId cap enforced");
+
+  assert.equal(nexusMessageSchema.safeParse({ ...validV4, ciphertext: "A".repeat(65537) }).success, false, "Nexus ciphertext cap enforced");
+  assert.equal(nexusMessageSchema.safeParse({ ...validV4, iv: "A".repeat(65) }).success, false, "Nexus iv cap enforced");
+  assert.equal(nexusMessageSchema.safeParse({ ...validV4, sig: "A".repeat(513) }).success, false, "Nexus sig cap enforced");
+
+  const validBundle = {
+    identityKey: "A".repeat(32),
+    signingKey: "A".repeat(32),
+    signedPrekey: "A".repeat(32),
+    spkSignature: "A".repeat(32),
+    oneTimePrekeys: [{ id: crypto.randomUUID(), publicKey: "A".repeat(32) }],
+  };
+  assert.equal(publishBundleSchema.safeParse(validBundle).success, true, "Valid prekey bundle passes");
+  assert.equal(publishBundleSchema.safeParse({ ...validBundle, identityKey: "A".repeat(1025) }).success, false, "Prekey identityKey cap enforced");
+
+  const validDevice = {
+    deviceId: "device-1234567890",
+    devicePublicKey: "A".repeat(32),
+    deviceName: "Test Device",
+    timestamp: new Date().toISOString(),
+    attestation: "A".repeat(32),
+  };
+  assert.equal(registerDeviceSchema.safeParse(validDevice).success, true, "Valid device registration passes");
+  assert.equal(registerDeviceSchema.safeParse({ ...validDevice, devicePublicKey: "A".repeat(1025) }).success, false, "Device publicKey cap enforced");
+  assert.equal(registerDeviceSchema.safeParse({ ...validDevice, attestation: "A".repeat(1025) }).success, false, "Device attestation cap enforced");
+
+  const validVault = {
+    epoch: 1,
+    counter: 1,
+    eMEKEnvelope: { version: 1, epoch: 1, salt: "A".repeat(32), eMEK: "A".repeat(64), ts: Date.now() },
+    signature: "A".repeat(64),
+    deviceId: "device-1234567890",
+  };
+  assert.equal(upsertVaultSchema.safeParse(validVault).success, true, "Valid KeyVault payload passes");
+  assert.equal(upsertVaultSchema.safeParse({ ...validVault, eMEKEnvelope: { ...validVault.eMEKEnvelope, eMEK: "A".repeat(4097) } }).success, false, "KeyVault eMEK cap enforced");
+  assert.equal(upsertVaultSchema.safeParse({ ...validVault, extra: 1 }).success, false, "KeyVault unknown field rejected");
+
+  console.log("[unit] Strict DM, Nexus, Prekey, Device, and KeyVault schema assertions passed");
 }
 
 async function waitForHealth(baseUrl, timeoutMs = 15000) {
@@ -248,6 +296,9 @@ async function main() {
       ["DM unknown field", { ...validV3, evilExtra: true }],
       ["DM mixed text+ciphertext", { ...validV3, text: "sneaky" }],
       ["DM mixed image+ciphertext", { ...validV3, image: "sneaky.png" }],
+      ["DM over-cap ciphertext", { ...validV3, ciphertext: "A".repeat(65537) }],
+      ["DM over-cap dh", { ...validV3, dh: "A".repeat(513) }],
+      ["DM over-cap iv", { ...validV3, iv: "A".repeat(65) }],
     ]) {
       const r = await postJson(`${BASE_URL}/api/message/send/${idB}`, badBody, tokenA);
       assert.equal(r.status, 400, `${label}: expected 400, got ${r.status} (${JSON.stringify(r.data)})`);

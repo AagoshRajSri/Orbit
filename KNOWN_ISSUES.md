@@ -15,6 +15,12 @@
 - `/health` is exempted from the production HTTPS redirect by exact `req.path !== "/health"` match so local/Docker container healthchecks receive `200 OK`.
 - Both `/health` dependency checks (real live probes + tests) and production TLS/proxy redirect behavior must be rebuilt cleanly after the strip.
 - **Raw IDs in interim (Commit 9):** `obfuscation.js` (`orb_*` ID encryption + `orbit-default-obfuscation-secret`) and `idResolver.middleware.js` were deleted. HTTP routes, payloads, and Socket.IO events now pass/return raw Mongo ObjectIds directly until keypair identity replaces ObjectId identifiers in plan step 7.
+  - Note: raw MongoDB ObjectIds are public identifiers and partly predictable (first 4 bytes are creation timestamp).
+- **Post-strip hardening caveats (Phase 2 cleanup):**
+  - `GET /api/prekeys/bundle/:userId` lets any authenticated user pop/drain one-time prekeys (only IP-level rate limiting applies today; needs per-requester limits and a last-resort key).
+  - `AuditLog`, `BlockedIP`, `GET /api/auth/security-logs`, and `DeviceRegistry` (`registrationIp`, `lastSeenIp`) store IP addresses in MongoDB, contradicting the no-IP-logging claim in `docs/CLAIMS.md`.
+  - `PUT /api/auth/update-profile` and email/password/session auth are temporary until plan step 7 (keypair identity).
+  - Messages are persisted in MongoDB (temporary until plan step 9 RAM-only relay rewrite).
 - All 9 backend strip commits are complete (`strip-complete` tag). Next phase: plan step 7 (keypair identity), `packages/core`, and step 9 (relay rewrite).
 
 ## 3. Open DM Send Authorization & Removed Server Abuse Controls (Commit 7 & Commit 9)

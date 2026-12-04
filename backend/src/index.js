@@ -192,8 +192,8 @@ import { apiLimiter, botProtectionLimiter } from "./middleware/rate-limit.middle
 
 app.use(botProtectionLimiter); // Protects all routes from aggressive bots
 app.use("/api", apiLimiter); // General API limiter for authenticated/unauthenticated traffic
-app.use(express.json({ limit: "5mb" }));
-app.use(express.urlencoded({ limit: "5mb", extended: true }));
+app.use(express.json({ limit: "512kb" }));
+app.use(express.urlencoded({ limit: "512kb", extended: true }));
 app.use(hpp());
 app.use(cookieParser());
 import { csrfMiddleware } from "./middleware/csrf.middleware.js";
@@ -262,6 +262,7 @@ const io = new Server(httpServer, {
   // Enable standard Socket.IO transports (polling -> websocket upgrade)
   transports: ["polling", "websocket"],
   allowUpgrades: true,
+  maxHttpBufferSize: 128 * 1024,
   pingInterval: 25000, 
   pingTimeout: 20000,
 });

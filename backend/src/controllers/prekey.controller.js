@@ -4,22 +4,22 @@ import { z } from "zod";
 
 // ── Validation schemas ────────────────────────────────────────────────────────
 
-const oneTimePrekeySchema = z.object({
+export const oneTimePrekeySchema = z.object({
   id:        z.string().uuid(),
   publicKey: z.string().min(10).max(1024),
-});
+}).strict();
 
-const publishBundleSchema = z.object({
+export const publishBundleSchema = z.object({
   identityKey:    z.string().min(10).max(1024),
   signingKey:     z.string().min(10).max(1024),
   signedPrekey:   z.string().min(10).max(1024),
   spkSignature:   z.string().min(10).max(1024),
   oneTimePrekeys: z.array(oneTimePrekeySchema).min(1).max(100),
-});
+}).strict();
 
-const replenishOPKSchema = z.object({
+export const replenishOPKSchema = z.object({
   oneTimePrekeys: z.array(oneTimePrekeySchema).min(1).max(50),
-});
+}).strict();
 
 // ── Controllers ───────────────────────────────────────────────────────────────
 
