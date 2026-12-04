@@ -107,3 +107,4 @@ No queue engine (`LMOVE` Lua vs `Streams XACK+XDEL`) or WebSocket server (`ws` v
    - Kill recipient TCP socket mid-frame before `DELIVER_ACK` -> assert `0` lost messages, exact redelivery on reconnect, client deduplication via `envelope_id`.
    - `SIGKILL` one relay instance mid-in-flight -> assert queued envelopes reclaim within `min-idle-ms` / reaper interval on surviving node.
    - Flood a single offline `inbox_id` beyond queue cap -> assert backpressure rejection (`QUEUE_FULL`) without OOM or starving other inboxes.
+

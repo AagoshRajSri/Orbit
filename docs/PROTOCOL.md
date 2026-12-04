@@ -120,3 +120,4 @@ Per Master Brief Section 15 and [PRODUCT.md](PRODUCT.md), media attachments use 
 | `inlineThumb` | Optional `bytes` (~1 KB) | Tiny blurred preview image embedded directly inside the E2EE envelope (never uploaded separately). |
 | `burn` | `boolean` | If `true` (1:1 only in v1), instructs server to delete blob immediately after first complete download. |
 | `expiresAt` | `uint64` (UTC ms) | Client display hint matching mandatory blob TTL (`24–72h`). |
+

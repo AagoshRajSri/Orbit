@@ -50,3 +50,4 @@ Three surviving subsystems in `backend/` directly conflict with [CLAIMS.md](CLAI
 | `tests/k6-auth-crypto.js`, `scripts/measure-heap.js` | Legacy load & memory probes | **Rewrite** | — | Replace with Step 10 blind-relay benchmark suite (`p50`/`p95`/`p99`, msgs/sec, RAM/conn, chaos reconnect tests per C-06). |
 | `backend/clear-db-completely.js`, `clear-messages.js`, `check-db-keys.js`, `drop-index.js`, `test-token.js`, `src/scripts/*` | Ad-hoc Mongo CLI utilities | **Discard** | — | Archive inside `legacy/backend-v1`; obsolete without MongoDB. |
 | `Dockerfile`, `docker-compose.yml`, `.github/workflows/security.yml` | Container build, local stack, CI (`npm audit`, Semgrep, TruffleHog) | **Keep and Port** | Aligned (C-08) | Update for TS monorepo (`packages/core`, `apps/relay`), Redis `--save "" --appendonly no`, Postgres, strict `tsc`/`eslint`/license check/`gitleaks` CI gates. |
+

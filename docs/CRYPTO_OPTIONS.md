@@ -1,146 +1,121 @@
 # [DRAFT] Orbit Cryptographic Library & Protocol Gate Options
 
-> **Status:** **DRAFT — CRYPTO GATE (Decision Pending)**  
-> **Verification Date:** 2026-12-04 (facts checked via web search on npm, GitHub, and audit announcements; anything not conclusively confirmed in primary PDF/repo text is marked `UNVERIFIED`).  
-> **Rule:** **Do NOT start implementing E2EE protocol code in `packages/core` until an option is selected.** Orbit plans to release under **Apache-2.0** (see [LICENSE](../LICENSE) and [CLAIMS.md](CLAIMS.md) C-08), so copyleft licensing is a hard decision gate.
+> **Status:** **DRAFT — CRYPTO GATE (Awaiting Owner Selection & Spike Validation)**  
+> **Verification Date:** 2026-12-04 (facts verified via web search against crates.io, npm, Matrix.org, OpenMLS/Phoenix R&D, Cure53/Trail of Bits, and GitHub; any detail not confirmed from primary sources is explicitly marked **`UNVERIFIED`**).  
+> **Owner Constraints Stated So Far:** `AGPL acceptable: NO`. *(Pending answers from owner: `groups within a year: [YES/NO]`; `Rust crypto core acceptable: [YES/NO]`.)*  
+> **Rule:** **Do NOT start writing production `packages/core` crypto code until a choice is locked after this gate.** Orbit targets **Apache-2.0** ([LICENSE](../LICENSE), [NOTICE](../NOTICE), [CLAIMS.md](CLAIMS.md) C-08).
 
 ---
 
 ## 1. Requirements & Evaluation Criteria
 
 From [PRODUCT.md](PRODUCT.md), [THREAT_MODEL.md](THREAT_MODEL.md), and [CLAIMS.md](CLAIMS.md):
-1. **Apache-2.0 compatibility:** No unapproved GPL/AGPL dependencies in client or shared `packages/core` bundles.
-2. **Shared `@orbit/core` runtime:** Must run in **Browser SPA** (Web / WebWorker), **Node.js / TypeScript tests**, and **Tauri 2** (Desktop + Mobile).
-3. **1:1 E2EE properties:** Asynchronous offline session setup (X3DH-equivalent with identity key, signed prekey, one-time prekeys + last-resort fallback), Forward Secrecy (FS), Post-Compromise Security (PCS / Diffie-Hellman ratchet), AEAD integrity, out-of-order / skipped-key resilience, and verifiable out-of-band safety numbers.
-4. **Future group path (post-v1):** Clean upgrade path for Nexus groups without hand-rolling long-term group crypto.
-5. **Auditability & protocol ownership:** Minimize bespoke cryptographic state machines unless reviewed by external auditors before public beta.
+1. **License:** Permissive only (Apache-2.0 / MIT / ISC / BSD). **No AGPL or GPL** (`AGPL acceptable: NO`).
+2. **Runtime:** Shared `@orbit/core` supporting **Browser SPA** (Web / WebWorker), **Node.js/TypeScript** tests/CLI, and **Tauri 2** (Desktop + Mobile).
+3. **1:1 E2EE Properties:** Asynchronous offline session setup, Forward Secrecy (FS), Post-Compromise Security (PCS), AEAD message integrity, out-of-order / skipped-key resilience, and verifiable out-of-band safety numbers / TOFU alerts.
+4. **Group Path (Nexus):** Future group E2EE without hand-rolled group sender keys.
+5. **Auditability & Ownership:** Prefer audited state machines over unaudited custom ratchet code where feasible.
 
 ---
 
-## 2. Option Matrix
+## 2. Detailed Option Breakdown (Verified Facts & Links)
 
-### Option (i): Official Signal Bindings (`@signalapp/libsignal-client`)
-
-- **Overview:** Signal Foundation's official Rust implementation of the Signal Protocol (X3DH / PQXDH + Double Ratchet + Sealed Sender + zkgroup) with bindings for Java, Swift, and Node.js.
-- **License:** **AGPL-3.0** *(HARD LICENSE FLAG)* — treats network interaction as distribution. Incompatible with redistributing Orbit as Apache-2.0 without relicensing Orbit (or affected components) under AGPL-3.0 or obtaining a commercial license from Signal Foundation.
-- **Independent Audit Status:** Core Signal protocol designs are extensively peer-reviewed in academic cryptography literature; Signal maintains continuous security engineering (`libsignal` Rust rewrite). However, standalone public third-party audit PDFs specifically certifying the latest `@signalapp/libsignal-client` npm releases were not located cleanly (`UNVERIFIED` consolidated audit report date for current npm versions).
-- **Maintenance Activity:** Very active; officially maintained by Signal Messenger (`@signalapp/libsignal-client`, replacing deprecated `@signalapp/signal-client`).
-- **Browser / WASM / Tauri / Mobile Support:**
-  - **Node.js / Electron:** Supported via `node-gyp` native N-API `.node` addon compiled from Rust (`cargo` + C toolchain).
-  - **Browser SPA:** **Not supported out of the box.** `@signalapp/libsignal-client` does not publish an official browser WASM package; `node-gyp` native addons fail in browsers, and custom `wasm32-unknown-unknown` builds of `libsignal` require stripping threading/native RNG/sys dependencies.
-  - **Tauri / Mobile:** Rust core compiles for iOS/Android/Desktop native targets, though still governed by AGPL-3.0.
-- **FS & PCS:** Full X3DH (+ PQXDH) + Double Ratchet (strongest reference FS + PCS for 1:1).
-- **Group Path:** Signal Sender Keys (weaker PCS on sender compromise until sender rotates keys) or Signal Private Groups (built around Signal's zkgroup credentials).
-- **Protocol Design Owned by Orbit:** **Low** for protocol mechanics (state machine is inside `libsignal`), **High** for browser compatibility hacks unless you abandon the web tier.
+### Option (i): `@signalapp/libsignal-client` — **ELIMINATED (AGPL-3.0 + No Browser WASM)**
+- **License:** **AGPL-3.0** ([github.com/signalapp/libsignal](https://github.com/signalapp/libsignal), [npmjs.com/package/@signalapp/libsignal-client](https://www.npmjs.com/package/@signalapp/libsignal-client)).
+  - **AGPL-3.0 Implications:** Section 13 (Remote Network Interaction) requires making the complete source code of the network-interacting application/combined work available to all remote users under AGPL-3.0. This directly blocks releasing Orbit under Apache-2.0 (unless Orbit relicenses under AGPL-3.0 or obtains a commercial exception from Signal Foundation). Fails owner constraint (`AGPL acceptable: NO`).
+- **Audit / Maintenance:** Actively maintained by Signal Messenger; core Rust `libsignal` follows peer-reviewed X3DH/PQXDH + Double Ratchet specs, though consolidated standalone third-party PDF audits covering every recent npm release were not located (`UNVERIFIED`).
+- **Browser / WASM / Tauri / Mobile:** Uses **native Node-API (`node-gyp` + Rust `cargo`) `.node` addons** for Node/Electron and Java/Swift for Android/iOS. Does **not** ship an official drop-in browser WASM bundle; `node-gyp` fails in web browsers.
 
 ---
 
-### Option (ii-A): Composed Primitives (`@noble/curves` + `@noble/ciphers` or `libsodium-wrappers`) Implementing X3DH + Double Ratchet in TypeScript
-
-- **Overview:** Implement Signal's X3DH + Double Ratchet specifications directly in strict TypeScript inside `@orbit/core`, using audited low-level primitives rather than an audited state-machine crate.
-  - **Sub-choice A1 (`@noble/curves` + `@noble/ciphers` + WebCrypto):** Pure zero-dependency JS/TS (X25519, Ed25519, HKDF-SHA256, ChaCha20-Poly1305 / AES-GCM).
-  - **Sub-choice A2 (`libsodium-wrappers` / `libsodium.js`):** C `libsodium` compiled via Emscripten to WASM + JS fallback (`~300–375 KB` gzipped bundle overhead), including Argon2id.
-- **License:**
-  - `@noble/curves` / `@noble/ciphers`: **MIT**.
-  - `libsodium-wrappers`: **ISC**.
-  - Both are fully compatible with **Apache-2.0**.
-- **Independent Audit Status:**
-  - **Primitives:** `@noble/curves` audited by **Trail of Bits** and **Kudelski Security**; `@noble/ciphers` audited by **Cure53** (Sept 2024, OpenSats-funded); `libsodium` C core audited historically (e.g., Cryptography Engineering / Matthew Green).
-  - **Protocol State Machine:** **UNAUDITED.** Orbit's own TypeScript X3DH + Double Ratchet implementation is custom protocol glue and would carry real subtle-bug risk (DH ratchet ordering, skipped-key eviction, nonce reuse, header integrity, constant-time/zeroization caveats under JS GC) until externally audited. *(Note: JS/WASM memory garbage collection makes strict secret zeroization weaker in browsers than in native Rust/C.)*
-- **Maintenance Activity:**
-  - `@noble/*`: Actively maintained by Paul Miller (`v2` ecosystem release Aug 2025; active TS typing updates in 2026).
-  - `libsodium-wrappers`: Stable (`libsodium` upstream C maintains long-term releases; npm wrapper release cadence is slower than `@noble/*` — verify latest npm release before locking).
-- **Browser / WASM / Tauri / Mobile Support:**
-  - **Universal.** Pure TS (`@noble/*`) runs identically in Browsers, WebWorkers, Node.js, Tauri WebViews, and mobile engines with tree-shaking and zero `node-gyp`/WASM loader friction. `libsodium-wrappers` runs across Browsers + Node via WASM (requires async `sodium.ready`).
-- **FS & PCS:** Full X3DH + Double Ratchet FS & PCS **if** implemented strictly to Signal specs and tested against reference vectors.
-- **Group Path:** Pair with **OpenMLS (WASM)** when Nexus returns post-v1 (do not resurrect hand-rolled Nexus sender keys).
-- **Protocol Design Owned by Orbit:** **Very High** — you own every line of prekey verification, X3DH transcript binding, Double Ratchet serialization, skipped-key ring buffer, and TOFU / safety-number encoding.
+### Option (ii): `vodozemac` (Matrix Pure-Rust Olm / Megolm)
+- **Crate & License:** **`vodozemac`** ([crates.io/crates/vodozemac](https://crates.io/crates/vodozemac), [github.com/matrix-org/vodozemac](https://github.com/matrix-org/vodozemac)) — **Apache-2.0** (verified on crates.io; matches Orbit's license cleanly).
+- **Version & Audit History:**
+  - **Latest crates.io version:** **`v0.11.2`** (verified on crates.io as of 2026-12-04).
+  - **Independent Audit:** Audited by **Least Authority TFA GmbH**; report dated **30 March 2022** (initial review Dec 2021–Jan 2022; verification March 2022).
+  - **Audit PDF Link:** [Least Authority — Matrix `vodozemac` Final Audit Report (PDF)](https://matrix.org/media/Least%20Authority%20-%20Matrix%20vodozemac%20Final%20Audit%20Report.pdf).
+  - **Revision Gap Warning:** Audit verified commits `7c11a501bc316a0bf92a5fe06fee8582aad24897` and `57d8d87a747653d6d7b8d8f8de48285` (pre-`1.0` 2022 codebase). Changes between those 2022 revisions and current **`v0.11.2`** have **`UNVERIFIED`** standalone third-party re-audit status (beyond ongoing upstream Matrix engineering & RustCrypto updates).
+- **How Olm Key Agreement Differs from Signal X3DH:**
+  - **Signal X3DH:** Uses Identity Key ($IK_B$) + **mandatory medium-term Signed Prekey ($SPK_B$)** (periodically rotated and signed by $IK_B$) + optional One-Time Prekey ($OPK_B$), performing 3 or 4 DH agreements ($IK_A \cdot SPK_B \parallel EK_A \cdot IK_B \parallel EK_A \cdot SPK_B [\parallel EK_A \cdot OPK_B]$).
+  - **Olm (`vodozemac`):** Uses 3DH ($I_A \cdot E_B \parallel E_A \cdot I_B \parallel E_A \cdot E_B$) where $E_B$ is a **One-Time Key** or, when a recipient's OTK pool is exhausted, a server-held **Fallback Key** (`vodozemac::olm::Account` tracks a *current* and *previous* fallback key window for in-flight concurrency). Olm does **not** mandate a separate signed medium-term SPK in every handshake — Matrix binds identity keys via a separate Ed25519 cross-signing/fingerprint layer (Orbit must bind/sign uploaded Curve25519 keys with the user's Ed25519 identity key cleanly). Sessions started using a reused fallback key have weaker forward secrecy than OTK-established sessions if the device fallback key is later compromised.
+- **Browser / WASM Availability & Bundle Size:**
+  - **Official full-SDK package:** `@matrix-org/matrix-sdk-crypto-wasm` ([npmjs.com](https://www.npmjs.com/package/@matrix-org/matrix-sdk-crypto-wasm), Apache-2.0, actively maintained with millions of monthly npm downloads), wrapping `matrix-sdk-crypto` + `vodozemac`. **Size caveat:** `matrix_sdk_crypto_wasm_bg.wasm` is **~7.96 MB** (verified on GitHub) because it ships the entire Matrix client crypto state machine, cross-signing, IndexedDB stores, and Megolm.
+  - **Slim `vodozemac`-only WASM:** Upstream `vodozemac` targets Rust (`wasm32-unknown-unknown` compatible); **there is no official slim `vodozemac`-only npm package** maintained directly by Matrix.org (`UNVERIFIED` gzipped size of a minimal custom `wasm-bindgen` wrapper exposing only `vodozemac::olm` until measured in the 1-day spike).
+  - **Tauri / Mobile:** Native Rust `vodozemac` can run directly in Tauri's Rust backend (keeping private keys out of WebView JS heap!) while Web SPA runs WASM.
+- **FS & PCS:** Full 1:1 Double Ratchet (Olm) FS + PCS.
+- **Group Path:** Megolm (bundled, FS-only / weak PCS) OR pair later with OpenMLS (RFC 9420) for post-v1 groups.
+- **Protocol Design Owned by Orbit:** **Low–Medium** (audited ratchet state machine & `zeroize` live in Rust; Orbit owns prekey directory auth, Ed25519 key signatures, safety numbers, and thin WASM/Tauri bridge).
 
 ---
 
-### Option (ii-B): Audited Rust Double Ratchet (`vodozemac` / `@matrix-org/matrix-sdk-crypto-wasm`)
-
-- **Overview:** Use Matrix.org Foundation's memory-safe pure-Rust implementation of the **Olm** Double Ratchet (`vodozemac`, official replacement for deprecated C `libolm`), either via Rust/WASM bindings (`wasm-bindgen`) around `vodozemac` directly or via `@matrix-org/matrix-sdk-crypto-wasm`.
-- **License:** **Apache-2.0** (matches Orbit).
-- **Independent Audit Status:** Audited by **Least Authority** (reviews covered Olm Double Ratchet state transitions, Megolm, key management, side-channel hygiene, and explicit secret zeroization via `zeroize`; low-severity fixes landed).
-- **Maintenance Activity:** Very active; maintained by Element / Matrix.org Foundation (`@matrix-org/matrix-sdk-crypto-wasm` sees millions of monthly npm downloads and active 2025–2026 maintenance). *(Note: `matrix-sdk-crypto-wasm` bundles full Matrix state machinery; using raw `vodozemac` Rust crate with thin Orbit `wasm-bindgen` bindings avoids Matrix-specific room overhead, though Orbit would maintain that thin Rust->WASM bridge.)*
-- **Browser / WASM / Tauri / Mobile Support:**
-  - **Browser & Node.js:** Runs via WASM (`wasm32-unknown-unknown`).
-  - **Tauri Desktop & Mobile:** Can call `vodozemac` natively inside Tauri's Rust core (Strong Tier keeps private keys out of WebView JS heap!) **or** share the WASM build inside `@orbit/core`.
-- **FS & PCS:** Olm implements the **Double Ratchet** for 1:1 (full FS + PCS). Note: Olm differs slightly from Signal X3DH in prekey structure (1-time keys + fallback key in `vodozemac` rather than Signal's SPK signature + 4-DH X3DH transcript — inspect `vodozemac::olm::Account` API details to confirm exact handshake semantics before adopting).
-- **Group Path:** Bundles Megolm (forward secrecy, weak PCS), or Orbit can defer groups to OpenMLS (RFC 9420) post-v1.
-- **Protocol Design Owned by Orbit:** **Low–Medium** — audited Rust handles all ratchet state transitions, key derivation, and zeroization (`zeroize`); Orbit owns only envelope routing, safety-number formatting, and thin WASM/Tauri bindings.
-
----
-
-### Option (iii): IETF MLS (RFC 9420) — `OpenMLS` (Rust -> WASM) vs `ts-mls` (Pure TS)
-
-- **Overview:** Standard IETF Messaging Layer Security (RFC 9420) TreeKEM protocol usable for **both** 1:1 ("2-member MLS group") and $N$-member groups using a single unified cryptographic state machine.
-- **License:**
-  - `OpenMLS`: **MIT** (relicensed early from GPLv3; Apache-2.0 compatible).
-  - `ts-mls`: Permissive (reported MIT on npm; verify `LICENSE` file in repo before any adoption).
-- **Independent Audit Status:**
-  - **`OpenMLS`:** Audited by **SRLabs** (funded by Sovereign Tech Agency; 8 findings including 1 High remediated in crates v7.3 / v8.1).
-  - **`ts-mls`:** **UNAUDITED** — maintainers explicitly disclaim production security guarantees without an audit.
-- **Maintenance Activity:** `OpenMLS` is actively maintained (2025–2026); `ts-mls` is actively developed on npm with pure-TS RFC 9420 + PQ ciphersuite support.
-- **Browser / WASM / Tauri / Mobile Support:**
-  - `OpenMLS` compiles to WASM (`web_sys` RNG/time) for Browsers/Node and natively for Tauri Rust; no official one-size-fits-all Orbit npm wrapper exists out of the box, so Orbit builds/owns a Rust->WASM crate wrapper.
-  - `ts-mls` runs natively in Browser/Node/Tauri WebView JS with zero WASM build chain.
-- **FS & PCS:** Strong TreeKEM FS and epoch-based PCS for both 2-party and group sessions. Tradeoff for 1:1: PCS updates require explicit `Commit`/`Update` proposals rather than automatic every-turn DH ratchet headers, and concurrent commits require an ordered Delivery Service (DS) per group epoch.
-- **Group Path:** **Built-in** (RFC 9420 native — solves deferred Nexus groups seamlessly).
-- **Protocol Design Owned by Orbit:** **Medium–High** — RFC 9420 tree crypto is standardized, but Orbit must own Delivery Service epoch ordering, KeyPackage consumption/last-resort KeyPackages, Welcome delivery, and WASM persistence adapters.
+### Option (iii): Composed Primitives in TypeScript (`@noble/curves` + `@noble/ciphers` or `libsodium-wrappers`)
+- **Packages & License:**
+  - **`@noble/curves` + `@noble/ciphers` + `@noble/hashes`:** **MIT** (zero-dependency pure TS/JS; actively maintained 2025–2026 by Paul Miller).
+  - **`libsodium-wrappers` / `libsodium.js`:** **ISC** (Emscripten WASM + JS wrapper around C `libsodium`; `~300–375 KB` gzipped bundle size).
+- **Audit Status:**
+  - **Primitives ARE audited:** `@noble/curves` audited by Trail of Bits & Kudelski Security; `@noble/ciphers` audited by **Cure53** (September 2024, OpenSats-funded); `libsodium` C core historically audited.
+  - **Protocol State Machine IS UNAUDITED:** Orbit's custom TypeScript X3DH + Double Ratchet glue code would be **completely unaudited** until Orbit commissions an external audit. Running ratchet secrets in a garbage-collected JS heap also weakens deterministic memory zeroization compared to native Rust/C.
+- **Browser / WASM / Tauri / Mobile:** 100% pure-TS compatibility everywhere with `@noble/*` (tree-shakable, smallest bundle, zero Rust toolchain required); `libsodium-wrappers` runs via standard WASM everywhere.
+- **FS & PCS:** Full X3DH + Double Ratchet FS & PCS **if and only if** Orbit implements the Signal X3DH & Double Ratchet specs bug-free (including skipped-key ring buffers, out-of-order replay checks, header integrity, and crash-safe state persistence).
+- **Group Path:** Add `OpenMLS` (WASM) later for Nexus groups.
+- **Protocol Design Owned by Orbit:** **Very High** (highest bug and audit-cost surface).
 
 ---
 
-### Option (iv): Noise Protocol Framework (`snow` in Rust / `@chainsafe/libp2p-noise` in TS)
-
-- **Overview:** Trevor Perrin's Noise Protocol Framework (`Noise_XX`, `Noise_IK`, etc.), typically compiled as `snow` (Rust) or `@chainsafe/libp2p-noise` (TS).
-- **License:** Spec is **Public Domain**; `snow` is MIT/Apache-2.0 (`UNVERIFIED` exact dual clause without inspecting `Cargo.toml`); `@chainsafe/libp2p-noise` is Apache-2.0 OR MIT.
-- **Independent Audit Status:** `snow` underwent an audit by Trail of Bits; `@chainsafe/libp2p-noise` had a historical vulnerability (CVE-2022-24759, patched).
-- **Support:** Rust native / WASM (`snow`) and JS/TS (`@chainsafe/libp2p-noise`).
-- **Critical Architectural Gap for Orbit 1:1:** Noise is a **synchronous channel/transport handshake**, **not** an asynchronous offline Double Ratchet! Using Noise alone gives **no** out-of-order message decryption over an offline queue and **no** continuous per-message PCS. You would still have to design and audit a Double Ratchet on top of Noise. Therefore, Noise is **unsuitable as a standalone 1:1 messaging protocol** (useful only if you ever wanted an extra E2E transport tunnel, which TLS 1.3 already provides between client and relay).
-
----
-
-## 3. Side-by-Side Comparison
-
-| Option | License | Audited? | Browser SPA | Tauri Native | 1:1 Async FS+PCS | Future Group Path | Protocol Risk Owned |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **`@signalapp/libsignal-client`** | **AGPL-3.0 (FLAG)** | Battle-tested (Signal Rust) | **No** (`node-gyp`) | Rust/C FFI | Yes (X3DH + DR) | Sender Keys / ZkGroup | Low (blocked by license & web) |
-| **Composed `@noble/*` + DR** | MIT | Primitives audited; **DR glue unaudited** | Yes (Pure TS) | Yes | Yes (must build DR) | Add OpenMLS WASM later | **Very High** (own full DR) |
-| **Composed `libsodium` + DR** | ISC | C core audited; **DR glue unaudited** | Yes (WASM ~350KB) | Yes | Yes (must build DR) | Add OpenMLS WASM later | **Very High** (own full DR) |
-| **`vodozemac` (Olm WASM/Rust)** | **Apache-2.0** | **Least Authority audited** | Yes (WASM) | Yes (Native Rust!) | Yes (Olm DR) | Megolm or OpenMLS later | **Low–Medium** (audited DR crate) |
-| **`OpenMLS` (RFC 9420 WASM/Rust)** | **MIT** | **SRLabs audited** | Yes (via custom WASM) | Yes (Native Rust!) | Epoch-based (needs DS ordering) | **Native RFC 9420** | Medium–High (DS/KeyPackage lifecycle) |
-| **`ts-mls` (RFC 9420 Pure TS)** | MIT (verify) | **Unaudited** | Yes (Pure TS) | Yes | Epoch-based | **Native RFC 9420** | High (unaudited crypto + DS) |
-| **Noise (`snow` / `libp2p-noise`)** | Permissive | `snow` (ToB) | Yes | Yes | **No** (sync transport only) | None | N/A — wrong layer |
+### Option (iv-A): `OpenMLS` (Rust IETF MLS — RFC 9420)
+- **Crate & License:** **`openmls`** ([crates.io/crates/openmls](https://crates.io/crates/openmls), [github.com/openmls/openmls](https://github.com/openmls/openmls)) — **MIT** (relicensed early from GPLv3; Apache-2.0 compatible).
+- **Version & Audit History:**
+  - **Latest crates.io version:** **`v0.9.2`** (verified on crates.io as of 2026-12-04).
+  - **Independent Audit:** *OpenMLS Security Assurance Assessment* (`SRL-OpenMLS_baseline_assurance-report`) by **Security Research Labs (SRLabs)**, sponsored by the **Sovereign Tech Agency**, assessed **16 Oct 2025 – 3 Mar 2026** (final report v1.1 issued March 2026).
+  - **Audit Links:** [OpenMLS Official Site / Blog (`openmls.tech`)](https://openmls.tech/) and [Phoenix R&D Audit Overview (`phoenix-rd.de/blog/openmls-security-audit/`)](https://phoenix-rd.de/blog/openmls-security-audit/) (`phnx.im`).
+  - **Findings & Version Gap:** Identified **8 issues** (1 High severity MAC authentication bug + 7 lower-severity); 7 of 8 fixed across **`0.7.3` / `0.8.1`** era releases. Delta between the audited revisions and **`v0.9.2`** has **`UNVERIFIED`** independent re-audit coverage.
+- **Browser / WASM Availability & Bundle Size:**
+  - Supports `wasm32-unknown-unknown` via `js` feature flag (`web_sys` RNG/time), **but core OpenMLS maintainers do NOT publish an official npm WASM package** (projects compile via `wasm-pack` themselves or build custom wrappers). Exact minified+gzipped WASM bundle size is **`UNVERIFIED`** until measured in the 1-day spike.
+- **FS & PCS:** RFC 9420 TreeKEM provides FS + epoch-based PCS for both 2-party ("1:1 group of 2") and $N$-party groups (PCS refreshes on `Commit`/`Update` rather than every Diffie-Hellman turn unless configured per message/epoch).
+- **Group Path:** **Native** — unifies 1:1 and multi-member groups cleanly.
+- **Protocol Design Owned by Orbit:** **Medium–High** (TreeKEM crypto lives in audited Rust, but Orbit must build WASM bindings, KeyPackage lifecycle + last-resort KeyPackages, and an **ordered Delivery Service** for commits — see Section 3).
 
 ---
 
-## 4. Recommendation & Tradeoffs (Awaiting Decision)
-
-**Do NOT use `@signalapp/libsignal-client`** (AGPL-3.0 violates Apache-2.0 distribution intent, and native `.node` addons block browser execution), **`ts-mls`** (unaudited), or **Noise** (no async offline ratchet).
-
-Two realistic choices remain depending on how much cryptographic state machine code you want Orbit to own vs how much Rust->WASM toolchain complexity you accept:
-
-1. **Recommended if prioritizing Audited Double Ratchet State Machine (`vodozemac` Rust -> WASM + Tauri Native):**
-   - **Why:** `vodozemac` is **Apache-2.0**, **independently audited by Least Authority**, actively maintained by Matrix/Element, runs in **WASM for Web** and **native Rust inside Tauri 2 (Strong Tier)** so desktop/mobile private keys need never enter JS memory, and avoids shipping an unaudited hand-rolled Double Ratchet. Groups post-v1 can still use `OpenMLS` (MIT, SRLabs-audited).
-   - **Tradeoff:** You maintain a small Rust crate + `wasm-bindgen` wrapper exposing only `vodozemac::olm` (not the full Matrix SDK) and adapt your prekey directory to Olm's signed/one-time/fallback key model (plus Argon2id via `@noble/hashes` or `argon2` crate for the optional local vault).
-
-2. **Alternative if prioritizing Pure-TypeScript Learning & Zero Rust Build Chain (`@noble/curves` + `@noble/ciphers` + `@noble/hashes`):**
-   - **Why:** Minimal, audited MIT primitives, clean TS ergonomics, trivial bundling everywhere, and gives you full conceptual ownership while learning X3DH + Double Ratchet directly.
-   - **Tradeoff:** **Orbit owns 100% of the X3DH + Double Ratchet protocol bugs** (state persistence races, skipped-key limits, transcript AAD binding, header replay) until an external audit is completed — making [CLAIMS.md](CLAIMS.md) pre-audit warnings mandatory and raising audit scope/cost later.
-
-3. **Alternative if targeting Unified 1:1 + Group Protocol Early (`OpenMLS` Rust -> WASM):**
-   - **Why:** MIT-licensed, SRLabs-audited RFC 9420 handles both 2-party chats and Nexus groups under one standard.
-   - **Tradeoff:** 1:1 messaging must serialize `Commit` state transitions (requires Relay/Delivery Service epoch sequencing) and adds KeyPackage replenishment complexity for a single-user 1:1 MVP.
+### Option (iv-B): `ts-mls` (Pure-TS IETF MLS — RFC 9420)
+- **Package & License:** **`ts-mls`** ([github.com/LukaJCB/ts-mls](https://github.com/LukaJCB/ts-mls), [npmjs.com/package/ts-mls](https://www.npmjs.com/package/ts-mls)) — **MIT License** (verified on GitHub); pure TypeScript built on `@hpke/core` (Node 20+, modern browsers). Latest exact npm version tag and minified bundle size: **`UNVERIFIED`** (requires npm registry lookup in spike).
+- **Audit Status:** **UNAUDITED.** Maintains an explicit security warning in repository docs stating it has **not** undergone a formal independent security audit and should be used with caution in security-critical production systems. Same MLS Delivery Service ordering burden as OpenMLS.
 
 ---
 
-## 5. Sources Referenced (2026-12-04)
-- Signal `libsignal` repository & `@signalapp/libsignal-client` npm package (`AGPL-3.0`, Node-API native addon).
-- Matrix.org Foundation `vodozemac` (Apache-2.0) and Least Authority audit publication (`matrix.org` blog / `github.com/matrix-org/vodozemac`, `@matrix-org/matrix-sdk-crypto-wasm`).
-- `OpenMLS` (MIT) and SRLabs / Sovereign Tech Agency security audit announcements (`openmls.tech`, `phnx.im`).
-- `ts-mls` npm / GitHub audit disclaimer.
-- Paul Miller `@noble/curves` (MIT; Trail of Bits & Kudelski audits) and `@noble/ciphers` (MIT; Cure53 audit, Sept 2024).
-- `libsodium` / `libsodium-wrappers` (ISC; historic C audits).
-- Noise Protocol Framework specification (public domain), `snow` (Trail of Bits audit), `@chainsafe/libp2p-noise` (Apache-2.0/MIT).
+## 3. Relay Implications per Option (RAM-Only Impact)
+
+All options can keep **message ciphertext payloads RAM-only** (ephemeral Redis queue with RDB/AOF off + TTL + ACKed delivery per [ARCHITECTURE.md](ARCHITECTURE.md)). However, **Key Directory & Sequencing State** differs substantially:
+
+| Option | Durable Directory State Required | Relay Hot-Path Sequencing Required? | Impact on Blind / RAM-Only Relay Design |
+| :--- | :--- | :--- | :--- |
+| **`vodozemac` (Olm)** | Per `inbox_id`: Ed25519 + Curve25519 identity pubkeys, pool of single-use OTKs, **plus 1 current + 1 previous Fallback Key** (`fallback_key` must be kept & rotated when OTKs hit 0), and `H(receive_secret)`. | **None.** Relay is purely stateless per envelope (`SEND` -> atomic RAM queue -> `DELIVER_ACK`). Clients handle out-of-order decryption asynchronously. | **Zero structural change** to RAM-only relay. Relay tracks only opaque prekey counts and pops OTKs / falls back cleanly (needs per-requester OTK rate limit). |
+| **Composed X3DH + DR (`@noble/*` / `libsodium`)** | Per `inbox_id`: identity pubkey, signed prekey (`SPK` + signature), pool of `OPK`s, and `H(receive_secret)`. | **None.** Pure stateless blind forwarding / RAM queue. | **Zero structural change** to RAM-only relay; `SPK` eliminates separate fallback-key rotation window on server. |
+| **`OpenMLS` / `ts-mls` (RFC 9420)** | Per `inbox_id`: larger serialized MLS **KeyPackages** (including last-resort KeyPackage). **PLUS per-group / per-1:1 conversation epoch state** (`group_id`, current `epoch` counter, member ordering/DS state) if concurrent commits must be serialized. | **YES — Delivery Service (DS) Ordering.** RFC 9420 requires all members to apply `Commit` messages in a single total order per epoch. Without a server-side epoch sequencer (atomic `CAS` on `epoch` or serialized ordered commit stream), two offline/concurrent peers updating keys simultaneously **fork their group state** and fail decryption. | **Weakens pure statelessness for the relay:** Relay must either enforce **durable/consistent per-conversation `epoch` CAS** (a persistent metadata table mapping `conversation_id -> epoch`!) **or** accept that `Commit` contention must be recovered client-side (very fragile in 2-party offline UX). Also reveals which `group_id` / conversation two endpoints share on Commit frames unless wrapped carefully. |
+
+---
+
+## 4. 1-Day Finalist Spike Plan (Scratch Only — No Production Adoption)
+
+Before choosing permanently, run a **1-day time-boxed experiment** in `scratch/crypto-spike/` (disposable benchmark only, zero changes to `packages/core` or `apps/relay`) for the two realistic Apache-2.0/MIT finalists (`vodozemac` via thin `wasm-bindgen` + `@noble/curves`/`@noble/ciphers` minimal X3DH/DR, plus `OpenMLS` `wasm-pack` if `groups within a year: YES`):
+
+1. **Test Harness (Same Scenario Across Each Candidate):**
+   - Initialize **Alice** and **Bob** identities in memory.
+   - Bob publishes prekey bundle / KeyPackage to an in-memory mock directory.
+   - **Offline step 1:** Alice initiates **1:1 handshake** against Bob's bundle while Bob is offline and produces **Message 1** (`"m1"`) and **Message 2** (`"m2"`).
+   - Bob comes online, drains both queued envelopes from an in-memory queue (including **out-of-order delivery test**: deliver `m2` then `m1`), decrypts both, and replies with **Message 3** (`"m3"`) -> Alice decrypts `m3` (confirming ratchet / epoch advance).
+2. **Exact Measurements to Record:**
+   - **Bundle Size:** Raw `.wasm` size + `.js` glue size, minified and **gzipped** (and **brotli** if applicable) using Vite/esbuild.
+   - **Cold Init Time (ms):** Time from module import to WASM instantiation + first keygen in Node.js and Chromium browser WebWorker.
+   - **Handshake Latency (`p50`/`p95` ms):** Alice `initSession` + Bob first decrypt.
+   - **Steady-State Latency (`p50`/`p95` ms):** Encrypt + decrypt per message (`256 B` and `16 KB` payloads) over 1,000 iterations.
+   - **Build Ergonomics:** Confirm Windows/Linux build steps cleanly (`wasm-pack` + `cargo` vs pure `tsc`) and confirm whether private keys can stay in native Rust in Tauri 2.
+
+---
+
+## 5. Gate Decision Checklist (Waiting for Owner Input)
+
+To pick the right finalist for the 1-day spike (and finalize the protocol choice):
+1. **Groups within a year:** `[YES / NO]` *(If YES and unified group+1:1 protocol outweighs Delivery Service complexity, run the `OpenMLS` spike alongside `vodozemac`; if NO, focus 1:1 on `vodozemac` vs composed `@noble/*`.)*
+2. **Rust crypto core acceptable (`cargo` + `wasm-pack` in build/CI):** `[YES / NO]` *(If YES, **`vodozemac` (Apache-2.0)** and **`OpenMLS` (MIT)** give audited Rust state machines + Tauri native Strong-Tier key isolation. If NO, pure TypeScript (`@noble/*` primitives) is required and an external protocol audit of our TS Double Ratchet code becomes mandatory before launch.)*
+3. **AGPL acceptable:** **`NO`** *(Confirmed — `@signalapp/libsignal-client` permanently ruled out.)*
