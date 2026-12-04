@@ -1,0 +1,95 @@
+# [DRAFT] Orbit Threat Model (v1)
+
+> **Status:** **DRAFT** — Pre-audit v1 design specification.  
+> **Rule:** Where design docs conflict, Section 3 Guardrails win.
+
+---
+
+## 1. System Overview & Trust Boundaries
+
+```text
++-----------------------------------+        TLS / WSS         +-------------------------------+
+| Client (@orbit/core + UI Shell)   | <======================> | Blind Relay (TS, RAM-only)    |
+| - Keypair identity & ratchet state|   Binary sealed frames   | - Auth via H(receive_secret)  |
+| - Contacts (client-only)          |                          | - RAM / Redis-no-disk queues  |
+| - Memory-only default / opt-in    |                          | - Zero message/IP disk logs   |
+|   Argon2id encrypted local vault  |                          +-------+---------------+-------+
++-----------------------------------+                                  |               |
+         |                                                             v               v
+         | HTTPS (ciphertext chunks, PoW, no key in URL)      +----------------+ +---------------+
+         +--------------------------------------------------> | Key Directory  | | Blob Store    |
+                                                              | (Postgres/     | | (S3-compat)   |
+                                                              |  SQLite)       | | - Ciphertext  |
+                                                              | - Public keys  | | - Random      |
+                                                              | - Prekeys      | |   blobId      |
+                                                              | - Hash(secret) | | - TTL expiry  |
+                                                              +----------------+ +---------------+
+```
+
+### Trust Boundaries
+1. **Device Boundary:** Plaintext messages, ratchet keys, contact lists, media decryption keys, and unencrypted thumbnails exist **only** inside the sender and recipient devices.
+2. **Network Boundary:** All client-to-relay and client-to-blob-store transport uses TLS (HTTPS/WSS), carrying already-encrypted end-to-end sealed payloads.
+3. **Relay & Storage Boundary:** The relay, key directory, and blob store are treated as **untrusted for confidentiality and integrity of message content**. They enforce routing, rate limits, PoW, TTL expiry, and authentication of `receive_secret`, without holding plaintext or decryption keys.
+4. **Code Delivery Boundary (Web vs Native):** Native Tauri builds execute signed, locally installed binaries ("strong tier"). Browser clients execute server-delivered JavaScript ("convenience tier").
+
+---
+
+## 2. What the Relay & Infrastructure Can See (Metadata Inventory)
+
+Even under blind-relay operation, Orbit operators (and anyone observing relay memory) can observe the following metadata:
+
+| Component | Observable Metadata | Persistence / Retention |
+| :--- | :--- | :--- |
+| **Relay Socket Layer** | Client source IP address during active TCP/WSS connection | **Transient RAM only** during socket lifetime; Orbit application code does not log or persist IPs. *(Note: upstream reverse proxies/hosting firewalls may see IPs per their own network stack; documented in `PRIVACY_POLICY.md`.)* |
+| **Relay Routing** | Destination `inbox_id`, authenticated connection state for an `inbox_id` (while connected), arrival/delivery timestamps, approximate envelope size (or padded bucket size if metadata hardening is enabled), connection frequency | **Transient RAM / Redis (persistence OFF)**; queued envelopes expire on short TTL; zero message bodies on disk. |
+| **Key Directory** | `inbox_id`, public identity key, signed prekey + signature, one-time prekey public keys, domain-separated hash of `receive_secret`, prekey fetch counts/timestamps, hashed abuse block-list entries | Persisted in Postgres/SQLite until deleted/revoked via inbox deletion endpoint. |
+| **Blob Store** | Opaque 128-bit `blobId`, ciphertext byte size (size-bucket padded), upload/download timestamps, access count (`burn` deletes after first complete download) | Persisted as ciphertext only for mandatory TTL (`24–72h` default), then deleted by lifecycle rule + cleanup job. |
+| **Rate Limits / PoW** | Per-inbox request counters and PoW challenge/solution nonces | Short-TTL in-memory/Redis counters; no IP logs. |
+
+**What the Relay NEVER Sees:** Message plaintext, media plaintext, media decryption keys (`key`/`nonceBase`), inline thumbnails, sender-receiver social graph on disk (contacts live strictly on the client), email addresses, phone numbers, or user real names.
+
+---
+
+## 3. In-Scope Adversaries (v1)
+
+| Adversary | Threat Scenario | v1 Mitigations |
+| :--- | :--- | :--- |
+| **1. Passive Network Observer** | Eavesdrops on Wi-Fi, ISP, or transit links to read messages or steal credentials. | TLS 1.3 transport + E2EE message envelopes + E2EE media blobs. `receive_secret` never sent over plaintext channels. |
+| **2. Active MITM (Network)** | Intercepts/tampers with connections or attempts key substitution during prekey fetch. | Strict TLS + HSTS; signed prekeys verified against identity key; TOFU key-change warnings; out-of-band safety-number verification. |
+| **3. Honest-but-Curious Relay** | Operator inspects relay state, logs, or databases without modifying code. | Blind routing over sealed binary frames; no message bodies or contact tables in DB; structured log redaction (no secrets, IPs, or ciphertext). |
+| **4. Compromised Relay** | Attacker gains code execution on the relay server and reads RAM/Redis/DB or injects bad routing. | Message bodies & media keys stay unreadable ciphertext; forward secrecy + post-compromise security (ratchet) limit past/future exposure; replay protection; server-side legacy/plaintext rejection (fail closed). |
+| **5. Stolen Server DB / RAM Dump** | Attacker exfiltrates DB snapshot, Redis memory, or blob store bucket. | DB contains only public keys, prekeys, hashed `receive_secret`, and hashed block-list; Redis has RDB/AOF disabled with short TTL; blob store contains only ciphertext with per-file random keys and TTL expiry. |
+| **6. Seized Locked Device** | Physical seizure while device is locked / app closed. | **Default mode:** RAM-only storage wiped on close/lock. **Opt-in vault:** encrypted at rest using Argon2id(passphrase) + OS keystore where available; optional local panic wipe. |
+| **7. Malicious Server Shipping Bad JS** | Compromised origin serves backdoored JS to extract keys or plaintext from browser sessions. | **Strong tier (Tauri desktop/mobile):** signed native binaries unaffected by web asset tampering. **Convenience tier (Web):** mitigated partially via strict CSP + SRI, but **not fully preventable** if origin is compromised — explicitly disclosed to users. |
+
+---
+
+## 4. Explicitly Out-of-Scope Adversaries (v1)
+
+The following threats are **outside the security guarantees of Orbit v1**:
+
+1. **Global Passive Adversary / Nation-State:** Adversaries capable of monitoring simultaneous ingress/egress traffic across multiple autonomous systems or IXPs.
+2. **Traffic Correlation & Timing Analysis:** Orbit's default mode prioritizes lowest latency (immediate forwarding). Opt-in "metadata hardening" (fixed-size padding + randomized delays) raises the cost of casual size/timing observation, but Orbit is **not** a mixnet or anonymous routing network.
+3. **Endpoint Malware / Compromised OS:** Keyloggers, malicious browser extensions, rooted/jailbroken OS spyware, or screen-capture malware running with user privileges.
+4. **Seized Unlocked Device in Active Use:** An attacker possessing an already-unlocked device with an active session in RAM or an unlocked vault can read visible state.
+5. **Legal Compulsion of the User:** Coercion compelling a user to unlock their device, reveal a passphrase, or surrender safety numbers/vault backups.
+6. **Users Skipping Safety-Number Verification:** If a user ignores a key-change warning or never verifies safety numbers out of band, a malicious relay or active key-directory attacker could substitute keys for future sessions (TOFU trade-off).
+
+---
+
+## 5. What This Does NOT Protect Against (Summary)
+
+- Orbit does **not** hide the fact that you are connecting to the Orbit relay from your local network/ISP unless you independently use a VPN or external network privacy layer (Tor/onion mode is not shipped in v1).
+- Orbit does **not** make recipients unable to screenshot, copy, or forward messages they legitimately decrypt on their device (including "burn-after-read" media or disappearing messages).
+- Orbit does **not** protect browser ("convenience tier") users if the web server itself turns malicious and serves altered JavaScript.
+- Orbit is **pre-audit beta software**; cryptographic designs have not yet undergone independent third-party review.
+
+---
+
+## 6. Safety & Harassment Mitigations (Adult v1)
+
+- **No Stranger Discovery:** Zero public user directory or username search; contacts require explicit out-of-band QR/handle exchange.
+- **Flood & Spam Defense:** Per-inbox rate limits + Proof-of-Work (PoW) on unsolicited contact initiation and media upload-init.
+- **Recipient Controls:** Local block/mute (client-side, invisible to server); voluntary user-initiated **Report** forwarding of decrypted evidence + context to Trust & Safety; operator inbox block-list by hashed `inbox_id` (no content/IP audit log).
+- **Burn-after-read Trade-off:** `burn: true` media blobs are designed strictly for 1:1 in v1 (multi-recipient burn creates race/fairness leaks and is deferred).
+
