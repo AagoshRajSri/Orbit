@@ -1,0 +1,121 @@
+/**
+ * Verify all stripped routes return 404 (Commit 8).
+ * Forces local MongoDB/Redis (127.0.0.1) and ignores backend/.env.
+ *
+ * Usage (from backend/):
+ *   node scripts/test-removed-routes.js
+ */
+
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import os from "node:os";
+
+const LOCAL_MONGO_URI = "mongodb://127.0.0.1:27017/orbit_smoke";
+const LOCAL_REDIS_URL = "redis://127.0.0.1:6379";
+
+if (/mongodb\+srv|mongodb\.net/i.test(LOCAL_MONGO_URI)) {
+  console.error("ABORT: refusing non-local Mongo URI");
+  process.exit(2);
+}
+
+const PORT = "5098";
+const BASE_URL = `http://127.0.0.1:${PORT}`;
+
+async function waitForHealth(baseUrl, timeoutMs = 15000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const res = await fetch(`${baseUrl}/health`);
+      if (res.ok) return await res.json();
+    } catch {
+      // Server still starting
+    }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  throw new Error(`Timed out waiting for ${baseUrl}/health`);
+}
+
+async function main() {
+  let serverProc = null;
+
+  try {
+    const childEnv = {
+      PATH: process.env.PATH,
+      SYSTEMROOT: process.env.SYSTEMROOT,
+      TEMP: process.env.TEMP,
+      TMP: process.env.TMP,
+      NODE_ENV: "development",
+      PORT,
+      DOTENV_CONFIG_PATH: os.devNull,
+      MONGODB_URI: LOCAL_MONGO_URI,
+      DB_URI: LOCAL_MONGO_URI,
+      REDIS_URL: LOCAL_REDIS_URL,
+      JWT_SECRET: "removed_routes_test_jwt_secret_32_chars_min",
+      OBFUSCATION_SECRET: "removed_routes_test_obf_secret_32_chars_min",
+      TOKEN_ENCRYPTION_SECRET: "removed_routes_test_tok_secret_32_chars_min",
+      ALLOW_SIGNUP: "false",
+      FRONTEND_URL: "http://127.0.0.1:5173",
+    };
+
+    serverProc = spawn(process.execPath, ["src/index.js"], {
+      env: childEnv,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    serverProc.stderr.on("data", (d) => process.stderr.write(`[server] ${d}`));
+
+    await waitForHealth(BASE_URL);
+
+    const removedEndpoints = [
+      ["GET", "/api/starweave/challenge"],
+      ["POST", "/api/starweave/enroll"],
+      ["POST", "/api/starweave/login"],
+      ["GET", "/api/auth/constellation/challenge"],
+      ["POST", "/api/auth/constellation/signup"],
+      ["POST", "/api/auth/constellation/login"],
+      ["GET", "/api/auth/validate-handle?handle=test#tag1"],
+      ["GET", "/api/auth/profile/000000000000000000000000"],
+      ["GET", "/api/auth/contacts"],
+      ["POST", "/api/auth/contacts"],
+      ["GET", "/api/contacts/search?q=abc"],
+      ["POST", "/api/contacts/request"],
+    ];
+
+    // Confirm /api/message/users is no longer a dedicated route (falls through to protected /:id -> 401)
+    const msgUsersRes = await fetch(`${BASE_URL}/api/message/users`, {
+      method: "GET",
+      headers: { Authorization: "Bearer dummy-route-probe-token" },
+    });
+    assert.equal(msgUsersRes.status, 401, `Expected /api/message/users to hit protected /:id -> 401, got ${msgUsersRes.status}`);
+    console.log("[shadow-check] GET /api/message/users -> falls through to protected /:id (401) OK");
+
+    for (const [method, endpoint] of removedEndpoints) {
+      const res = await fetch(`${BASE_URL}${endpoint}`, {
+        method,
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer dummy-route-probe-token",
+        },
+        body: method === "GET" ? undefined : JSON.stringify({}),
+      });
+      assert.equal(
+        res.status,
+        404,
+        `Expected ${method} ${endpoint} -> 404, got ${res.status}`
+      );
+      console.log(`[404-check] ${method} ${endpoint} -> 404 OK`);
+    }
+
+    console.log("REMOVED ROUTES 404 TEST PASSED");
+  } finally {
+    if (serverProc && !serverProc.killed) {
+      serverProc.kill("SIGTERM");
+    }
+  }
+}
+
+main()
+  .then(() => process.exit(0))
+  .catch((err) => {
+    console.error("REMOVED ROUTES 404 TEST FAILED:", err);
+    process.exit(1);
+  });

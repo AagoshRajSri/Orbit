@@ -5,7 +5,6 @@ import Message from "./src/models/message.model.js";
 import Session from "./src/models/session.model.js";
 import PrekeyBundle from "./src/models/prekeyBundle.model.js";
 import DeviceRegistry from "./src/models/deviceRegistry.model.js";
-import ConstellationProfile from "./src/models/constellationProfile.model.js";
 import NexusSenderKeyDistribution from "./src/models/nexusSenderKeyDistribution.model.js";
 import Nexus from "./src/models/nexus.model.js";
 import KeyVault from "./src/models/keyVault.model.js";
@@ -34,11 +33,7 @@ const main = async () => {
     const deviceResult = await DeviceRegistry.deleteMany({});
     console.log(`Successfully deleted ${deviceResult.deletedCount} device registry record(s) from database.`);
 
-    // 5. Delete all constellation authentication profiles
-    const constellationResult = await ConstellationProfile.deleteMany({});
-    console.log(`Successfully deleted ${constellationResult.deletedCount} constellation profile(s) from database.`);
-
-    // 6. Delete all sessions
+    // 5. Delete all sessions
     const sessionResult = await Session.deleteMany({});
     console.log(`Successfully deleted ${sessionResult.deletedCount} session(s) from database.`);
 

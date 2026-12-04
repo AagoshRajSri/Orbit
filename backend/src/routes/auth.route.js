@@ -1,5 +1,5 @@
 import express from "express";
-import { loginLimiter, signupLimiter, apiLimiter } from "../middleware/rate-limit.middleware.js";
+import { loginLimiter, signupLimiter } from "../middleware/rate-limit.middleware.js";
 import {
   login,
   logout,
@@ -7,20 +7,12 @@ import {
   updateProfile,
   deleteAccount,
   checkAuth,
-  constellationChallenge,
-  constellationSignup,
-  constellationLogin,
   updatePublicKey,
   getSessions,
   revokeSession,
   getSecurityLogs,
 } from "../controllers/auth.controller.js";
 import { protectRoute } from "../middleware/auth.middleware.js";
-import { validateRequestBody } from "../middleware/validation.middleware.js";
-import {
-  constellationSignupSchema,
-  constellationLoginSchema,
-} from "../schemas/constellation.schemas.js";
 import { refreshAccessToken } from "../lib/utils.js";
 
 const router = express.Router();
@@ -41,20 +33,5 @@ router.get("/check", protectRoute, checkAuth);
 router.get("/sessions", protectRoute, getSessions);
 router.delete("/sessions/:sessionId", protectRoute, revokeSession);
 router.get("/security-logs", protectRoute, getSecurityLogs);
-
-// Constellation Auth
-router.get("/constellation/challenge", apiLimiter, constellationChallenge);
-router.post(
-  "/constellation/signup",
-  signupLimiter,
-  validateRequestBody(constellationSignupSchema),
-  constellationSignup
-);
-router.post(
-  "/constellation/login",
-  loginLimiter,
-  validateRequestBody(constellationLoginSchema),
-  constellationLogin
-);
 
 export default router;

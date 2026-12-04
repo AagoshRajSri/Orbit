@@ -34,7 +34,7 @@
 
 Most social platforms store your passwords in plain text or basic hashes and degrade under heavy write contention. Orbit does neither.
 
-1. **Passwordless Biometric Identity:** You authenticate by drawing a **Constellation** — a personal star-pattern biometric hashed with Argon2id and a server-side pepper that never touches the database.
+1. **Authentication & Sessions:** Password authentication backed by `bcryptjs` and database-tracked JWT sessions (pending keypair-identity migration on `strip/blind-relay`).
 2. **Signal-Grade Cryptography:** Private direct communications are encrypted on-device before hitting the network using **X3DH (Extended Triple Diffie-Hellman)** key agreement and the **Double Ratchet** algorithm with Perfect Forward Secrecy (PFS).
 3. **Multi-Core Clustered Concurrency:** Engineered across a native multi-core cluster with round-robin process scheduling (`cluster.SCHED_RR`) and in-memory session micro-caching.
 
@@ -50,7 +50,6 @@ Most social platforms store your passwords in plain text or basic hashes and deg
 
 | ✦ | Capability | Architectural Implementation |
 |:--|:--|:--|
-| 🔑 | **Constellation Auth** | Gesture star-pattern biometrics. Argon2id + salt + server-side pepper. Single-use nonces in Redis. |
 | 🔐 | **End-to-End Encryption** | X3DH handshake + Double Ratchet algorithm. Per-message ratchet keys with AES-256-GCM. |
 | 🌐 | **Nexus Groups** | Private community spaces with join codes, E2EE sender keys, and role-based access control. |
 | 🛡️ | **Zero-Trust Security** | Hardware device binding, instant session revocation, CSRF double-submit cookies, HPP, and automated IP threat tarpitting. |
@@ -147,12 +146,10 @@ Under high concurrency, re-verifying active user sessions and system configs aga
 <br />
 
 ### Defense-in-Depth Protections
-- **Zero-Password Biometrics:** Star-pattern vectors are canonicalized, hashed with Argon2id, and salted with a server-side pepper stored exclusively in environment memory.
 - **Device-Bound Sessions:** JWT claims tie to an immutable `sessionId`. Terminating a session revokes access across all network channels instantly.
-- **Replay Protection Nonces:** Biometric challenges issue single-use cryptographic nonces with a 2-minute TTL tracked in Redis.
 - **CSRF Double-Submit Protection:** State-mutating endpoints enforce a cryptographically random token cross-verified against `httpOnly=false` headers.
 - **ReDoS Mitigation:** All user-supplied search parameters undergo regex character sanitization prior to index evaluation.
-- **Adaptive Threat Tarpitting:** Behavioral anomalies and repeated authentication failures invoke progressive IP-level rate-limiting and tarpits.
+- **Adaptive Threat Tarpitting:** Repeated authentication failures invoke progressive IP-level rate-limiting and tarpits.
 
 <br />
 
@@ -185,7 +182,7 @@ graph TD
 - **Application Framework:** Express v5
 - **Primary Database:** MongoDB Atlas with Mongoose ODM (Pool Size: 200)
 - **In-Memory Store:** Redis 7 (Lua scripting, ZSET rankings, Pub/Sub adapter)
-- **Validation & Security:** Zod schemas, Helmet, Argon2id, AES-256-GCM
+- **Validation & Security:** Zod schemas, Helmet, bcryptjs, AES-256-GCM
 
 <br />
 
@@ -199,9 +196,8 @@ graph TD
 
 | Method | Route | Description |
 |:--|:--|:--|
-| `GET` | `/api/auth/constellation/challenge` | Generate a single-use auth nonce |
-| `POST` | `/api/auth/constellation/login` | Authenticate with star pattern |
-| `POST` | `/api/auth/constellation/signup` | Register new biometric constellation identity |
+| `POST` | `/api/auth/signup` | Register an account (controlled by `ALLOW_SIGNUP`) |
+| `POST` | `/api/auth/login` | Authenticate and establish a session |
 | `POST` | `/api/message/send/:receiverId` | Dispatch an end-to-end encrypted direct message |
 | `GET` | `/api/nexus/:id/messages` | Paginated encrypted group message history |
 | `DELETE` | `/api/devices/:deviceId` | Revoke a specific hardware session globally |
@@ -219,8 +215,8 @@ graph TD
 
 <br />
 
-### 1. Argon2id CPU Multi-Core Saturation
-Fires 100 concurrent logins/sec across 300 VUs to stress CPU-intensive Argon2id hashing:
+### 1. Auth Crypto Multi-Core Load Script
+Fires concurrent logins across VUs using `tests/k6-auth-crypto.js`:
 ```powershell
 # From backend directory:
 k6 run tests/k6-auth-crypto.js
@@ -269,7 +265,7 @@ cd Orbit
 # 2. Configure Backend
 cd backend
 npm install
-cp .env.example .env       # Provide MONGODB_URI, JWT_SECRET, CONSTELLATION_PEPPER, ALLOW_SIGNUP ("true"|"false"), REDIS_URL
+cp .env.example .env       # Provide MONGODB_URI, JWT_SECRET, ALLOW_SIGNUP ("true"|"false"), REDIS_URL
 
 # 3. Start Multi-Core Clustered Backend
 npm run cluster            # Spawns cluster across all CPU cores on :5001

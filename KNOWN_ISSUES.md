@@ -4,6 +4,9 @@
 - **accounts are unverified in this branch until step 7; DO NOT DEPLOY this branch.** (Signup/login temporarily run without email/OTP verification after comms provider removal until `email` is stripped in plan step 7 / keypair identity.)
 - The legacy `frontend/` client has been deleted to make way for a ground-up strict-TypeScript client and shared `packages/core` library (legacy WebCrypto modules are archived for reference only under `learning/legacy-client-crypto/`).
 - Messages are still persisted in MongoDB and `backend/scripts/smoke-dm.js` verifies history via `GET /api/message/:id`; both change in the relay rewrite (plan step 9), when the smoke test must verify delivery via Socket.IO plus the Redis offline queue instead.
+- **Relay-rewrite design inputs (plan step 9):**
+  1. Offline queue is **at-most-once**: the reconnect drain in `backend/src/socket/socket.js` calls `rpop` then `socket.emit` with no client ack, so a socket drop in between loses the message. `emitToUser` also has a check-then-emit race (`fetchSockets`, then emit or queue). The rewrite must be ack-based with atomic in-flight state.
+  2. With the directory/search/profile endpoints gone (Commit 7), there is no way for a client to learn another user's ID; this is expected until keypair identity (plan step 7). Currently `backend/scripts/smoke-dm.js` depends on the IDs returned by signup.
 - Because there is currently no active client, the golden-path relay smoke check (`backend/scripts/smoke-dm.js`) sends a **placeholder ciphertext payload** (`v: 3` base64 stub values) rather than real X3DH/Double-Ratchet ciphertext.
 - The blind relay **cannot be verified end to end** (real client key exchange → encryption → relay delivery → decryption) until `packages/core` and a CLI test client exist.
 
@@ -11,7 +14,7 @@
 - `GET /health` in `backend/src/index.js` checks `global.mongoose?.connections`, which is not assigned by `backend/src/lib/db.js`, and uses a static `isRedisAvailable` flag rather than a live ping; in production/container runs without Redis or under standard Mongoose initialization, `/health` can report `mongodb: "disconnected"` / `redis: "disconnected"` regardless of actual state.
 - `/health` is exempted from the production HTTPS redirect by exact `req.path !== "/health"` match so local/Docker container healthchecks receive `200 OK`.
 - Both `/health` dependency checks (real live probes + tests) and production TLS/proxy redirect behavior must be rebuilt cleanly after the strip.
-- Strip Commits 8–9 remain pending (Starweave/Constellation, and legacy crypto/wire formats/fallbacks).
+- Strip Commit 9 remains pending (legacy crypto/wire formats/fallbacks).
 
 ## 3. Open DM Send Authorization & Removed Server Abuse Controls (Commit 7)
 - `POST /api/message/send/:id` (`sendMessage` in `backend/src/controllers/message.controller.js`) never enforced contact membership or `blockedContacts` checks; only `protectRoute` gates delivery.

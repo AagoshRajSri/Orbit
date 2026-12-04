@@ -1,7 +1,6 @@
 /**
- * reset_starweave.js
- * Wipes users, starweave profiles, and sessions so you can enroll fresh.
- * Run: node scratch/reset_starweave.js
+ * reset_db.js
+ * Wipes users, sessions, nexuses, and messages so you can test fresh.
  */
 import mongoose from 'mongoose';
 import dotenv from 'dotenv';
@@ -16,7 +15,7 @@ console.log('✓ Connected to MongoDB');
 
 const db = mongoose.connection.db;
 
-const COLLECTIONS = ['users', 'starweaveprofiles', 'sessions', 'constellationprofiles', 'nexuses', 'messages', 'nexusmessages'];
+const COLLECTIONS = ['users', 'sessions', 'nexuses', 'messages', 'nexusmessages'];
 
 for (const col of COLLECTIONS) {
   const result = await db.collection(col).deleteMany({});

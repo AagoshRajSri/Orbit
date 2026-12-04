@@ -4,24 +4,7 @@ import User from "../models/user.model.js";
 import Session from "../models/session.model.js";
 import AuditLog from "../models/auditLog.model.js";
 import bcrypt from "bcryptjs";
-import crypto from "crypto";
 import { z } from "zod";
-import ConstellationProfile from "../models/constellationProfile.model.js";
-import {
-  buildCanonicalPattern,
-  generateSalt,
-  hashPattern,
-  verifyPattern,
-  checkLockout,
-  recordFailure,
-  recordSuccess,
-  updateBehavioralProfile,
-  isBehaviorAcceptable,
-  recordIpFailure,
-  resetIpFailures,
-  IP_BLOCK_THRESHOLD,
-} from "../services/constellation.service.js";
-import { issueNonce, consumeNonce } from "../lib/nonceStore.js";
 import securityService from "../services/security.service.js";
 import { getAppConfig } from "../lib/env.js";
 import { sanitizeForOrbit } from "../lib/obfuscation.js";
@@ -374,38 +357,6 @@ export const signup = async (req, res) => {
   }
 };
 
-// TODO: remove with constellationSignup in Commit 8
-const generateSuggestions = async (username) => {
-  const suggestions = new Set();
-  const themes = ["Void", "Nova", "Flux", "Neon", "Zero", "Echo", "Apex", "Byte", "Core", "Node", "Rift", "Warp", "Drift", "Pulse", "Ghost", "Aura", "Zen", "Vibe", "Volt", "Glow", "Sync"];
-  const maxAttempts = 30;
-  let attempts = 0;
-
-  while (suggestions.size < 3 && attempts < maxAttempts) {
-    attempts++;
-    const theme = themes[Math.floor(Math.random() * themes.length)];
-    let suggestedTag = theme;
-    if (Math.random() < 0.6) {
-      const num = Math.floor(Math.random() * 10);
-      suggestedTag = `${theme.substring(0, 5)}${num}`;
-    }
-    const normalized = `${username}#${suggestedTag}`.toLowerCase();
-    const exists = await User.exists({ normalizedHandle: normalized });
-    
-    if (!exists) {
-      suggestions.add(`${username}#${suggestedTag}`);
-    }
-  }
-
-  // Fallback if attempts exhaustion
-  while (suggestions.size < 3) {
-    const randomHex = Math.random().toString(36).substring(2, 8).toUpperCase();
-    suggestions.add(`${username}#${randomHex}`);
-  }
-
-  return Array.from(suggestions);
-};
-
 export const login = async (req, res) => {
   const { email, password } = req.body;
 
@@ -617,18 +568,9 @@ export const deleteAccount = async (req, res) => {
     }
 
     const isMatch = await bcrypt.compare(password, user.password);
-    const isConstellationUser = await ConstellationProfile.findOne({ userId });
 
     if (!isMatch) {
-      if (isConstellationUser && password.trim() === "CONFIRM") {
-        // Constellation users don't have conventional password; let them type 'CONFIRM'
-      } else {
-        return res.status(400).json({ 
-          message: isConstellationUser 
-            ? "Invalid confirmation. Please type 'CONFIRM' exactly." 
-            : "Incorrect password. Please try again." 
-        });
-      }
+      return res.status(400).json({ message: "Incorrect password. Please try again." });
     }
 
     // Dynamically load all related models to perform a complete, deep purge
@@ -646,19 +588,16 @@ export const deleteAccount = async (req, res) => {
     // 2. Clear all direct and nexus messages sent by the user
     await Message.deleteMany({ senderId: userId });
 
-    // 4. Wipe constellation profiles
-    await ConstellationProfile.deleteMany({ userId });
-
-    // 5. Revoke registered devices
+    // 3. Revoke registered devices
     await DeviceRegistry.deleteMany({ userId });
 
-    // 6. Delete cryptographic prekeys
+    // 4. Delete cryptographic prekeys
     await PrekeyBundle.deleteMany({ userId });
 
-    // 7. Expire other active session tokens
+    // 5. Expire other active session tokens
     await Session.deleteMany({ userId });
 
-    // 8. Wipe the main User record itself
+    // 6. Wipe the main User record itself
     await User.findByIdAndDelete(userId);
 
     // 10. Audit log the deletion event
@@ -695,20 +634,10 @@ export const checkAuth = async (req, res) => {
 
     const userObj = req.user.toObject ? req.user.toObject() : req.user;
 
-    let constellationHash;
-    try {
-      const profile = await ConstellationProfile.findOne({ userId: req.user._id }).lean().select("+patternHash");
-      constellationHash = profile ? profile.patternHash : undefined;
-    } catch (profileError) {
-      console.warn("[checkAuth] Could not fetch constellation profile:", profileError.message);
-      constellationHash = undefined;
-    }
-
     res.status(200).json({
       success: true,
       data: sanitizeForOrbit({
         ...userObj,
-        hasConstellation: !!constellationHash,
         sessionId: req.sessionId,
         socketToken: req.cookies?.jwt || req.headers["x-auth-token"] || req.headers.authorization?.split(" ")[1],
       }),
@@ -725,395 +654,6 @@ export const checkAuth = async (req, res) => {
     });
   }
 };
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Constellation Auth — Challenge / Signup / Login
-// ─────────────────────────────────────────────────────────────────────────────
-
-/**
- * GET /api/auth/constellation/challenge
- * Issues a session-bound nonce that must be included in every
- * constellation signup or login request. Single-use, 2-min TTL.
- * Prevents replay attacks.
- */
-export const constellationChallenge = async (req, res) => {
-  const ip = req.ip || req.headers["x-forwarded-for"] || "unknown";
-  const ua = req.headers["user-agent"] || "unknown";
-  const nonce = await issueNonce(ip, ua);
-  // TTL in ms returned so client can inform the user before it expires
-  res.json({ nonce, expiresInMs: 120_000 });
-};
-
-/**
- * POST /api/auth/constellation/signup
- * Body: { username, email, edges, nonce }
- *   edges — ordered array of { from: "A2", to: "F1" } (label strings only, no coords)
- *   nonce — single-use challenge token from /challenge
- *
- * Stores: hashed_pattern, salt
- * Never stores: canonical string, edges, coordinates
- */
-export const constellationSignup = async (req, res) => {
-  const ip = req.ip || req.headers["x-forwarded-for"] || "unknown";
-  const ua = req.headers["user-agent"] || "unknown";
-
-  // Use Zod-validated data when available (set by validateRequestBody middleware)
-  // Fallback to req.body for the legacy /constellation route.
-  const { username, email, edges, nonce, selectedIcons } = req.validated ?? req.body;
-
-  // ── IP block check ───────────────────────────────────────────────────────
-  if (await securityService.isIpBlocked(ip)) {
-    await securityService.logAuditEvent(
-      null,
-      "CONSTELLATION_SIGNUP_BLOCKED_IP",
-      req,
-      { ip },
-    );
-    return res.status(403).json({ message: "Access denied." });
-  }
-
-  // ── Validate nonce (replay protection) ──────────────────────────────────
-  if (!(await consumeNonce(nonce, ip, ua))) {
-    return res.status(400).json({
-      message: "Invalid or expired challenge. Request a new one.",
-    });
-  }
-
-  // ── Semantic edge validation (structural format guaranteed by Zod) ───────
-  if (!Array.isArray(edges) || edges.length < 1) {
-    return res.status(400).json({ message: "Pattern edges are required." });
-  }
-
-  let canonicalPattern;
-  try {
-    canonicalPattern = buildCanonicalPattern(edges);
-  } catch (e) {
-    return res.status(400).json({ message: `Invalid pattern: ${e.message}` });
-  }
-
-  let savedUser = null;
-  try {
-    // ── Duplicate checks ─────────────────────────────────────────────────
-    if (await User.findOne({ email })) {
-      return res.status(400).json({ message: "Email already exists." });
-    }
-
-    const normalizedUsername = username.toLowerCase().replace(/[^a-z0-9_]/g, "");
-    const generatedTags = await generateSuggestions(normalizedUsername);
-    const chosenHandle = generatedTags[0];
-    const match = chosenHandle.match(/^([a-z0-9_]{3,20})#([a-zA-Z0-9]{3,6})$/);
-    const orbitTag = match ? match[2] : "orbit";
-    const normalizedHandle = chosenHandle.toLowerCase();
-
-    // ── Create user (constellation-only accounts get a dummy unguessable password) ────────
-    const dummyPassword = crypto.randomBytes(32).toString("hex");
-    const pwdSalt = await bcrypt.genSalt(12);
-    const hashedDummyPassword = await bcrypt.hash(dummyPassword, pwdSalt);
-
-    savedUser = await new User({
-      username: normalizedUsername,
-      orbitTag,
-      normalizedHandle,
-      email,
-      password: hashedDummyPassword,
-    }).save();
-
-    // ── Hash pattern with Argon2id + salt + pepper ───────────────────────
-    const salt = generateSalt();
-    const patternHash = await hashPattern(canonicalPattern, salt);
-
-    // ── Validate selectedIcons (should be an array of icon names) ─────────
-    const iconsToStore = Array.isArray(selectedIcons) ? selectedIcons : [];
-
-    // ── Persist profile (NEVER the raw pattern or canonical string) ──────
-    await ConstellationProfile.create({
-      userId: savedUser._id,
-      patternHash,
-      salt,
-      selectedIcons: iconsToStore,
-    });
-
-    // ── Issue JWT ────────────────────────────────────────────────────────
-    let tokens;
-    try {
-      tokens = await generateToken(savedUser._id, req, res);
-    } catch (tokenError) {
-      await User.findByIdAndDelete(savedUser._id);
-      await ConstellationProfile.deleteOne({ userId: savedUser._id });
-      return res.status(500).json({ message: "Token generation failed." });
-    }
-
-    // ── Audit log success ────────────────────────────────────────────────
-    await securityService.logAuditEvent(
-      savedUser._id,
-      "CONSTELLATION_SIGNUP_SUCCESS",
-      req,
-      { username },
-      0,
-    );
-
-    return res.status(201).json({
-      success: true,
-      data: sanitizeForOrbit({
-        _id: savedUser._id,
-        username: savedUser.username,
-        orbitTag: savedUser.orbitTag,
-        email: savedUser.email,
-        profilePic: savedUser.profilePic,
-        createdAt: savedUser.createdAt,
-        updatedAt: savedUser.updatedAt,
-        authToken: tokens.accessToken,
-        sessionId: tokens.sessionId,
-      }),
-      message: "Constellation identity sealed ✦",
-    });
-  } catch (error) {
-    // Clean up on any failure
-    if (savedUser) {
-      await User.findByIdAndDelete(savedUser._id).catch(() => {});
-      await ConstellationProfile.deleteOne({ userId: savedUser._id }).catch(
-        () => {},
-      );
-    }
-    await securityService.logAuditEvent(
-      null,
-      "CONSTELLATION_SIGNUP_ERROR",
-      req,
-      {
-        error: error.message,
-      },
-      20,
-    );
-    if (error.code === 11000) {
-      const field = Object.keys(error.keyPattern || {})[0] || "field";
-      return res.status(400).json({
-        message: `${field.charAt(0).toUpperCase() + field.slice(1)} already exists.`,
-      });
-    }
-    console.error("[constellationSignup]", error.message);
-    return res.status(500).json({
-      message: "Signup failed.",
-      error: process.env.NODE_ENV === "development" ? error.message : undefined,
-    });
-  }
-};
-
-
-/**
- * POST /api/auth/constellation/login
- * Body: { email, edges, nonce, behavioral? }
- *   edges      — same ordered edge list the user drew
- *   nonce      — single-use challenge token
- *   behavioral — optional { drawDurationMs, timingVarianceMs }
- *
- * Verification:
- *  1. Consume nonce (replay protection)
- *  2. Check per-user lockout
- *  3. Rebuild canonical pattern from edges
- *  4. Re-apply salt + pepper, run Argon2id verify (constant-time)
- *  5. Check behavioral profile deviation
- *  6. Issue JWT on success, record failure + lockout on failure
- */
-export const constellationLogin = async (req, res) => {
-  const ip = req.ip || req.headers["x-forwarded-for"] || "unknown";
-  const ua = req.headers["user-agent"] || "unknown";
-
-  // Use Zod-validated (and normalised) data when available
-  const { email, username, edges, nonce, behavioral } = req.validated ?? req.body;
-
-  // ── IP block check ───────────────────────────────────────────────────────
-  if (await securityService.isIpBlocked(ip)) {
-    await securityService.logAuditEvent(
-      null,
-      "CONSTELLATION_LOGIN_BLOCKED_IP",
-      req,
-      { ip },
-    );
-    return res.status(403).json({ message: "Access denied." });
-  }
-
-  // ── Validate nonce (replay protection) ───────────────────────────────────
-  if (!(await consumeNonce(nonce, ip, ua))) {
-    return res.status(400).json({
-      message: "Invalid or expired challenge. Request a new one.",
-    });
-  }
-
-  if ((!email && !username) || !Array.isArray(edges) || edges.length < 1) {
-    return res
-      .status(400)
-      .json({ message: "Email or username and pattern edges are required." });
-  }
-
-  try {
-    // ── Find user by email or username ─────────────────────────────────────
-    let user;
-    if (username) {
-      // Search by username (case-insensitive)
-      user = await User.findOne({
-        username: { $regex: `^${username}$`, $options: "i" },
-      });
-    } else {
-      // Search by email (for backwards compatibility)
-      user = await User.findOne({ email });
-    }
-
-    if (!user) {
-      // Record IP failure even on unknown user — prevents user-enumeration via timing
-      const ipCount = await recordIpFailure(ip);
-      if (ipCount >= IP_BLOCK_THRESHOLD) {
-        await securityService.blockIp(
-          ip,
-          "Excessive constellation auth failures",
-          60,
-        );
-      }
-      // Generic message — do not leak whether the account exists
-      return res.status(401).json({ message: "Authentication failed." });
-    }
-
-    // ── Per-user lockout check ────────────────────────────────────────────
-    const lockout = await checkLockout(user._id);
-    if (lockout.locked) {
-      const retryInSec = Math.ceil(lockout.retryAfterMs / 1000);
-      return res.status(429).json({
-        message: `Account locked. Try again in ${retryInSec}s.`,
-        retryAfterMs: lockout.retryAfterMs,
-      });
-    }
-
-    // ── Load profile (select secret fields explicitly) ────────────────────
-    const profile = await ConstellationProfile.findOne({
-      userId: user._id,
-    }).select("+patternHash +salt behavioral failedAttempts lockedUntil");
-    if (!profile) {
-      return res.status(401).json({ message: "Authentication failed." });
-    }
-
-    // ── Build canonical pattern from this login attempt ───────────────────
-    let canonicalPattern;
-    try {
-      canonicalPattern = buildCanonicalPattern(edges);
-    } catch {
-      await recordFailure(user._id);
-      await recordIpFailure(ip);
-      return res.status(400).json({ message: "Invalid pattern format." });
-    }
-
-    // ── Constant-time Argon2id verification ──────────────────────────────
-    const patternOk = await verifyPattern(
-      canonicalPattern,
-      profile.salt,
-      profile.patternHash,
-    );
-
-    if (!patternOk) {
-      await recordFailure(user._id);
-
-      // ── IP-level failure tracking & auto-block ──────────────────────────
-      const ipCount = await recordIpFailure(ip);
-      const riskScore = securityService.evaluateRisk(ip, ua, ipCount);
-
-      if (ipCount >= IP_BLOCK_THRESHOLD) {
-        await securityService.blockIp(
-          ip,
-          "Excessive constellation auth failures",
-          60,
-        );
-        console.warn(
-          `[constellation] Auto-blocked IP ${ip} after ${ipCount} failures`,
-        );
-      }
-
-      // Audit log the failure (no pattern data logged)
-      await securityService.logAuditEvent(
-        user._id,
-        "CONSTELLATION_LOGIN_FAILED",
-        req,
-        { ipFailureCount: ipCount },
-        riskScore,
-      );
-
-      const newLockout = await checkLockout(user._id);
-      if (newLockout.locked) {
-        return res.status(429).json({
-          message: `Too many failed attempts. Locked for ${Math.ceil(newLockout.retryAfterMs / 1000)}s.`,
-          retryAfterMs: newLockout.retryAfterMs,
-        });
-      }
-      return res.status(401).json({ message: "Authentication failed." });
-    }
-
-    // ── Behavioral deviation check (advisory — does not hard-block) ───────
-    let behaviorWarning = false;
-    if (behavioral && typeof behavioral.drawDurationMs === "number") {
-      if (!isBehaviorAcceptable(profile, behavioral)) {
-        behaviorWarning = true;
-        console.warn(`[constellation] Behavioral anomaly for user ${user._id}`);
-      }
-      // Update the running behavioral profile (no raw data stored)
-      await updateBehavioralProfile(user._id, behavioral);
-    }
-
-    // ── Reset counters on success ─────────────────────────────────────────
-    await recordSuccess(user._id);
-    await resetIpFailures(ip); // Clear per-IP counter — legitimate user confirmed
-
-    // ── Audit log success ─────────────────────────────────────────────────
-    await securityService.logAuditEvent(
-      user._id,
-      "CONSTELLATION_LOGIN_SUCCESS",
-      req,
-      { behaviorWarning },
-      0,
-    );
-
-    // ── Issue JWT ─────────────────────────────────────────────────────────
-    let tokens;
-    try {
-      tokens = await generateToken(user._id, req, res);
-    } catch (tokenError) {
-      console.error("Error generating token:", tokenError.message);
-      return res.status(500).json({ message: "Token generation failed." });
-    }
-
-    return res.status(200).json({
-      success: true,
-      data: sanitizeForOrbit({
-        _id: user._id,
-        username: user.username,
-        orbitTag: user.orbitTag,
-        email: user.email,
-        profilePic: user.profilePic,
-        createdAt: user.createdAt,
-        updatedAt: user.updatedAt,
-        authToken: tokens.accessToken,
-        sessionId: tokens.sessionId,
-        hasConstellation: true,
-        ...(behaviorWarning && { behaviorWarning: true }),
-      }),
-      message: "Constellation identity verified.",
-    });
-  } catch (error) {
-    console.error("[constellationLogin]", error.message);
-    await securityService.logAuditEvent(
-      null,
-      "CONSTELLATION_LOGIN_ERROR",
-      req,
-      {
-        error: error.message,
-      },
-      30,
-    );
-    return res.status(500).json({
-      message: "Login failed.",
-      error: process.env.NODE_ENV === "development" ? error.message : undefined,
-    });
-  }
-};
-
-// Keep legacy export name for any consumer that hasn't migrated yet
-export const constellationAuth = constellationLogin;
 
 export const updatePublicKey = async (req, res) => {
   try {

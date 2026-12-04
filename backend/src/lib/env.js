@@ -31,8 +31,6 @@ export function validateEnv(env = process.env) {
   const required = [
     "MONGODB_URI",
     "JWT_SECRET",
-    // Constellation is still active until Commit 8
-    "CONSTELLATION_PEPPER",
   ];
 
   const missing = required.filter(

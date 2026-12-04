@@ -1,6 +1,6 @@
 /**
  * Verify fail-closed startup environment validation:
- *  - Missing JWT_SECRET / CONSTELLATION_PEPPER must fail
+ *  - Missing JWT_SECRET must fail
  *  - Missing or non-strict ALLOW_SIGNUP must fail ("true"/"false" only)
  *  - Valid "true"/"false" passes
  *  - Spawning src/index.js without JWT_SECRET exits non-zero
@@ -8,8 +8,6 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { validateEnv, parseAllowSignup } from "../src/lib/env.js";
 
@@ -17,7 +15,6 @@ const validBase = {
   NODE_ENV: "development",
   MONGODB_URI: "mongodb://127.0.0.1:27017/orbit_smoke",
   JWT_SECRET: "test_jwt_secret_minimum_32_characters_long",
-  CONSTELLATION_PEPPER: "test_constellation_pepper_32_chars_minimum",
   ALLOW_SIGNUP: "true",
 };
 
@@ -35,11 +32,7 @@ assert.throws(
 const { JWT_SECRET: _omitJwt, ...withoutJwt } = validBase;
 assert.throws(() => validateEnv(withoutJwt), /JWT_SECRET/);
 
-// 3. Missing CONSTELLATION_PEPPER must fail while Constellation is active
-const { CONSTELLATION_PEPPER: _omitPepper, ...withoutPepper } = validBase;
-assert.throws(() => validateEnv(withoutPepper), /CONSTELLATION_PEPPER/);
-
-// 4. Strict ALLOW_SIGNUP enforcement ("true"/"false" only)
+// 3. Strict ALLOW_SIGNUP enforcement ("true"/"false" only)
 for (const bad of [undefined, "", "1", "0", "yes", "no", "TRUE", "False"]) {
   assert.throws(
     () => validateEnv({ ...validBase, ALLOW_SIGNUP: bad }),

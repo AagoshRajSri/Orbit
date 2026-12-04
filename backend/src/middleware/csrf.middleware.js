@@ -21,12 +21,6 @@ const CSRF_EXEMPT_PATHS = new Set([
   "/api/auth/login",        // Credentials-based, not session-riding
   "/api/auth/signup",
   "/api/auth/logout",       // Session destruction is safe to exempt
-  "/api/auth/constellation/login",
-  "/api/auth/constellation/signup",
-  "/api/auth/constellation/challenge",
-  "/api/starweave/login",
-  "/api/starweave/enroll",
-  "/api/starweave/challenge",
   "/api/prekeys/bundle",
   "/api/prekeys/replenish",
   "/api/prekeys/hybrid-bundle",

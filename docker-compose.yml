@@ -12,7 +12,6 @@ services:
       - PORT=3000
       - MONGODB_URI=${MONGODB_URI}
       - JWT_SECRET=${JWT_SECRET}
-      - CONSTELLATION_PEPPER=${CONSTELLATION_PEPPER}
       - ALLOW_SIGNUP=${ALLOW_SIGNUP:-true}
       - FRONTEND_URL=${FRONTEND_URL:-http://localhost:5173}
       - REDIS_URL=${REDIS_URL:-}

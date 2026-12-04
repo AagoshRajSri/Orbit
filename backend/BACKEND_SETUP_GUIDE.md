@@ -18,7 +18,6 @@ cp .env.example .env
 # Edit .env with your values:
 # - MONGODB_URI: Your MongoDB connection string
 # - JWT_SECRET: Random 32+ character string
-# - CONSTELLATION_PEPPER: Random 32+ character string for pattern hashing
 # - FRONTEND_URL: Your frontend URL (usually http://localhost:5173 for dev)
 ```
 
@@ -38,8 +37,6 @@ The server will start on `http://localhost:5001` by default.
 
 ✅ **Socket.IO Connection Fallback**: Socket emission failures no longer crash the request - messages are still saved to the database
 
-✅ **Async Error Handling**: Better error checking in constellation authentication flow
-
 ### Database Improvements
 
 ✅ **Connection Pool Optimization**:
@@ -56,7 +53,6 @@ The server will start on `http://localhost:5001` by default.
 ✅ **Comprehensive Startup Validation**:
 
 - Checks all required environment variables before starting
-- Production mode specific checks for CONSTELLATION_PEPPER
 - Detailed error messages for missing configuration
 - Better startup logging with ✓/✗ indicators
 
@@ -78,19 +74,9 @@ The server will start on `http://localhost:5001` by default.
 - `POST /api/auth/signup` - Traditional signup
 - `POST /api/auth/login` - Traditional login
 - `POST /api/auth/logout` - Logout (clears cookies)
-- `GET /api/auth/constellation/challenge` - Get constellation nonce
-- `POST /api/auth/constellation/signup` - Constellation pattern signup
-- `POST /api/auth/constellation/login` - Constellation pattern login
 - `PUT /api/auth/update-profile` - Update user profile
 - `DELETE /api/auth/delete-account` - Delete user account
 - `GET /api/auth/check` - Check authentication status
-
-### Contact Management
-
-- `GET /api/auth/contacts` - Get user's contacts
-- `POST /api/auth/contacts` - Add a contact
-- `DELETE /api/auth/contacts/:contactId` - Remove contact
-- `PUT /api/auth/contacts/:contactId` - Rename/alias contact
 
 ### Messages
 
@@ -109,15 +95,6 @@ The server will start on `http://localhost:5001` by default.
 
 ## Security Features
 
-### Constellation Authentication
-
-- **Nonce-Protected**: Prevents replay attacks
-- **Argon2id Hashing**: OWASP-recommended password hashing with salt + pepper
-- **Rate Limiting**: Per-IP rate limits for auth attempts
-- **Auto IP Blocking**: Blocks IPs after excessive failures
-- **Behavioral Analysis**: Optional anomaly detection based on drawing patterns
-- **Lockout Policy**: Escalating lockout durations (30s → 5m → 30m → 2h)
-
 ### General Security
 
 - **Session Tracking**: All sessions stored in database, can be remotely invalidated
@@ -128,7 +105,6 @@ The server will start on `http://localhost:5001` by default.
 
 ### Data Protection
 
-- **No Pattern Storage**: Constellation patterns are hashed, never stored in plaintext
 - **Audit Logging**: Security events logged with IP, user agent, and risk score
 - **TTL Indexes**: Old logs automatically cleaned up after 30 days
 
@@ -142,12 +118,6 @@ The server will start on `http://localhost:5001` by default.
 2. Verify all required environment variables are set
 3. Check that port 5001 is not in use
 4. Run `npm install` to ensure dependencies are installed
-
-### Constellation Auth Failing
-
-1. Ensure CONSTELLATION_PEPPER is set in .env
-2. Verify the nonce is being consumed properly
-3. Check that edges format is correct: `[{from: "A2", to: "F1"}]`
 
 ### Socket.IO Issues
 
@@ -172,7 +142,6 @@ Before deploying to production:
 
 - [ ] Set `NODE_ENV=production` in environment variables
 - [ ] Generate strong random values for JWT_SECRET (32+ chars)
-- [ ] Generate strong random value for CONSTELLATION_PEPPER (32+ chars)
 - [ ] Set DEV_AUTH_BYPASS=false
 - [ ] Configure MongoDB replica set for session persistence
 - [ ] Set proper FRONTEND_URL values
@@ -197,38 +166,6 @@ When `DEV_AUTH_BYPASS=true` and `NODE_ENV=development`:
 
 ---
 
-## Testing the API
-
-### Using curl
-
-**Get Challenge Nonce**
-
-```bash
-curl -X GET http://localhost:5001/api/auth/constellation/challenge
-```
-
-**Signup with Constellation Pattern**
-
-```bash
-curl -X POST http://localhost:5001/api/auth/constellation/signup \
-  -H "Content-Type: application/json" \
-  -d '{
-    "username": "testuser",
-    "email": "test@example.com",
-    "edges": [
-      {"from": "A2", "to": "F1"},
-      {"from": "F1", "to": "C3"}
-    ],
-    "nonce": "64-character-hex-string-from-challenge"
-  }'
-```
-
----
-
 ## Questions or Issues?
 
-Check the documentation files in the root directory:
-
-- `ORBIT_AUTH_IMPLEMENTATION.md` - Constellation auth deep dive
-- `ORBIT_AUTH_SECURITY_AUDIT.md` - Security considerations
-- `README_ORBIT_AUTH.md` - High-level overview
+See `KNOWN_ISSUES.md` at the repository root.

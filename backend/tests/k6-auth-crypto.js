@@ -21,8 +21,8 @@ export const options = {
   },
   thresholds: {
     // Assertions proving multi-core cluster efficiency under heavy crypto:
-    'crypto_login_duration': ['p(95)<500'], // p95 for Argon2id/bcrypt verification < 500ms
-    'key_exchange_duration': ['p(95)<200'], // p95 for X3DH public-key retrieval < 200ms
+    'crypto_login_duration': ['p(95)<500'], // p95 for bcrypt verification < 500ms
+    'key_exchange_duration': ['p(95)<200'], // p95 for auth/session check < 200ms
     http_req_failed: ['rate<0.01'],         // Error rate under crypto stress < 1%
   },
 };
@@ -72,29 +72,25 @@ export default function () {
     return;
   }
 
-  // ── 2. X3DH Pre-Key Bundle & Public Key Exchange ──────────────────────────
-  // Simulates initial E2EE session negotiation key-fetch
-  const targetUserIndex = (userIndex + 1) % 1000;
-  const targetUserId = `extreme_user_${targetUserIndex}`;
-
+  // ── 2. Authenticated Session / Identity Check ─────────────────────────────
   const keyHeaders = {
     'Content-Type': 'application/json',
     'Authorization': `Bearer ${authToken}`,
   };
 
-  const keyRes = http.get(`${BASE_URL}/api/message/users`, {
+  const keyRes = http.get(`${BASE_URL}/api/auth/check`, {
     headers: keyHeaders,
-    tags: { name: 'X3DH_PreKey_Retrieval' },
+    tags: { name: 'Auth_Session_Check' },
   });
 
   keyExchangeDuration.add(keyRes.timings.duration);
 
   check(keyRes, {
-    'key exchange status 200': (r) => r.status === 200,
-    'public keys delivered': (r) => {
+    'auth check status 200': (r) => r.status === 200,
+    'auth payload returned': (r) => {
       try {
         const body = JSON.parse(r.body);
-        return Array.isArray(body) || (body.data && Array.isArray(body.data));
+        return Boolean(body && body.success && body.data);
       } catch {
         return false;
       }

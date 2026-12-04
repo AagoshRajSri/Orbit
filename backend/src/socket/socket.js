@@ -52,11 +52,6 @@ export const initializeSocketIO = (io) => {
       }
 
       if (!token) {
-        const tetherId = socket.handshake.auth?.tetherId;
-        if (tetherId) {
-          socket.tetherId = tetherId;
-          return next();
-        }
         return next(new Error("Access Denied: No identity established"));
       }
 
@@ -96,7 +91,7 @@ export const initializeSocketIO = (io) => {
   });
 
   io.on("connection", async (socket) => {
-    console.log(`User connected: ${socket.userId || 'Guest(Tether)'}`);
+    console.log(`User connected: ${socket.userId}`);
     
     if (socket.userId && isRedisAvailable) {
       const queueKey = `offline_queue:${socket.userId}`;
@@ -118,11 +113,6 @@ export const initializeSocketIO = (io) => {
         }
         queuedMessageStr = await redisClient.rpop(queueKey);
       }
-    }
-    
-    if (socket.tetherId) {
-      socket.join(socket.tetherId);
-      console.log(`Socket joined tether room: ${socket.tetherId}`);
     }
 
     // Middleware for individual socket events (Distributed Rate Limiting)
@@ -279,7 +269,7 @@ export const initializeSocketIO = (io) => {
     });
 
     socket.on("disconnect", (reason) => {
-      console.log(`User disconnected: ${socket.userId || "Guest(Tether)"} | ${reason}`);
+      console.log(`User disconnected: ${socket.userId} | ${reason}`);
     });
   });
 };

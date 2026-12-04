@@ -117,8 +117,6 @@ async function main() {
         JWT_SECRET: "smoke_test_jwt_secret_minimum_32_characters_long",
         OBFUSCATION_SECRET: "smoke_test_obfuscation_secret_32_chars_minimum",
         TOKEN_ENCRYPTION_SECRET: "smoke_test_token_enc_secret_32_chars_minimum",
-        CONSTELLATION_PEPPER: "smoke_test_constellation_pepper_32_chars_min",
-        STARWEAVE_SECRET: "smoke_test_starweave_secret_32_chars_minimum",
         ALLOW_SIGNUP: "true",
         FRONTEND_URL: "http://127.0.0.1:5173",
       };

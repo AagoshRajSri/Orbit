@@ -17,8 +17,6 @@ Before launching or restarting the backend cluster, verify that all mandatory en
 | `MONGODB_URI` / `DB_URI` | Valid MongoDB connection string | Primary persistent storage for users, messages, and materialized comment trees. |
 | `REDIS_URL` | Valid Redis URI (`redis://...`) | In-memory atomic voting state, room pub/sub mesh, session challenges, and dirty post write queues. |
 | `JWT_SECRET` | String (minimum 32 characters) | Signs and verifies user session JWTs. Tokens fail verification if changed or missing. |
-| `CONSTELLATION_PEPPER` | String (minimum 32 characters) | Server-side cryptographic pepper for star-pattern biometric hashes. Enforced in production. |
-| `STARWEAVE_SECRET` | String (minimum 32 characters) | HMAC key for Stellar Cipher biometric challenges. |
 | `FRONTEND_URL` | URL (e.g., `https://orbitnexus.vercel.app`) | Configures CORS origins and allowed headers. |
 | `DEV_AUTH_BYPASS` | Must be `false` in production | Dev-only bypass. When `true`, permits unauthorized root access (strict security risk). |
 
