@@ -1,117 +1,18 @@
 import jwt from "jsonwebtoken";
 import User from "../models/user.model.js";
-import { z } from "zod";
 import { redisClient, isRedisAvailable } from "../lib/redis.js";
 import securityService from "../services/security.service.js";
-import { getRealId, sanitizeForOrbit } from "../lib/obfuscation.js";
-import Message from "../models/message.model.js";
+import { getRealId } from "../lib/obfuscation.js";
 import Nexus from "../models/nexus.model.js";
-
-// In-memory fallback for when Redis is unavailable (single-node dev)
-const memOnlineUsers = new Set();
-const memConnCounts  = new Map();
 
 // In-memory rate limiting fallback
 const memRateLimit = new Map();
-
-// In-memory typing state tracking (userId -> { conversations: Map, timeoutIds: Map })
-const typingState = new Map();
-
-// Secure Presence Engine state
-const activeGraceTimers = new Map();
-const userPresenceStates = new Map(); // Keep in-memory cache of rich presence { state, customText, lastSeen }
-const DISCONNECT_GRACE_PERIOD = 15000; // 15 seconds
-
-export const broadcastPresenceUpdate = async (userId, presenceState, io) => {
-  const presenceData = {
-    userId,
-    state: presenceState.state || "online",
-    customText: presenceState.customText || "",
-    lastSeen: presenceState.lastSeen || "active recently"
-  };
-
-  userPresenceStates.set(userId, presenceData);
-
-  if (isRedisAvailable) {
-    try {
-      await redisClient.hset(`presence:status:${userId}`, {
-        state: presenceData.state,
-        customText: presenceData.customText,
-        lastSeen: presenceData.lastSeen
-      });
-    } catch (e) {
-      console.error("[Presence] Redis hset failed:", e);
-    }
-  }
-
-  // If invisible, map status but broadcast as offline in global online lists
-  if (presenceData.state === "invisible") {
-    io.emit("presence:broadcast", {
-      userId,
-      state: "offline",
-      lastSeen: "active recently"
-    });
-    return;
-  }
-
-  io.emit("presence:broadcast", presenceData);
-};
-
-export const getPublicOnlineUsersList = async () => {
-  if (isRedisAvailable) {
-    try {
-      const allOnline = await redisClient.smembers("global:online_users");
-      const filtered = [];
-      for (const id of allOnline) {
-        const state = await redisClient.hget(`presence:status:${id}`, "state");
-        if (state !== "invisible") {
-          filtered.push(id);
-        }
-      }
-      return filtered;
-    } catch (e) {
-      console.error("[Presence] Redis list query failed:", e);
-      return [];
-    }
-  } else {
-    const filtered = [];
-    for (const id of memOnlineUsers) {
-      const presence = userPresenceStates.get(id);
-      if (!presence || presence.state !== "invisible") {
-        filtered.push(id);
-      }
-    }
-    return filtered;
-  }
-};
-
-// Stale typing timeout in milliseconds (10 seconds)
-const STALE_TYPING_TIMEOUT = 10000;
-
-// Typing state cleanup interval in milliseconds (5 minutes)
-const TYPING_CLEANUP_INTERVAL = 5 * 60 * 1000;
 
 // Rate limit settings
 const SOCKET_RATE_LIMIT = 50;
 const SOCKET_RATE_WINDOW = 10000; // 10s
 
 let ioInstance;
-
-const typingSchema = z.object({
-  to: z.string(),
-  isTyping: z.boolean(),
-});
-
-const nexusTypingSchema = z.object({
-  nexusId: z.string(),
-  isTyping: z.boolean(),
-});
-
-const seenSchema = z.object({
-  messageId: z.string(),
-  conversationId: z.string(),
-  conversationType: z.enum(["direct", "nexus"]),
-});
 
 export const initializeSocketIO = (io) => {
   ioInstance = io;
@@ -197,59 +98,25 @@ export const initializeSocketIO = (io) => {
   io.on("connection", async (socket) => {
     console.log(`User connected: ${socket.userId || 'Guest(Tether)'}`);
     
-    if (socket.userId) {
-      // Clear any pending offline grace transition timer
-      if (activeGraceTimers.has(socket.userId)) {
-        clearTimeout(activeGraceTimers.get(socket.userId));
-        activeGraceTimers.delete(socket.userId);
-        console.log(`[Presence] Reconnect detected: cancelling offline flap for user ${socket.userId}`);
-      }
-
-      if (isRedisAvailable) {
-        const activeConns = await redisClient.incr(`online:${socket.userId}`);
-        if (activeConns === 1) {
-          await redisClient.sadd("global:online_users", socket.userId);
-        }
-
-        // Fetch current presence state or default
-        const state = await redisClient.hget(`presence:status:${socket.userId}`, "state") || "online";
-        const customText = await redisClient.hget(`presence:status:${socket.userId}`, "customText") || "";
-        
-        await broadcastPresenceUpdate(socket.userId, { state, customText }, io);
-
-        const onlineUsers = await getPublicOnlineUsersList();
-        io.emit("getOnlineUsers", onlineUsers);
-
-        const queueKey = `offline_queue:${socket.userId}`;
-        let queuedMessageStr = await redisClient.rpop(queueKey);
-        while (queuedMessageStr) {
+    if (socket.userId && isRedisAvailable) {
+      const queueKey = `offline_queue:${socket.userId}`;
+      let queuedMessageStr = await redisClient.rpop(queueKey);
+      while (queuedMessageStr) {
+        try {
+          const msg = JSON.parse(queuedMessageStr);
+          const event = msg._event || "newMessage";
+          delete msg._event;
+          socket.emit(event, msg);
+        } catch (e) {
+          console.error("Failed to parse queued message", e);
+          // Re-queue the message if parsing fails
           try {
-            const msg = JSON.parse(queuedMessageStr);
-            const event = msg._event || "newMessage";
-            delete msg._event;
-            socket.emit(event, msg);
-          } catch (e) {
-            console.error("Failed to parse queued message", e);
-            // Re-queue the message if parsing fails
-            try {
-              await redisClient.lpush(queueKey, queuedMessageStr);
-            } catch (requeueErr) {
-              console.error("Failed to re-queue message:", requeueErr);
-            }
+            await redisClient.lpush(queueKey, queuedMessageStr);
+          } catch (requeueErr) {
+            console.error("Failed to re-queue message:", requeueErr);
           }
-          queuedMessageStr = await redisClient.rpop(queueKey);
         }
-      } else {
-        // In-memory fallback
-        const count = (memConnCounts.get(socket.userId) || 0) + 1;
-        memConnCounts.set(socket.userId, count);
-        memOnlineUsers.add(socket.userId);
-
-        const current = userPresenceStates.get(socket.userId) || { state: "online" };
-        await broadcastPresenceUpdate(socket.userId, current, io);
-
-        const onlineUsers = await getPublicOnlineUsersList();
-        io.emit("getOnlineUsers", onlineUsers);
+        queuedMessageStr = await redisClient.rpop(queueKey);
       }
     }
     
@@ -300,164 +167,6 @@ export const initializeSocketIO = (io) => {
       } catch (err) {
         console.error("Rate limit error:", err);
         next();
-      }
-    });
-
-    // Handle typing status
-    socket.on("typing", async (payload) => {
-      try {
-        if (!socket.userId) return;
-        // SECURITY: Prevent invisible users from leaking typing metadata
-        let currentState = "offline";
-        if (isRedisAvailable) {
-          currentState = await redisClient.hget(`presence:status:${socket.userId}`, "state") || "offline";
-        } else {
-          currentState = userPresenceStates.get(socket.userId)?.state || "offline";
-        }
-        if (currentState === "invisible") return; // Drop silently
-
-        const parsed = typingSchema.safeParse(payload);
-        if (!parsed.success) return;
-        const { to, isTyping } = parsed.data;
-
-        if (!typingState.has(socket.userId)) {
-          typingState.set(socket.userId, { conversations: new Map(), timeoutIds: new Map() });
-        }
-        const state = typingState.get(socket.userId);
-
-        if (isTyping) {
-          const oldT = state.timeoutIds.get(to);
-          if (oldT) clearTimeout(oldT);
-
-          const tId = setTimeout(() => {
-            state.conversations.delete(to);
-            state.timeoutIds.delete(to);
-            io.to(to).emit("userTyping", { from: socket.userId, isTyping: false });
-          }, STALE_TYPING_TIMEOUT);
-
-          state.conversations.set(to, true);
-          state.timeoutIds.set(to, tId);
-        } else {
-          const oldT = state.timeoutIds.get(to);
-          if (oldT) clearTimeout(oldT);
-          state.conversations.delete(to);
-          state.timeoutIds.delete(to);
-        }
-
-        io.to(to).emit("userTyping", { from: socket.userId, isTyping });
-      } catch (e) {
-        console.error("Typing error:", e);
-      }
-    });
-
-    socket.on("nexusTyping", async (payload) => {
-      try {
-        if (!socket.userId) return;
-        // SECURITY: Prevent invisible users from leaking typing metadata
-        let currentState = "offline";
-        if (isRedisAvailable) {
-          currentState = await redisClient.hget(`presence:status:${socket.userId}`, "state") || "offline";
-        } else {
-          currentState = userPresenceStates.get(socket.userId)?.state || "offline";
-        }
-        if (currentState === "invisible") return; // Drop silently
-
-        const parsed = nexusTypingSchema.safeParse(payload);
-        if (!parsed.success) return;
-        const { nexusId, isTyping } = parsed.data;
-
-        const key = `nexus:${nexusId}`;
-        if (!typingState.has(socket.userId)) {
-          typingState.set(socket.userId, { conversations: new Map(), timeoutIds: new Map() });
-        }
-        const state = typingState.get(socket.userId);
-
-        if (isTyping) {
-          const oldT = state.timeoutIds.get(key);
-          if (oldT) clearTimeout(oldT);
-
-          const tId = setTimeout(() => {
-            state.conversations.delete(key);
-            state.timeoutIds.delete(key);
-            socket.to(nexusId).emit("nexusTyping", { nexusId, userId: socket.userId, username: socket.user?.username, isTyping: false });
-          }, STALE_TYPING_TIMEOUT);
-
-          state.conversations.set(key, nexusId);
-          state.timeoutIds.set(key, tId);
-        } else {
-          const oldT = state.timeoutIds.get(key);
-          if (oldT) clearTimeout(oldT);
-          state.conversations.delete(key);
-          state.timeoutIds.delete(key);
-        }
-
-        socket.to(nexusId).emit("nexusTyping", { nexusId, userId: socket.userId, username: socket.user?.username, isTyping });
-      } catch (e) {
-        console.error("Nexus typing error:", e);
-      }
-    });
-
-    socket.on("seen", async (payload) => {
-      try {
-        const parsed = seenSchema.safeParse(payload);
-        if (!parsed.success) {
-          console.warn(`[Socket Seen] Invalid payload from ${socket.userId}:`, parsed.error.issues);
-          return;
-        }
-        const { messageId, conversationId, conversationType } = parsed.data;
-        const realConversationId = getRealId(conversationId);
-        const myUserId = socket.userId;
-
-        // Security: Find the message and verify participation
-        const message = await Message.findById(messageId);
-        if (!message) return;
-
-        // Check if user is recipient or nexus member
-        if (conversationType === "direct") {
-          const isParticipant = 
-            message.senderId.toString() === myUserId || 
-            message.receiverId.toString() === myUserId;
-          if (!isParticipant) return;
-
-          // Bulk update all messages in this conversation UP TO this messageId that were sent to me
-          await Message.updateMany(
-            { 
-              _id: { $lte: messageId }, 
-              receiverId: myUserId, 
-              senderId: message.senderId,
-              seenAt: null 
-            }, 
-            { seenAt: new Date() }
-          );
-        } else {
-          // Verify nexus membership
-          const nexus = await Nexus.findById(realConversationId);
-          if (!nexus || !nexus.members.includes(myUserId)) return;
-          
-          // For Nexus, we just update this specific message for now 
-          // (full membership seen tracking requires a model change)
-          await Message.findByIdAndUpdate(messageId, { seenAt: new Date() });
-        }
-
-        if (conversationType === "direct") {
-          io.to(realConversationId.toString()).emit("messageSeen", { 
-            messageId, 
-            seenBy: myUserId, 
-            seenAt: new Date().toISOString() 
-          });
-        } else {
-          io.to(realConversationId.toString()).emit("nexusMessageSeen", { 
-            messageId, 
-            nexusId: conversationId, 
-            seenBy: myUserId, 
-            username: socket.user?.username, 
-            seenAt: new Date().toISOString() 
-          });
-        }
-        
-        console.info(`[Socket Seen] Message ${messageId} marked seen by ${myUserId}`);
-      } catch (e) {
-        console.error("[Socket Seen] Error:", e.message);
       }
     });
 
@@ -569,83 +278,8 @@ export const initializeSocketIO = (io) => {
       }
     });
 
-    const STATE_PRIORITIES = { typing: 100, online: 80, idle: 40, dnd: 30, invisible: 0 };
-
-    socket.on("presence:update", async (payload) => {
-      try {
-        if (!socket.userId) return;
-        const { state, customText } = payload;
-
-        let currentState = "offline";
-        if (isRedisAvailable) {
-          currentState = await redisClient.hget(`presence:status:${socket.userId}`, "state") || "offline";
-        } else {
-          currentState = userPresenceStates.get(socket.userId)?.state || "offline";
-        }
-
-        const newPriority = STATE_PRIORITIES[state] || 0;
-        const currentPriority = STATE_PRIORITIES[currentState] || 0;
-
-        // Reject 'idle' if we are currently strongly 'online' (cross-device protection)
-        if (state === "idle" && currentPriority > newPriority) {
-           return; // Ignore stale device downgrade
-        }
-
-        await broadcastPresenceUpdate(socket.userId, { state, customText }, io);
-        
-        const onlineUsers = await getPublicOnlineUsersList();
-        io.emit("getOnlineUsers", onlineUsers);
-      } catch (e) {
-        console.error("[Presence] Update error:", e);
-      }
-    });
-
-    socket.on("disconnect", async (reason) => {
-      console.log(`User disconnected: ${socket.userId} | ${reason}`);
-      const state = typingState.get(socket.userId);
-      if (state) {
-        state.timeoutIds.forEach(t => clearTimeout(t));
-        state.conversations.forEach((targetId, key) => {
-          if (key.startsWith("nexus:")) {
-            io.to(targetId).emit("nexusTyping", { nexusId: targetId, userId: socket.userId, username: socket.user?.username, isTyping: false });
-          } else {
-            io.to(targetId).emit("userTyping", { from: socket.userId, isTyping: false });
-          }
-        });
-        typingState.delete(socket.userId);
-      }
-
-      if (socket.userId) {
-        // Enforce secure anti-flap disconnect grace period to avoid leaking connection state
-        const timer = setTimeout(async () => {
-          activeGraceTimers.delete(socket.userId);
-          
-          if (isRedisAvailable) {
-            const count = await redisClient.decr(`online:${socket.userId}`);
-            if (count <= 0) {
-              await redisClient.srem("global:online_users", socket.userId);
-              await redisClient.del(`online:${socket.userId}`);
-              await broadcastPresenceUpdate(socket.userId, { state: "offline", lastSeen: "active recently" }, io);
-            }
-            const online = await getPublicOnlineUsersList();
-            io.emit("getOnlineUsers", online);
-          } else {
-            const count = (memConnCounts.get(socket.userId) || 1) - 1;
-            if (count <= 0) {
-              memConnCounts.delete(socket.userId);
-              memOnlineUsers.delete(socket.userId);
-              await broadcastPresenceUpdate(socket.userId, { state: "offline", lastSeen: "active recently" }, io);
-            } else {
-              memConnCounts.set(socket.userId, count);
-            }
-            const online = await getPublicOnlineUsersList();
-            io.emit("getOnlineUsers", online);
-          }
-          console.log(`[Presence] Offline transition buffer completed for user ${socket.userId}`);
-        }, DISCONNECT_GRACE_PERIOD);
-
-        activeGraceTimers.set(socket.userId, timer);
-      }
+    socket.on("disconnect", (reason) => {
+      console.log(`User disconnected: ${socket.userId || "Guest(Tether)"} | ${reason}`);
     });
   });
 };
@@ -713,11 +347,14 @@ export const emitToNexus = async (nexusId, event, data) => {
       }
 
       if (members && members.length > 0) {
-        // Query global online users
-        const onlineUsers = new Set(await redisClient.smembers("global:online_users"));
-        
-        // Find members who are offline
-        const offlineMembers = members.filter(memberId => !onlineUsers.has(memberId));
+        // Check connected sockets per member room (no global online directory)
+        const offlineChecks = await Promise.all(
+          members.map(async (memberId) => {
+            const sockets = await ioInstance.in(memberId).fetchSockets();
+            return sockets.length === 0 ? memberId : null;
+          })
+        );
+        const offlineMembers = offlineChecks.filter(Boolean);
         
         if (offlineMembers.length > 0) {
           const pipeline = redisClient.pipeline();

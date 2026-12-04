@@ -3,7 +3,6 @@ import { protectRoute } from "../middleware/auth.middleware.js";
 import { apiLimiter, messageLimiter } from "../middleware/rate-limit.middleware.js";
 import {
   getMessage,
-  getUsersForSidebar,
   sendMessage,
   deleteMessage,
   updateMessage,
@@ -11,7 +10,6 @@ import {
 
 const router = express.Router();
 
-router.get("/users", protectRoute, apiLimiter, getUsersForSidebar);
 router.get("/:id", protectRoute, apiLimiter, getMessage);
 
 router.post("/send/:id", protectRoute, messageLimiter, sendMessage);

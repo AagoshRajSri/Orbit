@@ -7,21 +7,10 @@ import {
   updateProfile,
   deleteAccount,
   checkAuth,
-  getContacts,
-  addContact,
-  removeContact,
-  renameContact,
   constellationChallenge,
   constellationSignup,
   constellationLogin,
   updatePublicKey,
-  validateHandle,
-  acceptContact,
-  rejectContact,
-  blockContact,
-  unblockContact,
-  reportContact,
-  getUserProfile,
   getSessions,
   revokeSession,
   getSecurityLogs,
@@ -39,14 +28,12 @@ const router = express.Router();
 
 
 // Basic Auth
-router.get("/validate-handle", apiLimiter, validateHandle);
 router.post("/signup", signupLimiter, signup);
 router.post("/login", loginLimiter, login);
 router.post("/logout", logout);
 router.post("/refresh", refreshAccessToken);
 
-// Profile & Contacts
-router.get("/profile/:userId", protectRoute, getUserProfile);
+// Account & Sessions
 router.put("/update-profile", protectRoute, updateProfile);
 router.put("/update-public-key", protectRoute, updatePublicKey);
 router.delete("/delete-account", protectRoute, deleteAccount);
@@ -54,15 +41,6 @@ router.get("/check", protectRoute, checkAuth);
 router.get("/sessions", protectRoute, getSessions);
 router.delete("/sessions/:sessionId", protectRoute, revokeSession);
 router.get("/security-logs", protectRoute, getSecurityLogs);
-router.get("/contacts", protectRoute, getContacts);
-router.post("/contacts", protectRoute, addContact);
-router.post("/contacts/:contactId/accept", protectRoute, acceptContact);
-router.post("/contacts/:contactId/reject", protectRoute, rejectContact);
-router.post("/contacts/:contactId/block", protectRoute, blockContact);
-router.post("/contacts/:contactId/unblock", protectRoute, unblockContact);
-router.post("/contacts/:contactId/report", protectRoute, reportContact);
-router.delete("/contacts/:contactId", protectRoute, removeContact);
-router.put("/contacts/:contactId", protectRoute, renameContact);
 
 // Constellation Auth
 router.get("/constellation/challenge", apiLimiter, constellationChallenge);

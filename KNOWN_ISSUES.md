@@ -1,8 +1,9 @@
 # Known Issues (`strip/blind-relay`)
 
-## 1. No Client & Unverified Accounts (End-to-End Verification Pending)
-- **accounts are unverified in this branch until step 7; DO NOT DEPLOY this branch.** (Signup/login temporarily run without email/OTP verification after comms provider removal until `email` is stripped in Commit 7.)
+## 1. No Client, Unverified Accounts & Relay Persistence (End-to-End Verification Pending)
+- **accounts are unverified in this branch until step 7; DO NOT DEPLOY this branch.** (Signup/login temporarily run without email/OTP verification after comms provider removal until `email` is stripped in plan step 7 / keypair identity.)
 - The legacy `frontend/` client has been deleted to make way for a ground-up strict-TypeScript client and shared `packages/core` library (legacy WebCrypto modules are archived for reference only under `learning/legacy-client-crypto/`).
+- Messages are still persisted in MongoDB and `backend/scripts/smoke-dm.js` verifies history via `GET /api/message/:id`; both change in the relay rewrite (plan step 9), when the smoke test must verify delivery via Socket.IO plus the Redis offline queue instead.
 - Because there is currently no active client, the golden-path relay smoke check (`backend/scripts/smoke-dm.js`) sends a **placeholder ciphertext payload** (`v: 3` base64 stub values) rather than real X3DH/Double-Ratchet ciphertext.
 - The blind relay **cannot be verified end to end** (real client key exchange → encryption → relay delivery → decryption) until `packages/core` and a CLI test client exist.
 
@@ -10,10 +11,14 @@
 - `GET /health` in `backend/src/index.js` checks `global.mongoose?.connections`, which is not assigned by `backend/src/lib/db.js`, and uses a static `isRedisAvailable` flag rather than a live ping; in production/container runs without Redis or under standard Mongoose initialization, `/health` can report `mongodb: "disconnected"` / `redis: "disconnected"` regardless of actual state.
 - `/health` is exempted from the production HTTPS redirect by exact `req.path !== "/health"` match so local/Docker container healthchecks receive `200 OK`.
 - Both `/health` dependency checks (real live probes + tests) and production TLS/proxy redirect behavior must be rebuilt cleanly after the strip.
-- Strip Commits 7–9 remain pending (server contacts/presence/receipts, Starweave/Constellation, and legacy crypto/wire formats/fallbacks).
+- Strip Commits 8–9 remain pending (Starweave/Constellation, and legacy crypto/wire formats/fallbacks).
 
-## 3. `user.isLocked` Orphaned Readers
-- After removing admin endpoints in Commit 4, **zero writers remain** for `user.isLocked` (`User` schema + `auth.middleware.js` + `lib/utils.js` only read it; `moderationFlags` on `User` also has zero writers).
+## 3. Open DM Send Authorization & Removed Server Abuse Controls (Commit 7)
+- `POST /api/message/send/:id` (`sendMessage` in `backend/src/controllers/message.controller.js`) never enforced contact membership or `blockedContacts` checks; only `protectRoute` gates delivery.
+- Removing contacts, `blockedContacts`, `reportContact`, and `User.moderationFlags` in Commit 7 removes the only server-side block/report controls, leaving **no server-side sender blocklist, allowlist, or per-pair anti-spam gate** against unsolicited DMs from any authenticated user who knows a `receiverId` until sealed-sender / client-side blocking / relay rate controls are designed.
+
+## 4. `user.isLocked` Orphaned Readers
+- After removing admin endpoints in Commit 4, **zero writers remain** for `user.isLocked` (`User` schema + `auth.middleware.js` + `lib/utils.js` only read it).
 - Marked with `TODO` comments; remove `isLocked` in Commit 9 unless re-wired to automated abuse controls.
 
 ## 4. PII in Logs (To Sanitize After Strip)

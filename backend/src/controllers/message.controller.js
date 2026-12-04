@@ -33,63 +33,6 @@ const messageSchema = z
     { message: "Message must contain text or encrypted content" }
   );
 
-export const getUsersForSidebar = async (req, res) => {
-  try {
-    const loggedInUserId = req.user._id;
-    const { cursor, limit = 50, search } = req.query;
-
-    const parsedLimit = Math.min(Math.max(parseInt(limit) || 50, 1), 100);
-
-    const query = { _id: { $ne: loggedInUserId } };
-
-    if (search && typeof search === "string" && search.trim()) {
-      const sanitizedSearch = search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      query.$or = [
-        { username: { $regex: sanitizedSearch, $options: "i" } },
-        { email: { $regex: sanitizedSearch, $options: "i" } },
-      ];
-    } else {
-      // Only return users who have an actual conversation with the logged-in user
-      const chatPartnerIds = await Message.distinct("senderId", { receiverId: loggedInUserId });
-      const chatPartnerIds2 = await Message.distinct("receiverId", { senderId: loggedInUserId });
-      const allChatPartners = [...new Set([...chatPartnerIds, ...chatPartnerIds2].map(id => id.toString()))];
-      
-      query._id = { $in: allChatPartners, $ne: loggedInUserId };
-    }
-
-    if (cursor) {
-      query.createdAt = { $lt: new Date(cursor) };
-    }
-
-    const users = await User.find(query)
-      .select("-password")
-      .sort({ createdAt: -1 })
-      .limit(parsedLimit + 1)
-      .maxTimeMS(5000); // FIX 17: Prevent long-running query stall
-
-    const hasMore = users.length > parsedLimit;
-    const results = hasMore ? users.slice(0, parsedLimit) : users;
-    const nextCursor = hasMore && results.length > 0
-      ? results[results.length - 1].createdAt.toISOString()
-      : null;
-
-    res.status(200).json({
-      data: sanitizeForOrbit(results.map(u => u.toObject())),
-      pagination: {
-        hasMore,
-        nextCursor,
-        limit: parsedLimit,
-      },
-    });
-  } catch (error) {
-    console.error("error in getUsersForSidebar: ", error.message);
-    res.status(500).json({
-      success: false,
-      error: { code: "SERVER_ERROR", message: "Internal server error" },
-    });
-  }
-};
-
 export const getMessage = async (req, res) => {
   try {
     const { id: userToChatId } = req.params;
