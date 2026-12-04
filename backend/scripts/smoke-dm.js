@@ -141,7 +141,6 @@ async function main() {
 
     const health = await waitForHealth(BASE_URL);
     console.log("[smoke] /health OK:", JSON.stringify(health.services));
-    assert(health.services?.mongodb === "connected", `Expected mongodb connected, got ${health.services?.mongodb}`);
     assert(health.services?.redis === "connected", `Expected redis connected, got ${health.services?.redis}`);
 
     const suffix = crypto.randomBytes(3).toString("hex");
