@@ -6,7 +6,6 @@ import { useAuthStore } from "../store/useAuthStore";
 import toast from "../lib/toast";
 import SecurityExplanation from "../components/settings/SecurityExplanation";
 import { useChatStore } from "../store/useChatStore";
-import { useSpotifyStore } from "../store/useSpotifyStore";
 import { THEMES, THEME_LABELS } from "../constants";
 import { gsap } from "gsap";
 import { useNexusStore } from "../store/useNexusStore";
@@ -14,7 +13,6 @@ import NexusActionOverlay from "../components/nexus/NexusActionOverlay";
 import { PixelAvatarBadge } from "../components/avatar/PixelAvatar/PixelAvatarBadge.jsx";
 import { useSettingsStore } from "../store/useSettingsStore";
 import { useSoundManager } from "../hooks/useSoundManager";
-import { spotifyService } from "../services/spotifyService";
 import { API_URL } from "../config";
 
 /* ─────────────────────────────────────────────
@@ -1261,50 +1259,6 @@ const Sidebar = memo(({ sidebarRef, locked, onToggleLocked, onJoin, onNexus, nex
 });
 
 /* ─────────────────────────────────────────────
-   AUDIO CARD
-───────────────────────────────────────────── */
-function AudioCard() {
-  const [playing, setPlaying] = useState(true);
-  const navigate = useNavigate();
-
-  return (
-    <NeonCard color="#00f5d4" style={{ padding: "12px 14px", display: "flex", flexDirection: "column", gap: 8, height: "100%" }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-          <span style={{ width: 9, height: 9, borderRadius: "50%", background: "#00f5d4", boxShadow: "0 0 8px #00f5d4", display: "inline-block", animation: "pulse 1.6s infinite" }} />
-          <span style={{ fontSize: 9, fontWeight: 800, letterSpacing: "0.15em", color: "#00f5d4", textShadow: "0 0 6px #00f5d4", fontFamily: "'Orbitron',monospace" }}>NEXUS AUDIO</span>
-        </div>
-        <span onClick={() => navigate("/spotify")} style={{ fontSize: 8, fontWeight: 700, color: "rgba(0,245,212,0.45)", fontFamily: "'Orbitron',monospace", cursor: "pointer", transition: "color 0.2s" }} onMouseEnter={e => e.currentTarget.style.color = "#00f5d4"} onMouseLeave={e => e.currentTarget.style.color = "rgba(0,245,212,0.45)"}>EXPAND</span>
-      </div>
-      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-        <div style={{ width: 52, height: 52, borderRadius: 4, flexShrink: 0, overflow: "hidden", border: "1px solid rgba(0,245,212,0.3)", boxShadow: "0 0 8px rgba(0,245,212,0.2)" }}>
-          <svg width="52" height="52" viewBox="0 0 52 52"><rect width="52" height="52" fill="#1a0e2a" /><rect x="0" y="8" width="52" height="16" fill="rgba(100,60,140,0.6)" /><rect x="0" y="30" width="52" height="12" fill="rgba(60,40,100,0.5)" /><line x1="13" y1="0" x2="13" y2="52" stroke="rgba(80,50,120,0.4)" strokeWidth="1" /><line x1="30" y1="0" x2="30" y2="52" stroke="rgba(80,50,120,0.3)" strokeWidth="1" /></svg>
-        </div>
-        <div style={{ flex: 1 }}>
-          <div style={{ fontSize: 12, fontWeight: 800, color: "#fff", textShadow: "0 0 6px rgba(255,255,255,0.5)" }}>Reflections</div>
-          <div style={{ fontSize: 9.5, color: "rgba(180,160,220,0.65)", marginTop: 1 }}>The Neighbourhood</div>
-          <div style={{ marginTop: 5, height: 44 }}><AudioViz playing={playing} /></div>
-        </div>
-      </div>
-      <div style={{ display: "flex", justifyContent: "center", alignItems: "center", gap: 14 }}>
-        <button style={{ background: "none", border: "none", cursor: "pointer", color: "rgba(255,45,120,0.65)", fontSize: 13, padding: 0 }}>⏮</button>
-        <button onClick={() => setPlaying(p => !p)} style={{ width: 28, height: 28, borderRadius: "50%", background: "linear-gradient(135deg,#ff2d78,#ff6060)", border: "none", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", color: "white", fontSize: 11, boxShadow: "0 0 12px #ff2d78,0 0 24px #ff2d7844", transition: "transform 0.15s" }}
-          onMouseEnter={e => e.currentTarget.style.transform = "scale(1.15)"} onMouseLeave={e => e.currentTarget.style.transform = "scale(1)"}>
-          {playing ? "⏸" : "▶"}
-        </button>
-        <button style={{ background: "none", border: "none", cursor: "pointer", color: "rgba(255,45,120,0.65)", fontSize: 13, padding: 0 }}>⏭</button>
-        <div style={{ flex: 1, display: "flex", alignItems: "center", gap: 6, marginLeft: 4 }}>
-          <span style={{ fontSize: 9, color: "rgba(255,45,120,0.5)" }}>🔈</span>
-          <div style={{ flex: 1, height: 3, borderRadius: 2, background: "rgba(255,45,120,0.12)", position: "relative" }}>
-            <div style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: "55%", background: "linear-gradient(90deg,#ff2d78,#ff8060)", borderRadius: 2, boxShadow: "0 0 5px #ff2d78" }} />
-            <div style={{ position: "absolute", left: "55%", top: "50%", transform: "translate(-50%,-50%)", width: 7, height: 7, borderRadius: "50%", background: "#ff2d78", boxShadow: "0 0 6px #ff2d78" }} />
-          </div>
-        </div>
-      </div>
-    </NeonCard>
-  );
-}
-
 /* ─────────────────────────────────────────────
    CHAT CARD
 ───────────────────────────────────────────── */
@@ -1415,7 +1369,6 @@ const MobileGamerTabBar = memo(({ activeTab }) => {
   const tabs = [
     { id: 'orbits', label: 'ORBITS', icon: '📡' },
     { id: 'contacts', label: 'SQUAD', icon: '👤' },
-    { id: 'spotify', label: 'AUDIO', icon: '🎵' },
     { id: 'profile', label: 'LEVEL', icon: '🏆' }
   ];
 
@@ -1528,7 +1481,6 @@ export default function OrbitGrind({ children }) {
     const path = location.pathname;
     if (path.includes('/contacts') || path.includes('/chat/')) return 'contacts';
     if (path.includes('/nexus/')) return 'orbits';
-    if (path.includes('/spotify')) return 'spotify';
     if (path.includes('/profile')) return 'profile';
     return 'orbits';
   }, [location]);
@@ -1589,13 +1541,6 @@ export default function OrbitGrind({ children }) {
 
             {/* Action Cards */}
             <div style={{ display:'flex', flexDirection:'column', gap:12 }}>
-              <NeonCard color="#00f5d4" style={{ padding:'16px 14px', cursor:'pointer' }} onClick={() => navigate('/spotify')}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                  <div style={{ fontSize:10, fontWeight:900, color:'#00f5d4', fontFamily:"'Orbitron',monospace", letterSpacing:'0.12em' }}>⚡ NEXUS AUDIO</div>
-                  <span style={{ fontSize: 12 }}>🔊</span>
-                </div>
-                <div style={{ fontSize:12, color:'rgba(180,220,210,0.6)', fontFamily: "'Rajdhani', sans-serif" }}>Sync your gaming soundtrack with the squad.</div>
-              </NeonCard>
               <NeonCard color="#ff2d78" style={{ padding:'16px 14px', cursor:'pointer' }} onClick={() => navigate('/settings')}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
                   <div style={{ fontSize:10, fontWeight:900, color:'#ff2d78', fontFamily:"'Orbitron',monospace", letterSpacing:'0.12em' }}>⚙ CONFIG</div>
@@ -1823,7 +1768,6 @@ export default function OrbitGrind({ children }) {
 
               {/* 2×2 Grid */}
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, flex: 1, position: "relative", zIndex: 2 }}>
-                <div ref={c0} style={{ height: "100%" }}><AudioCard /></div>
                 <div ref={c1} style={{ height: "100%" }}><ChatCard /></div>
                 <div ref={c2} style={{ height: "100%" }}><NotifCard /></div>
                 <div ref={c3} style={{ height: "100%" }}><CustomizeCard /></div>
@@ -2087,81 +2031,5 @@ export function GamerProfile() {
         </NeonCard>
       </div>
     </div>
-  );
-}
-
-export function GamerSpotify() {
-  const { spotifyLinked, currentTrack, isPlaying, pausePlayback, playTrack } = useSpotifyStore(useShallow(state => ({ spotifyLinked: state.spotifyLinked, currentTrack: state.currentTrack, isPlaying: state.isPlaying, pausePlayback: state.pausePlayback, playTrack: state.playTrack })));
-  const [playing, setPlaying] = useState(isPlaying || true);
-
-  useEffect(() => {
-    setPlaying(isPlaying);
-  }, [isPlaying]);
-
-  return (
-    <div style={{ width: "100%", height: "100%", background: "#040212", position: "relative", overflow: "hidden" }}>
-      <style>{`
-        @keyframes shimmer{0%{transform:translateX(-100%);}100%{transform:translateX(200%);}}
-      `}</style>
-      <div style={{ position: "absolute", inset: 0, background: "radial-gradient(ellipse at 20% 50%,rgba(80,0,120,0.55) 0%,transparent 50%),radial-gradient(ellipse at 80% 30%,rgba(0,60,120,0.45) 0%,transparent 45%),radial-gradient(ellipse at 60% 80%,rgba(0,80,60,0.35) 0%,transparent 40%)", pointerEvents: "none" }} />
-      <NeonCard color="#1DB954" style={{ flex: 1, padding: 40, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 30 }}>
-        <h2 style={{ fontSize: 32, fontWeight: 900, color: "#1DB954", fontFamily: "'Orbitron',monospace", textShadow: "0 0 20px rgba(29,185,84,0.5)", letterSpacing: "0.15em" }}>SPOTIFY SYNC</h2>
-
-        {!spotifyLinked ? (
-          <div style={{ textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", gap: 20 }}>
-            <div style={{ fontSize: 16, color: "rgba(255,255,255,0.7)", fontFamily: "'Rajdhani',monospace", maxWidth: 400, lineHeight: 1.5 }}>
-              Link your Spotify account to synchronize audio playback across your squad. Drop into the same frequency.
-            </div>
-            <button 
-              onClick={async () => {
-                try {
-                  await spotifyService.initiateLogin();
-                } catch (error) {
-                  console.error("Failed to connect Spotify:", error);
-                }
-              }}
-              className="shard-btn" style={{ padding: "12px 24px", borderRadius: 8, background: "#1DB954", color: "#000", border: "none", fontSize: 16, fontWeight: 900, fontFamily: "'Orbitron',monospace", letterSpacing: "0.1em", cursor: "pointer", boxShadow: "0 0 20px rgba(29,185,84,0.6)" }}
-            >
-              INITIALIZE CONNECTION
-            </button>
-          </div>
-        ) : (
-          <>
-            <div style={{ width: 240, height: 240, borderRadius: 16, border: "2px solid #1DB954", overflow: "hidden", boxShadow: "0 0 40px rgba(29,185,84,0.3)", position: "relative" }}>
-              <div style={{ position: "absolute", inset: 0, background: "linear-gradient(135deg,rgba(29,185,84,0.2),transparent)" }} />
-              {currentTrack ? (
-                <img loading="lazy" decoding="async" src={currentTrack.imageUrl} style={{ width: "100%", height: "100%", objectFit: "cover" }} alt="Album Art" />
-              ) : (
-                <svg width="240" height="240" viewBox="0 0 52 52"><rect width="52" height="52" fill="#1a1a1a" /><rect x="0" y="8" width="52" height="16" fill="rgba(29,185,84,0.3)" /><rect x="0" y="30" width="52" height="12" fill="rgba(29,185,84,0.2)" /><line x1="13" y1="0" x2="13" y2="52" stroke="rgba(255,255,255,0.1)" strokeWidth="1" /><line x1="30" y1="0" x2="30" y2="52" stroke="rgba(255,255,255,0.05)" strokeWidth="1" /></svg>
-              )}
-            </div>
-
-            <div style={{ textAlign: "center", minHeight: 60 }}>
-              <div style={{ fontSize: 24, fontWeight: 800, color: "#fff", textShadow: "0 0 10px rgba(255,255,255,0.5)", fontFamily: "'Rajdhani',monospace" }}>
-                {currentTrack ? currentTrack.name : "Awaiting Frequency..."}
-              </div>
-              <div style={{ fontSize: 16, color: "rgba(29,185,84,0.8)", marginTop: 4, fontFamily: "'Rajdhani',monospace" }}>
-                {currentTrack ? currentTrack.artist : "Unknown Signal"}
-              </div>
-            </div>
-
-            <div style={{ width: "100%", maxWidth: 400, marginTop: 10, height: 60 }}>
-              <AudioViz playing={playing && !!currentTrack} />
-            </div>
-
-            <div style={{ display: "flex", alignItems: "center", gap: 30, marginTop: 10 }}>
-              <button onClick={() => { }} style={{ background: "none", border: "none", cursor: "pointer", color: "rgba(255,255,255,0.6)", fontSize: 24, transition: "color 0.2s" }} onMouseEnter={e => e.currentTarget.style.color = "#fff"} onMouseLeave={e => e.currentTarget.style.color = "rgba(255,255,255,0.6)"}>⏮</button>
-              <button
-                onClick={() => playing ? pausePlayback() : playTrack()}
-                style={{ width: 64, height: 64, borderRadius: "50%", background: "#1DB954", border: "none", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", color: "white", fontSize: 24, boxShadow: "0 0 20px rgba(29,185,84,0.6)", transition: "transform 0.1s" }}
-                onMouseEnter={e => e.currentTarget.style.transform = "scale(1.1)"} onMouseLeave={e => e.currentTarget.style.transform = "scale(1)"}>
-                {playing ? "⏸" : "▶"}
-              </button>
-              <button onClick={() => { }} style={{ background: "none", border: "none", cursor: "pointer", color: "rgba(255,255,255,0.6)", fontSize: 24, transition: "color 0.2s" }} onMouseEnter={e => e.currentTarget.style.color = "#fff"} onMouseLeave={e => e.currentTarget.style.color = "rgba(255,255,255,0.6)"}>⏭</button>
-            </div>
-          </>
-        )}
-      </NeonCard>
-      </div>
   );
 }

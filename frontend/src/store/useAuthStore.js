@@ -481,7 +481,7 @@ export const useAuthStore = create(
           const updatedMap = { ...state.presenceMap, [userId]: presence };
           let updatedOnlineList = [...state.onlineUsers];
           
-          const isActive = ["online", "idle", "dnd", "typing", "spotify", "syncing", "restoring"].includes(presence.state);
+          const isActive = ["online", "idle", "dnd", "typing", "syncing", "restoring"].includes(presence.state);
           if (isActive) {
             if (!updatedOnlineList.includes(userId)) updatedOnlineList.push(userId);
           } else {

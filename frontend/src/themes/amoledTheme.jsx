@@ -6,14 +6,11 @@ import { useAuthStore } from "../store/useAuthStore";
 import SecurityExplanation from "../components/settings/SecurityExplanation";
 import toast from "../lib/toast";
 import { THEMES, THEME_LABELS } from "../constants";
-import { useSpotifyStore } from "../store/useSpotifyStore";
-import { spotifyService } from "../services/spotifyService";
 import { API_URL } from "../config";
 import { useNexusStore } from "../store/useNexusStore";
 import { useChatStore } from "../store/useChatStore";
 import { useSettingsStore } from "../store/useSettingsStore";
 import NexusActionOverlay from "../components/nexus/NexusActionOverlay";
-import { Music } from "lucide-react";
 import { PixelAvatarBadge } from "../components/avatar/PixelAvatar/PixelAvatarBadge.jsx";
 import RocketAnimation from "../components/effects/RocketAnimation";
 import OrbitLogo from "../components/common/OrbitLogo";
@@ -265,126 +262,6 @@ const Waveform = memo(({ playing }) => (
   </div>
 ));
 Waveform.displayName = "Waveform";
-
-/* ── Spotify mock card ── */
-const SpotifyCard = memo(() => {
-  const { 
-    spotifyLinked, currentTrack, isPlaying, 
-    pausePlayback, playTrack, skipNext, skipPrevious,
-    positionMs, durationMs, seekTo, setVolume
-  } = useSpotifyStore();
-
-  const [localPos, setLocalPos] = useState(positionMs || 0);
-  const [vol, setVol] = useState(70);
-  const [hov, setHov] = useState(false);
-
-  useEffect(() => {
-    setLocalPos(positionMs || 0);
-  }, [positionMs]);
-
-  useEffect(() => {
-    let t;
-    if (isPlaying && durationMs) {
-      t = setInterval(() => setLocalPos(p => Math.min(p + 1000, durationMs)), 1000);
-    }
-    return () => clearInterval(t);
-  }, [isPlaying, durationMs]);
-
-  const progress = durationMs ? (localPos / durationMs) * 100 : 0;
-
-  const handleSeek = (e) => {
-    e.stopPropagation();
-    if (!durationMs) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const percent = Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100));
-    seekTo((percent / 100) * durationMs);
-  };
-
-  const handleVol = (e) => {
-    e.stopPropagation();
-    const r = e.currentTarget.getBoundingClientRect();
-    const v = Math.round(Math.max(0, Math.min(100, ((e.clientX - r.left) / r.width) * 100)));
-    setVol(v);
-    if (setVolume) setVolume(v);
-  };
-
-  const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
-  const currSec = localPos / 1000;
-  const totalSec = (durationMs || 0) / 1000;
-  const navigate = useNavigate();
-
-  if (!spotifyLinked) {
-    return (
-      <div className="oa-card oa-bracket oa-borderglow" 
-        onMouseEnter={() => setHov(true)} onMouseLeave={() => setHov(false)}
-        style={{ padding: "24px 40px", cursor: "pointer", height: "100%", width: "100%", display: "flex", flexDirection: "column", justifyContent: "center", boxSizing: "border-box", background: `linear-gradient(135deg,rgba(78,205,196,${hov ? 0.08 : 0.03}),rgba(2,2,2,.98))`, borderColor: hov ? "rgba(78,205,196,.4)" : "rgba(198,160,110,.2)", transition: "all .4s ease" }} 
-        onClick={() => navigate("/spotify")}
-      >
-        <div className="oa-scan" />
-        <div style={{ flex:1, display:"flex", flexDirection:"column", justifyContent:"center", alignItems:"center", position:"relative", zIndex:1 }}>
-           <span className="oa-orbitron" style={{ fontSize:22, fontWeight:800, letterSpacing:2, color:"#fff" }}>Connect Spotify</span>
-           <span className="oa-raj" style={{ fontSize:16, color:"rgba(198,160,110,.5)", letterSpacing:1.5, marginTop:8 }}>Share your listening experience</span>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="oa-card oa-bracket oa-borderglow" 
-      onMouseEnter={() => setHov(true)} onMouseLeave={() => setHov(false)}
-      style={{ padding: "24px 40px", cursor: "pointer", height: "100%", width: "100%", display: "flex", flexDirection: "column", justifyContent: "center", boxSizing: "border-box", background: `linear-gradient(135deg,rgba(78,205,196,${hov ? 0.08 : 0.03}),rgba(2,2,2,.98))`, borderColor: hov ? "rgba(78,205,196,.4)" : "rgba(198,160,110,.2)", transition: "all .4s ease" }} 
-      onClick={() => navigate("/spotify")}
-    >
-      <div className="oa-scan" />
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 30, position: "relative", zIndex: 1 }}>
-        <div style={{ display: "flex", gap: 24, alignItems: "center", flex: 1 }}>
-          <div style={{ position: "relative", flexShrink: 0 }}>
-            {currentTrack?.imageUrl ? (
-              <img loading="lazy" decoding="async" src={currentTrack.imageUrl} alt="" style={{ width: 80, height: 80, borderRadius: 16, border: `1.5px solid ${hov ? "#4ECDC4" : "rgba(198,160,110,.4)"}`, objectFit: "cover" }} />
-            ) : (
-              <div style={{ width: 80, height: 80, borderRadius: 16, background: "linear-gradient(135deg,#4ECDC4,#121212)", border: `1.5px solid ${hov ? "#4ECDC4" : "rgba(198,160,110,.4)"}`, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 32, animation: "oa-float 4s ease-in-out infinite", transition: "all .4s" }}>🎵</div>
-            )}
-            <div style={{ position: "absolute", inset: -5, border: `1px solid ${hov ? "rgba(78,205,196,.3)" : "rgba(198,160,110,.2)"}`, borderRadius: 20, animation: "oa-cw 12s linear infinite" }} />
-          </div>
-          <div style={{ minWidth: 0 }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 6 }}>
-              <div style={{ width: 8, height: 8, background: "#4ECDC4", borderRadius: "50%", boxShadow: isPlaying ? "0 0 10px #4ECDC4" : "none" }} />
-              <span className="oa-mono" style={{ fontSize: 10, color: "#4ECDC4", letterSpacing: 2 }}>SPOTIFY // {isPlaying ? "ACTIVE" : "PAUSED"}</span>
-            </div>
-            <div className="oa-orbitron" style={{ fontSize: 22, color: "#fff", fontWeight: 800, letterSpacing: 2, marginBottom: 4, whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>{currentTrack ? currentTrack.name : "Orbit Anthems"}</div>
-            <div className="oa-raj" style={{ fontSize: 16, color: "rgba(198,160,110,.5)", letterSpacing: 1.5, whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>{currentTrack ? currentTrack.artist : "Premium Audio"}</div>
-          </div>
-        </div>
-
-        <div style={{ display: "flex", alignItems: "center", gap: 20 }}>
-           <Waveform playing={isPlaying} />
-        </div>
-      </div>
-
-      <div style={{ marginTop: 28, position: "relative", zIndex: 1 }}>
-        <div onClick={handleSeek} style={{ height: 4, background: "rgba(198,160,110,.1)", borderRadius: 4, marginBottom: 16, position: "relative", cursor: "pointer" }}>
-          <div className="oa-progress-fill" style={{ width: `${progress}%`, background: "#4ECDC4", height:"100%" }} />
-          <div style={{ position: "absolute", top: "50%", left: `${progress}%`, width: 12, height: 12, background: "#fff", borderRadius: "50%", transform: "translate(-50%,-50%)", boxShadow: "0 0 15px #4ECDC4" }} />
-        </div>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <div style={{ display: "flex", gap: 30, alignItems: "center" }}>
-            <button onClick={(e) => { e.stopPropagation(); skipPrevious(); }} style={{ background: "none", border: "none", cursor: "pointer", color: "rgba(198,160,110,.4)", fontSize: 18, transition: "all .2s" }}>⏮</button>
-            <button onClick={(e) => { e.stopPropagation(); isPlaying ? pausePlayback() : playTrack(); }} style={{ background: "none", border: "none", cursor: "pointer", color: "#4ECDC4", fontSize: 26, transition: "all .2s" }}>{isPlaying ? "⏸" : "▶"}</button>
-            <button onClick={(e) => { e.stopPropagation(); skipNext(); }} style={{ background: "none", border: "none", cursor: "pointer", color: "rgba(198,160,110,.4)", fontSize: 18, transition: "all .2s" }}>⏭</button>
-            <span className="oa-mono" style={{ fontSize: 11, color: "rgba(198,160,110,.3)", letterSpacing: 2 }}>{fmt(currSec)} / {fmt(totalSec)}</span>
-          </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-            <span style={{ fontSize: 14, color: "rgba(198,160,110,.3)" }}>🔊</span>
-            <div onClick={handleVol} style={{ width: 100, height: 4, background: "rgba(198,160,110,.15)", borderRadius: 4, cursor: "pointer", position: "relative" }}>
-              <div style={{ width: `${vol}%`, background: "#4ECDC4", borderRadius: 4, height: "100%" }} />
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-});
-SpotifyCard.displayName = "SpotifyCard";
 
 /* ── Generic action card ── */
 export const ActionCard = memo(({ icon, title, subtitle, color = "#C6A06E", badge, teal, onClick }) => {
@@ -914,7 +791,6 @@ const MobileAmoledTabBar = memo(({ activeTab }) => {
   const TABS = [
     { id:'orbits', icon:'◈', label:'VOID', path:'/' },
     { id:'contacts', icon:'◉', label:'NEURAL', path:'/?tab=contacts' },
-    { id:'spotify', icon:'🎵', label:'AUDIO', path:'/spotify' },
     { id:'profile', icon:'◐', label:'CORE', path:'/profile' },
   ];
   return (
@@ -1031,11 +907,6 @@ export default function OrbitApp({ children, title = "SECURE TERMINAL" }) {
             </div>
             {/* cards */}
             <div style={{ display:'flex', flexDirection:'column', gap:12 }}>
-              <div className="oa-card oa-bracket" style={{ padding:'16px 20px', cursor:'pointer' }} onClick={() => navigate('/spotify')}>
-                <div className="oa-scan" />
-                <div className="oa-orbitron" style={{ fontSize:10, color:'#4ECDC4', letterSpacing:2, marginBottom:6 }}>🎵 AUDIO STREAM</div>
-                <div className="oa-raj" style={{ fontSize:12, color:'rgba(198,160,110,0.55)' }}>Connect Spotify to share your listening orbit.</div>
-              </div>
               <div className="oa-card oa-bracket" style={{ padding:'16px 20px', cursor:'pointer' }} onClick={() => navigate('/settings')}>
                 <div className="oa-orbitron" style={{ fontSize:10, color:'#9B59B6', letterSpacing:2, marginBottom:6 }}>⚙ ATELIER</div>
                 <div className="oa-raj" style={{ fontSize:12, color:'rgba(198,160,110,0.55)' }}>Fine-tune your workspace aesthetic and behavior.</div>
@@ -1167,9 +1038,6 @@ export default function OrbitApp({ children, title = "SECURE TERMINAL" }) {
                     zIndex: 5,
                   }}
                 >
-                  <div style={{ ...fade(.2), height: "100%", display: "flex" }}>
-                    <SpotifyCard />
-                  </div>
                   <div style={{ ...fade(.3), height: "100%", display: "flex", cursor: "pointer" }} onClick={() => navigate('/feed')}>
                     <ActionCard
                       icon="🔥"
@@ -1619,111 +1487,5 @@ export function AmoledProfile() {
         </form>
       </div>
     </div>
-  );
-}
-
-/* ─────────────────────────────────────────────
-   AMOLED SPOTIFY
-───────────────────────────────────────────── */
-export function AmoledSpotify() {
-  const navigate = useNavigate();
-  const { spotifyLinked, currentTrack, isPlaying, pausePlayback, playTrack, skipNext, skipPrevious } = useSpotifyStore(useShallow(state => ({ spotifyLinked: state.spotifyLinked, currentTrack: state.currentTrack, isPlaying: state.isPlaying, pausePlayback: state.pausePlayback, playTrack: state.playTrack, skipNext: state.skipNext, skipPrevious: state.skipPrevious })));
-  const [playing, setPlaying] = useState(isPlaying || false);
-  useEffect(() => { setPlaying(isPlaying); }, [isPlaying]);
-
-  return (
-    <div style={{ width: "100%", height: "100%", background: "#000", position: "relative", overflow: "hidden", padding: "40px 20px" }}>
-      <style>{CSS}</style>
-      <div style={{ position: "absolute", inset: 0, background: "radial-gradient(ellipse at 20% 50%,#3d1a00 0%,transparent 50%),radial-gradient(ellipse at 80% 30%,#1a0a00 0%,transparent 45%)", pointerEvents: "none" }} />
-      <div style={{ maxWidth: 800, margin: "0 auto", paddingBottom: 40, height: "100%", display: "flex", flexDirection: "column" }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
-          <button onClick={() => window.location.href = "/"} style={{ background: "transparent", color: "rgba(198,160,110,.6)", border: "none", cursor: "pointer", display: "flex", alignItems: "center", gap: 8, fontSize: 12, fontFamily: "'Share Tech Mono', monospace", transition: "color 0.2s" }} onMouseEnter={e => e.currentTarget.style.color = "#C6A06E"} onMouseLeave={e => e.currentTarget.style.color = "rgba(198,160,110,.6)"}>
-            ← RETURN TO ORBIT
-          </button>
-          <button onClick={async () => { await useAuthStore.getState().logout(); navigate("/login"); }} style={{ padding: "8px 16px", background: "rgba(255,85,85,.05)", border: "1px solid rgba(255,85,85,.3)", color: "#FF5555", borderRadius: 6, fontFamily: "Orbitron, sans-serif", fontSize: 10, letterSpacing: 1.5, cursor: "pointer" }}>
-            LOGOUT
-          </button>
-        </div>
-
-        {/* Header */}
-        <div style={{ marginBottom: 30 }}>
-          <div className="oa-mono" style={{ fontSize: 10, color: "rgba(198,160,110,.65)", letterSpacing: 3, marginBottom: 8 }}>
-            AUDIO // OVERRIDE
-          </div>
-          <h1 className="oa-shimmer-text oa-orbitron" style={{ fontSize: 32, fontWeight: 900, letterSpacing: 4, marginBottom: 6 }}>
-            SPOTIFY SYNC
-          </h1>
-        </div>
-
-        <div className="oa-card oa-borderglow" style={{ flex: 1, padding: 30, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 24, textAlign: "center" }}>
-          <div className="oa-scan" />
-          
-          {!spotifyLinked ? (
-            <>
-              <div style={{ position: "relative", width: 140, height: 140, borderRadius: "50%", background: "linear-gradient(135deg,#0a2a2a, #000)", border: "2px solid rgba(78,205,196,0.6)", boxShadow: "0 0 40px rgba(78,205,196,0.2)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 40, margin: "0 auto" }}>
-                🎵
-              </div>
-              <div style={{ maxWidth: 400, margin: "0 auto" }}>
-                <p style={{ fontFamily: "'Rajdhani', sans-serif", fontSize: 15, color: "rgba(198,160,110,0.5)", letterSpacing: 2, lineHeight: 1.7, marginBottom: 32, textTransform: "uppercase" }}>
-                  Link your Spotify account to the orbital network. Sync music across the grid in real-time.
-                </p>
-                <button
-                  onClick={async () => {
-                    try {
-                      await spotifyService.initiateLogin();
-                    } catch (error) {
-                      console.error("Failed to connect Spotify:", error);
-                    }
-                  }}
-                  className="amoled-btn"
-                  style={{
-                    width: "100%", padding: "16px 24px",
-                    background: "linear-gradient(135deg, rgba(78,205,196,0.15) 0%, rgba(78,205,196,0.05) 100%)",
-                    border: "1px solid rgba(78,205,196,0.5)",
-                    borderRadius: 12, cursor: "pointer",
-                    fontFamily: "'Orbitron', sans-serif",
-                    fontSize: 12, fontWeight: 900,
-                    color: "#4ECDC4", letterSpacing: 3,
-                    display: "flex", alignItems: "center", justifyContent: "center", gap: 12,
-                    boxShadow: "0 0 30px rgba(78,205,196,0.15), inset 0 1px 0 rgba(78,205,196,0.1)",
-                    transition: "all 0.3s",
-                    textTransform: "uppercase",
-                  }}
-                  onMouseEnter={e => { e.currentTarget.style.background = "linear-gradient(135deg, rgba(78,205,196,0.25) 0%, rgba(78,205,196,0.1) 100%)"; e.currentTarget.style.boxShadow = "0 0 50px rgba(78,205,196,0.3), inset 0 1px 0 rgba(78,205,196,0.2)"; }}
-                  onMouseLeave={e => { e.currentTarget.style.background = "linear-gradient(135deg, rgba(78,205,196,0.15) 0%, rgba(78,205,196,0.05) 100%)"; e.currentTarget.style.boxShadow = "0 0 30px rgba(78,205,196,0.15), inset 0 1px 0 rgba(78,205,196,0.1)"; }}
-                >
-                  <Music style={{ width: 16, height: 16 }} />
-                  INITIATE LINK
-                </button>
-              </div>
-            </>
-          ) : (
-            <>
-              <div style={{ position: "relative", width: 280, height: 280, borderRadius: "50%", background: "linear-gradient(135deg,#121212, #000)", border: "2px solid rgba(78,205,196,0.4)", boxShadow: "0 0 40px rgba(78,205,196,0.15)", display: "flex", alignItems: "center", justifyContent: "center", margin: "0 auto", overflow: "hidden" }}>
-                {currentTrack ? (
-                  <img loading="lazy" decoding="async" src={currentTrack.imageUrl} style={{ width: "100%", height: "100%", objectFit: "cover", filter: playing ? "none" : "grayscale(0.6)" }} alt="Album Art" />
-                ) : (
-                  <div style={{ fontSize: 60 }}>🎵</div>
-                )}
-                {playing && <div style={{ position: 'absolute', inset: -1, borderRadius: '50%', border: '1.5px solid #4ECDC4', animation: 'oa-twinkle 3s infinite', pointerEvents: 'none' }} />}
-              </div>
-
-              <div style={{ textAlign: "center", minHeight: 64 }}>
-                <div style={{ fontSize: 24, fontWeight: 700, color: "#fff", fontFamily: "'Orbitron',sans-serif", letterSpacing: '2px', textShadow: '0 0 10px rgba(78,205,196,0.3)' }}>{currentTrack ? currentTrack.name : "Awaiting Frequency..."}</div>
-                <div style={{ fontSize: 16, color: "rgba(198,160,110,0.7)", marginTop: 8, fontFamily: "'Rajdhani', sans-serif" }}>{currentTrack ? currentTrack.artist : "Unknown Signal"}</div>
-              </div>
-
-              <div style={{ display: "flex", alignItems: "center", gap: 36, marginTop: 20 }}>
-                <button onClick={skipPrevious} style={{ background: "none", border: "none", cursor: "pointer", color: "#4ECDC4", fontSize: 24, opacity: 0.6, transition: "opacity 0.2s" }} onMouseEnter={e => e.currentTarget.style.opacity = 1} onMouseLeave={e => e.currentTarget.style.opacity = 0.6}>⏮</button>
-                <button onClick={() => playing ? pausePlayback() : playTrack()} style={{ width: 72, height: 72, borderRadius: "50%", background: "linear-gradient(135deg,#0a2a2a,rgba(78,205,196,0.2))", border: "2px solid #4ECDC4", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", color: "#fff", fontSize: 24, boxShadow: "0 0 24px rgba(78,205,196,0.4)", transition: "transform 0.2s" }} onMouseEnter={e => e.currentTarget.style.transform = "scale(1.05)"} onMouseLeave={e => e.currentTarget.style.transform = "scale(1)"}>
-                  {playing ? "⏸" : "▶"}
-                </button>
-                <button onClick={skipNext} style={{ background: "none", border: "none", cursor: "pointer", color: "#4ECDC4", fontSize: 24, opacity: 0.6, transition: "opacity 0.2s" }} onMouseEnter={e => e.currentTarget.style.opacity = 1} onMouseLeave={e => e.currentTarget.style.opacity = 0.6}>⏭</button>
-              </div>
-            </>
-          )}
-      </div>
-    </div>
-  </div>
   );
 }

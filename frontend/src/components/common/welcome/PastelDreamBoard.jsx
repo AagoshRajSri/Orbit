@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useThemeStore } from "../../../store/useThemeStore";
 import { useAuthStore } from "../../../store/useAuthStore";
-import { useSpotifyStore } from "../../../store/useSpotifyStore";
 import AnimalEasterEggs, { SittingBird, Flower, Snake } from "./AnimalEasterEggs";
 import { useNexusStore } from "../../../store/useNexusStore";
 import NexusActionOverlay from "../../nexus/NexusActionOverlay";
@@ -159,189 +158,6 @@ export function HeroTitle() {
   );
 }
 
-export function TruePastelSpotifyCard({ cardRef, onClick }) {
-  const { 
-    spotifyLinked, currentTrack, isPlaying, 
-    pausePlayback, playTrack, skipNext, skipPrevious,
-    positionMsAtSync, lastSyncTimestamp, durationMs, seekTo
-  } = useSpotifyStore();
-
-  const [isResetting, setIsResetting] = useState(false);
-  const [optimisticAnchor, setOptimisticAnchor] = useState(null);
-
-  const prevTrackIdRef = useRef(null);
-  const fillRef = useRef(null);
-  const glowRef = useRef(null);
-
-  useEffect(() => {
-    if (!currentTrack?.id) return;
-    if (currentTrack.id !== prevTrackIdRef.current) {
-      prevTrackIdRef.current = currentTrack.id;
-      setOptimisticAnchor(null);
-      setIsResetting(true);
-      const t = setTimeout(() => {
-        setIsResetting(false);
-      }, 300);
-      return () => clearTimeout(t);
-    }
-  }, [currentTrack]);
-
-  useEffect(() => {
-    let frameId;
-    const tick = () => {
-      if (isResetting || !durationMs) {
-        if (fillRef.current) fillRef.current.style.width = "0%";
-        if (glowRef.current) glowRef.current.style.left = "0%";
-        frameId = requestAnimationFrame(tick);
-        return;
-      }
-
-      let currentPos = 0;
-      if (optimisticAnchor) {
-        currentPos = optimisticAnchor.pos + (isPlaying ? Date.now() - optimisticAnchor.ts : 0);
-      } else if (lastSyncTimestamp) {
-        currentPos = positionMsAtSync + (isPlaying ? Date.now() - lastSyncTimestamp : 0);
-      } else {
-        currentPos = positionMsAtSync;
-      }
-
-      currentPos = Math.max(0, Math.min(currentPos, durationMs));
-      const p = (currentPos / durationMs) * 100;
-
-      if (fillRef.current) fillRef.current.style.width = `${p}%`;
-      if (glowRef.current) glowRef.current.style.left = `calc(${p}% - 7.5px)`;
-
-      frameId = requestAnimationFrame(tick);
-    };
-
-    frameId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frameId);
-  }, [isPlaying, isResetting, durationMs, positionMsAtSync, lastSyncTimestamp, optimisticAnchor]);
-
-  const handleSeek = (e) => {
-    if (e.target.closest("button") || !durationMs) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const percent = Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100));
-    const newPos = (percent / 100) * durationMs;
-    setOptimisticAnchor({ pos: newPos, ts: Date.now() });
-    setIsResetting(false);
-    seekTo(newPos).catch(() => {});
-  };
-
-  const handlePlayPause = (e) => {
-    e.stopPropagation();
-    if (isPlaying) pausePlayback(); else playTrack();
-  };
-
-  if (!spotifyLinked) {
-    return (
-      <div ref={cardRef} onClick={onClick} style={{
-        background:"linear-gradient(135deg, #ffd6f0 0%, #f0d8ff 100%)",
-        border:"2px solid rgba(255,180,220,0.8)", borderRadius:24,
-        backdropFilter:"blur(16px)", padding:"18px 20px",
-        display:"flex", flexDirection:"column", gap:12, position:"relative",
-        boxShadow:"0 8px 32px rgba(255,150,200,0.25), inset 0 0 15px rgba(255,255,255,0.6)",
-        cursor: "pointer", transition: "transform 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.25), box-shadow 0.3s",
-        height: "100%", minHeight: 140
-      }}
-      onMouseEnter={e=>{e.currentTarget.style.transform="scale(1.025) translateY(-5px)"; e.currentTarget.style.boxShadow="0 15px 45px rgba(255,100,180,0.4), inset 0 0 20px rgba(255,255,255,1)"}}
-      onMouseLeave={e=>{e.currentTarget.style.transform="scale(1) translateY(0)"; e.currentTarget.style.boxShadow="0 8px 32px rgba(255,150,200,0.25), inset 0 0 15px rgba(255,255,255,0.6)"}}
-      >
-        <CuteBadge label="spotify" color="linear-gradient(90deg,#ff479c,#ff85cc)" />
-        <div style={{ flex:1, display:"flex", flexDirection:"column", justifyContent:"center", alignItems:"center", padding: "10px 0" }}>
-           <span className="luxury-text transition-all duration-300 group-hover:tracking-widest" style={{ fontSize:22, fontWeight:700, color:"#9c27b0" }}>Connect Spotify</span>
-           <span style={{ fontSize:14, color:"#e91e63", marginTop:6, fontWeight:700 }}>Share your listening experience 🎀</span>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div ref={cardRef} onClick={handleSeek} style={{
-      background:"linear-gradient(135deg, #ffd6f0 0%, #f0d8ff 100%)",
-      border:"2px solid rgba(255,180,220,0.8)", borderRadius:24,
-      backdropFilter:"blur(16px)", padding:"18px 20px",
-      display:"flex", flexDirection:"column", gap:12, position:"relative",
-      boxShadow:"0 8px 32px rgba(255,150,200,0.25), inset 0 0 15px rgba(255,255,255,0.6)",
-      cursor: "pointer",
-      transition: "transform 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.25), box-shadow 0.3s",
-      height: "100%", minHeight: 140,
-      overflow: "hidden"
-    }}
-    onMouseEnter={e=>{e.currentTarget.style.transform="scale(1.025) translateY(-5px)"; e.currentTarget.style.boxShadow="0 15px 45px rgba(255,100,180,0.4), inset 0 0 20px rgba(255,255,255,1)"}}
-    onMouseLeave={e=>{e.currentTarget.style.transform="scale(1) translateY(0)"; e.currentTarget.style.boxShadow="0 8px 32px rgba(255,150,200,0.25), inset 0 0 15px rgba(255,255,255,0.6)"}}
-    >
-    {/* Background Progress Fill */}
-    <div
-      ref={fillRef}
-      style={{
-        position: "absolute", inset: 0, zIndex: 0,
-        background: "linear-gradient(90deg, rgba(255, 71, 156, 0.25) 0%, rgba(232, 96, 255, 0.1) 100%)",
-        width: "0%", transition: isResetting ? "width 0.2s ease-out" : "none", pointerEvents: "none",
-        borderRadius: "inherit"
-      }}
-    />
-    <div
-      ref={glowRef}
-      style={{
-        position: "absolute", top: 0, bottom: 0, zIndex: 0, width: 15,
-        left: "0%", background: "radial-gradient(ellipse at center, rgba(255, 71, 156, 0.5) 0%, transparent 100%)",
-        transition: isResetting ? "left 0.2s ease-out" : "none", pointerEvents: "none", opacity: isPlaying ? 1 : 0.3
-      }}
-    />
-
-    <div style={{ position: "relative", zIndex: 1, display: "flex", flexDirection: "column", height: "100%", gap: 12 }}>
-      <CuteBadge label="vibing" color="linear-gradient(90deg,#ff479c,#ff85cc)" />
-      <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center" }}>
-        <div style={{ display:"flex", alignItems:"center", gap:8 }}>
-          <span style={{ fontSize: 14 }}>💝</span>
-          <span style={{ fontSize:11, fontWeight:900, letterSpacing:"0.14em", color:"#e8338a", textTransform:"uppercase" }}>Spotify Jam Session</span>
-        </div>
-        <span style={{ fontSize:10, fontWeight:900, letterSpacing:"0.1em", color:"#ff479c", textTransform:"uppercase", cursor:"pointer", padding:"4px 8px", background:"rgba(255,255,255,0.4)", borderRadius:12 }}>OPEN ✨</span>
-      </div>
-      <div style={{ display:"flex", alignItems:"center", gap:16 }}>
-        <div style={{ width:72, height:72, borderRadius:16, flexShrink:0, overflow:"hidden", boxShadow:"0 5px 15px rgba(255,100,180,0.3)", border:"3px solid white" }}>
-          {currentTrack?.imageUrl ? (
-            <img loading="lazy" decoding="async" src={currentTrack.imageUrl} alt="" style={{ width:"100%", height:"100%", objectFit:"cover" }} />
-          ) : (
-            <div className="w-full h-full bg-gradient-to-br from-pink-300 to-purple-400 flex items-center justify-center relative">
-              <span style={{fontSize: 32, animation: "float 2s ease-in-out infinite"}}>🎵</span>
-              <div style={{position:"absolute", top:4, right:4, fontSize:12}}>✨</div>
-            </div>
-          )}
-        </div>
-        <div className="flex-1" style={{ minWidth:0 }}>
-          <div style={{ fontSize:18, fontWeight:900, color:"#9c27b0", letterSpacing:"0.01em", textShadow: "0 1px 2px rgba(255,255,255,0.8)", whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>
-            {currentTrack ? currentTrack.name : "Orbit Anthems"}
-          </div>
-          <div style={{ fontSize:13, color:"#e91e63", marginTop:2, fontWeight:700, whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>
-            {currentTrack ? currentTrack.artist : "Listening with the squad 🎀"}
-          </div>
-          <div style={{ fontSize:12, color:"#ff85cc", marginTop:4, letterSpacing:4, animation: isPlaying ? "pulse 2s infinite" : "none" }}>♡ ♡ ♡ ♡</div>
-        </div>
-      </div>
-      <div style={{ display:"flex", flexDirection:"column", gap:10, flex: 1, justifyContent: "flex-end" }}>
-        <div style={{ display:"flex", justifyContent:"center", alignItems:"center", gap:24 }}>
-          <button onClick={(e) => { e.stopPropagation(); skipPrevious(); }} style={{ background:"none", border:"none", cursor:"pointer", color:"#ff85cc", fontSize:18, padding:0, lineHeight:1, transition: "transform 0.2s" }} onMouseEnter={e=>e.currentTarget.style.transform="scale(1.2)"} onMouseLeave={e=>e.currentTarget.style.transform="scale(1)"}>⏮</button>
-          <button onClick={handlePlayPause} style={{
-            width:44, height:44, borderRadius:"50%",
-            background:"linear-gradient(135deg, #ff479c, #e860ff)",
-            border:"3px solid white", cursor:"pointer", display:"flex", alignItems:"center", justifyContent:"center",
-            color:"white", fontSize:18, boxShadow:"0 4px 15px rgba(255,71,156,0.5)",
-            transition:"transform 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275)",
-          }}
-          onMouseEnter={e=>e.currentTarget.style.transform="scale(1.15)"}
-          onMouseLeave={e=>e.currentTarget.style.transform="scale(1)"}
-          >{isPlaying ? "⏸" : "▶"}</button>
-          <button onClick={(e) => { e.stopPropagation(); skipNext(); }} style={{ background:"none", border:"none", cursor:"pointer", color:"#ff85cc", fontSize:18, padding:0, lineHeight:1, transition: "transform 0.2s" }} onMouseEnter={e=>e.currentTarget.style.transform="scale(1.2)"} onMouseLeave={e=>e.currentTarget.style.transform="scale(1)"}>⏭</button>
-        </div>
-      </div>
-      </div>
-    </div>
-  );
-}
-
-
 export function TruePastelFeatureCard({ cfg, cardRef, onClick }) {
   return (
     <div ref={cardRef} onClick={onClick} style={{
@@ -473,10 +289,6 @@ export function TruePastelDashboard({ onAddContact }) {
           </div>
           
           <div className="relative z-10 w-full" style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gridAutoRows:"1fr", gap:14, flex:1 }}>
-            <div className="relative flex flex-col">
-              <SittingBird style={{ position:"absolute", top:-30, right:10, zIndex:20 }} />
-              <TruePastelSpotifyCard onClick={() => navigate("/spotify")} />
-            </div>
             <div className="relative flex flex-col">
               <SittingBird color="#ff9fd0" style={{ position:"absolute", top:-35, left:20, zIndex:20, transform:"scaleX(-1)" }} />
               <TruePastelFeatureCard cfg={PASTEL_CARDS[0]} />

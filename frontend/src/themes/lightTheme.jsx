@@ -10,13 +10,11 @@ import {
   Edit, Calendar, BadgeCheck, Palette, Waves, Pin
 } from "lucide-react";
 
-import { spotifyService } from "../services/spotifyService";
 import { useShallow } from "zustand/react/shallow";
 import { useAuthStore } from "../store/useAuthStore";
 import { useNexusStore } from "../store/useNexusStore";
 import { useChatStore } from "../store/useChatStore";
 import { useSettingsStore } from "../store/useSettingsStore";
-import { useSpotifyStore } from "../store/useSpotifyStore";
 import { THEMES, THEME_LABELS } from "../constants";
 import { useThemeStore } from "../store/useThemeStore";
 import NexusActionOverlay from "../components/nexus/NexusActionOverlay";
@@ -1209,7 +1207,6 @@ export default function LightTheme({ children }) {
    const { selectedUser, setSelectedUser, users } = useChatStore(useShallow(state => ({ selectedUser: state.selectedUser, setSelectedUser: state.setSelectedUser, users: state.users })));
    const heroRef = useRef(null);
    const { authUser, logout } = useAuthStore(useShallow(state => ({ authUser: state.authUser, logout: state.logout })));
-   const { spotifyLinked, currentTrack } = useSpotifyStore(useShallow(state => ({ spotifyLinked: state.spotifyLinked, currentTrack: state.currentTrack })));
    const nexusSelected = Boolean(selectedNexus || selectedNexusId);
    const navigate = useNavigate();
    const location = useLocation();
@@ -1352,21 +1349,6 @@ export default function LightTheme({ children }) {
                     </div>
                     
                     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-                      <div className="lm-card" style={{ padding: 24 }} onClick={() => {
-                          if (spotifyLinked) navigate("/spotify");
-                          else spotifyService.initiateLogin().catch(e => console.error(e));
-                        }}>
-                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 16 }}>
-                          <div className="lm-icon-box" style={{ background: "#EAF5EC", color: "#10B981" }}>
-                            <Music size={20} />
-                          </div>
-                          <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: 1, color: "#F97316", background: "#FFF3ED", padding: "4px 8px", borderRadius: 12 }}>ACTION REQUIRED</div>
-                        </div>
-                        <div style={{ fontSize: 24, fontFamily: "'Playfair Display', serif", color: "#1C1C1C", marginBottom: 8 }}>Connect Spotify</div>
-                        <div style={{ fontSize: 14, color: "#6B6560", marginBottom: 20, lineHeight: 1.4 }}>Link your account to sync your spatial audio environment.</div>
-                        <button style={{ background: "#10B981", color: "white", padding: "10px 24px", borderRadius: 20, border: "none", fontSize: 13, fontWeight: 500, cursor: "pointer" }}>Authorize</button>
-                      </div>
-
                       <div className="lm-card" style={{ padding: 24, background: "linear-gradient(135deg, #2D2A26, #1C1A18)", color: "white", position: "relative", overflow: "hidden" }} onClick={() => setNexusActionView("join")}>
                         <div style={{ position: "absolute", top: -50, right: -50, width: 200, height: 200, background: "radial-gradient(circle, rgba(184,146,74,0.15) 0%, rgba(0,0,0,0) 70%)", borderRadius: "50%" }} />
                         <div style={{ position: "relative", zIndex: 1, marginBottom: 12 }}>
@@ -1522,60 +1504,6 @@ export default function LightTheme({ children }) {
                    </div>
 
                 <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.2fr) minmax(0, 1fr)', gap: 16, flex: 1, minHeight: 0 }}>
-               {/* SPOTIFY CARD */}
-               <div className="luxury-card" style={{ padding: 24, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', cursor: 'pointer' }} onClick={() => {
-                 if (spotifyLinked) {
-                   navigate('/spotify');
-                 } else {
-                   spotifyService.initiateLogin().catch(e => console.error(e));
-                 }
-               }}>
-                 <div className="luxury-card-overlay" />
-                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, position: 'relative' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                       <div className="rich-icon-wrapper" style={{ width: 28, height: 28, borderRadius: '50%', background: '#E6EAE5', color: '#6DA37A', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                         <Music size={14} />
-                       </div>
-                       <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: 1 }}>{spotifyLinked ? "SPOTIFY ACTIVE" : "CONNECT SPOTIFY"}</span>
-                    </div>
-                    <span style={{ fontSize: 9, fontWeight: 700, color: '#A0A0A0', letterSpacing: 1 }}>{spotifyLinked ? "EXPAND" : "CONNECT"}</span>
-                 </div>
-                 
-                 {spotifyLinked ? (
-                   <>
-                     <div style={{ display: 'flex', alignItems: 'center', gap: 16, position: 'relative' }}>
-                        <div style={{ width: 64, height: 64, borderRadius: 12, background: currentTrack ? `url(${currentTrack.imageUrl}) center/cover` : '#E6EAE5', boxShadow: '0 8px 20px rgba(0,0,0,0.1)' }} />
-                        <div>
-                          <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 4 }}>{currentTrack ? currentTrack.name : "Awaiting Frequency..."}</div>
-                          <div style={{ fontSize: 12, color: LUXURY_COLORS.textSecondary }}>{currentTrack ? currentTrack.artist : "Ready to play"}</div>
-                        </div>
-                     </div>
-    
-                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 16, position: 'relative' }}>
-                        <div style={{ display: 'flex', gap: 16, color: '#6DA37A' }}>
-                           <SkipBack size={18} fill="currentColor" />
-                           <Play size={18} fill="currentColor" />
-                           <SkipForward size={18} fill="currentColor" />
-                        </div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                           <Bell size={14} color="#A0A0A0" />
-                           <div style={{ width: 60, height: 4, background: '#E0E0E0', borderRadius: 2 }}>
-                             <div style={{ width: '60%', height: '100%', background: '#6DA37A', borderRadius: 2 }} />
-                           </div>
-                        </div>
-                     </div>
-                   </>
-                 ) : (
-                   <div style={{ display: 'flex', flex: 1, flexDirection: 'column', justifyContent: 'center', alignItems: 'center', textAlign: 'center', position: 'relative', marginTop: 8 }}>
-                     <div style={{ fontSize: 14, fontWeight: 700, marginBottom: 4 }}>Sync your music</div>
-                     <div style={{ fontSize: 12, color: LUXURY_COLORS.textSecondary }}>Connect to broadcast your frequency</div>
-                     <button className="luxury-button" style={{ marginTop: 16, background: '#1DB954', color: 'white', padding: '8px 16px', borderRadius: 20 }}>
-                       Authorize
-                     </button>
-                   </div>
-                 )}
-               </div>
-
                {/* COMMUNITY FEED */}
                <div className="luxury-card" style={{ padding: 24, display: 'flex', flexDirection: 'column', cursor: 'pointer', border: '1px solid rgba(224, 83, 56, 0.25)' }} onClick={() => navigate('/feed')}>
                   <div className="luxury-card-overlay" />
@@ -1626,77 +1554,6 @@ export default function LightTheme({ children }) {
             </div>
             )}
         </div>
-      </div>
-    </LuxuryWrapper>
-  );
-}
-
-export function LightSpotify() {
-  const navigate = useNavigate();
-  const { spotifyLinked, currentTrack, isPlaying, pausePlayback, playTrack } = useSpotifyStore(useShallow(state => ({ spotifyLinked: state.spotifyLinked, currentTrack: state.currentTrack, isPlaying: state.isPlaying, pausePlayback: state.pausePlayback, playTrack: state.playTrack })));
-
-  return (
-    <LuxuryWrapper>
-      <div className="board-container" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'linear-gradient(180deg, #Fdfbf9, #F2EBE1)', position: 'relative' }}>
-         <button 
-           onClick={() => navigate('/')} 
-           style={{ position: 'absolute', top: 32, left: 32, padding: '8px 16px', borderRadius: '12px', background: LUXURY_COLORS.surfaceHover, border: `1px solid ${LUXURY_COLORS.borderSubtle}`, display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontWeight: 600, color: LUXURY_COLORS.textSecondary }}
-         >
-           <ArrowLeft size={16} /> Dashboard
-         </button>
-
-        {!spotifyLinked ? (
-          <div style={{ textAlign: 'center', maxWidth: 500 }}>
-            <div style={{ width: 120, height: 120, borderRadius: '50%', background: 'white', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 32px', boxShadow: '0 20px 40px rgba(109, 163, 122, 0.2)', border: '2px solid #E6EAE5' }}>
-              <Music size={40} color="#6DA37A" />
-            </div>
-            <h2 className="font-playfair" style={{ fontSize: 36, fontWeight: 700, color: "#1C2431", marginBottom: 16 }}>Musical Resonance</h2>
-            <p style={{ fontSize: 15, color: LUXURY_COLORS.textSecondary, marginBottom: 40, lineHeight: 1.6 }}>
-              The global auditory layer is tuned to high-fidelity standards. Link your Spotify account to broadcast your frequency across the orbit.
-            </p>
-            <button 
-              className="luxury-button btn-gold" 
-              onClick={async () => {
-                try {
-                  await spotifyService.initiateLogin();
-                } catch (err) {
-                  console.error(err);
-                }
-              }} 
-              style={{ padding: '14px 32px', fontSize: 14 }}
-            >
-              INITIALIZE CONNECTION
-            </button>
-          </div>
-        ) : (
-          <div style={{ textAlign: 'center', maxWidth: 600, width: '100%' }}>
-             <h2 className="font-playfair" style={{ fontSize: 36, fontWeight: 700, color: "#1C2431", marginBottom: 32 }}>Now Broadcasting</h2>
-             
-             <div className="luxury-card" style={{ padding: 40, background: 'white', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 24 }}>
-                <div style={{ width: 280, height: 280, borderRadius: 20, background: currentTrack ? `url(${currentTrack.imageUrl}) center/cover` : '#F7F5F0', boxShadow: '0 20px 50px rgba(0,0,0,0.1)', border: '1px solid #E6EAE5' }} />
-                
-                <div style={{ textAlign: 'center' }}>
-                   <div style={{ fontSize: 24, fontWeight: 700, color: '#1C2431', marginBottom: 8 }}>{currentTrack ? currentTrack.name : "Awaiting Frequency..."}</div>
-                   <div style={{ fontSize: 16, color: LUXURY_COLORS.textSecondary }}>{currentTrack ? currentTrack.artist : "Ready to play"}</div>
-                </div>
-
-                <div style={{ width: '100%', height: 4, background: '#E6EAE5', borderRadius: 2, position: 'relative', overflow: 'hidden' }}>
-                   <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: '45%', background: '#6DA37A', borderRadius: 2 }} />
-                </div>
-
-                <div style={{ display: 'flex', alignItems: 'center', gap: 40, color: '#6DA37A' }}>
-                   <SkipBack size={32} style={{ cursor: 'pointer' }} />
-                   <div 
-                     onClick={() => isPlaying ? pausePlayback() : playTrack()}
-                     style={{ width: 80, height: 80, borderRadius: '50%', background: '#6DA37A', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'white', cursor: 'pointer', boxShadow: '0 10px 25px rgba(109, 163, 122, 0.4)' }}
-                   >
-                     {isPlaying ? <div style={{ width: 24, height: 24, display: 'flex', gap: 6 }}><div style={{ flex: 1, background: 'white', borderRadius: 2 }} /><div style={{ flex: 1, background: 'white', borderRadius: 2 }} /></div> : <Play size={32} fill="white" />}
-                   </div>
-                   <SkipForward size={32} style={{ cursor: 'pointer' }} />
-                </div>
-             </div>
-          </div>
-        )}
       </div>
     </LuxuryWrapper>
   );

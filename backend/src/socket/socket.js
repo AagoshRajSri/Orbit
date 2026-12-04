@@ -19,7 +19,7 @@ const typingState = new Map();
 
 // Secure Presence Engine state
 const activeGraceTimers = new Map();
-const userPresenceStates = new Map(); // Keep in-memory cache of rich presence { state, customText, spotify, lastSeen }
+const userPresenceStates = new Map(); // Keep in-memory cache of rich presence { state, customText, lastSeen }
 const DISCONNECT_GRACE_PERIOD = 15000; // 15 seconds
 
 export const broadcastPresenceUpdate = async (userId, presenceState, io) => {
@@ -27,7 +27,6 @@ export const broadcastPresenceUpdate = async (userId, presenceState, io) => {
     userId,
     state: presenceState.state || "online",
     customText: presenceState.customText || "",
-    spotify: presenceState.spotify || null,
     lastSeen: presenceState.lastSeen || "active recently"
   };
 
@@ -38,7 +37,6 @@ export const broadcastPresenceUpdate = async (userId, presenceState, io) => {
       await redisClient.hset(`presence:status:${userId}`, {
         state: presenceData.state,
         customText: presenceData.customText,
-        spotify: JSON.stringify(presenceData.spotify),
         lastSeen: presenceData.lastSeen
       });
     } catch (e) {
@@ -231,10 +229,8 @@ export const initializeSocketIO = (io) => {
         // Fetch current presence state or default
         const state = await redisClient.hget(`presence:status:${socket.userId}`, "state") || "online";
         const customText = await redisClient.hget(`presence:status:${socket.userId}`, "customText") || "";
-        const spotifyStr = await redisClient.hget(`presence:status:${socket.userId}`, "spotify");
-        const spotify = spotifyStr ? JSON.parse(spotifyStr) : null;
         
-        await broadcastPresenceUpdate(socket.userId, { state, customText, spotify }, io);
+        await broadcastPresenceUpdate(socket.userId, { state, customText }, io);
 
         const onlineUsers = await getPublicOnlineUsersList();
         io.emit("getOnlineUsers", onlineUsers);
@@ -588,13 +584,13 @@ export const initializeSocketIO = (io) => {
       }
     });
 
-    const STATE_PRIORITIES = { typing: 100, online: 80, spotify: 70, idle: 40, dnd: 30, invisible: 0 };
+    const STATE_PRIORITIES = { typing: 100, online: 80, idle: 40, dnd: 30, invisible: 0 };
 
     socket.on("presence:update", async (payload) => {
       try {
         if (!socket.userId) return;
-        const { state, customText, spotify } = payload;
-        
+        const { state, customText } = payload;
+
         let currentState = "offline";
         if (isRedisAvailable) {
           currentState = await redisClient.hget(`presence:status:${socket.userId}`, "state") || "offline";
@@ -610,7 +606,7 @@ export const initializeSocketIO = (io) => {
            return; // Ignore stale device downgrade
         }
 
-        await broadcastPresenceUpdate(socket.userId, { state, customText, spotify }, io);
+        await broadcastPresenceUpdate(socket.userId, { state, customText }, io);
         
         const onlineUsers = await getPublicOnlineUsersList();
         io.emit("getOnlineUsers", onlineUsers);

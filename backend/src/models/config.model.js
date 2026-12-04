@@ -11,7 +11,6 @@ const configSchema = new mongoose.Schema({
     message: { type: Number, default: 60 }, // per minute
   },
   featureFlags: {
-    enableSpotifySync: { type: Boolean, default: true },
     enableUploads: { type: Boolean, default: true },
     liveMode: { type: Boolean, default: true },
   },

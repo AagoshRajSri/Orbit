@@ -9,8 +9,6 @@ import { gsap } from "gsap";
 import { THEMES, THEME_LABELS } from "../constants";
 import { useShallow } from "zustand/react/shallow";
 import { useAuthStore } from "../store/useAuthStore";
-import { useSpotifyStore } from "../store/useSpotifyStore";
-import { spotifyService } from "../services/spotifyService";
 import { API_URL } from "../config";
 import batLogo from "../assets/bat.svg";
 import { useNexusStore } from "../store/useNexusStore";
@@ -1396,116 +1394,6 @@ const VampireSidebar = memo(({
 });
 VampireSidebar.displayName = "VampireSidebar";
 
-const VampireSpotifyCard = memo(({ addCardRef, navigate }) => {
-    const { 
-      spotifyLinked, currentTrack, isPlaying, 
-      pausePlayback, playTrack, skipNext, skipPrevious,
-      positionMs, durationMs, seekTo, setVolume
-    } = useSpotifyStore();
-    
-    const [localPos, setLocalPos] = useState(positionMs || 0);
-    const [vol, setVol] = useState(70);
-  
-    useEffect(() => {
-      setLocalPos(positionMs || 0);
-    }, [positionMs]);
-  
-    useEffect(() => {
-      let t;
-      if (isPlaying && durationMs) {
-        t = setInterval(() => setLocalPos(p => Math.min(p + 1000, durationMs)), 1000);
-      }
-      return () => clearInterval(t);
-    }, [isPlaying, durationMs]);
-  
-    const progress = durationMs ? (localPos / durationMs) * 100 : 0;
-  
-    const handleSeek = (e) => {
-      e.stopPropagation();
-      if (!durationMs) return;
-      const rect = e.currentTarget.getBoundingClientRect();
-      const percent = Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100));
-      seekTo((percent / 100) * durationMs);
-    };
-
-    if (!spotifyLinked) {
-        return (
-            <div className="card spotify" ref={el => addCardRef && addCardRef(el, 0)} onClick={() => navigate("/spotify")}>
-                <div className="spotify-header">
-                    <div className="spotify-badge">
-                        <div className="spotify-dot">🎵</div>
-                        <span className="spotify-label">Spotify Sync</span>
-                    </div>
-                </div>
-                <div style={{ flex:1, display:"flex", flexDirection:"column", justifyContent:"center", alignItems:"center", padding: "10px 0" }}>
-                   <span style={{ fontSize:22, fontWeight:700, color:"#fff" }}>Connect Spotify</span>
-                   <span style={{ fontSize:14, color:"#F0E6D3", marginTop:6, fontStyle:"italic" }}>Share your listening experience</span>
-                </div>
-            </div>
-        );
-    }
-
-    return (
-        <div className="card spotify" ref={el => addCardRef && addCardRef(el, 0)} onClick={() => navigate("/spotify")}>
-            <div className="spotify-header">
-                <div className="spotify-badge">
-                    <div className="spotify-dot">🎵</div>
-                    <span className="spotify-label">Spotify Active</span>
-                </div>
-                <span className="expand-link">EXPAND</span>
-            </div>
-
-            <div className="spotify-track">
-                {currentTrack?.imageUrl ? (
-                    <img loading="lazy" decoding="async" src={currentTrack.imageUrl} alt="" style={{ width: 44, height: 44, borderRadius: 8, objectFit:"cover" }} />
-                ) : (
-                    <div className="track-art">🎼</div>
-                )}
-                <div style={{ minWidth:0 }}>
-                    <div className="track-name" style={{ whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>{currentTrack ? currentTrack.name : "Orbit Anthems"}</div>
-                    <div className="track-artist" style={{ whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>{currentTrack ? currentTrack.artist : "Premium Audio"}</div>
-                </div>
-            </div>
-
-            <div className="spotify-controls" style={{ display:"flex", flexDirection:"column", gap:8 }}>
-                <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", width:"100%" }}>
-                    <div className="controls-center" style={{ display:"flex", alignItems:"center", gap:12 }}>
-                        <button className="ctrl-btn" onClick={(e) => { e.stopPropagation(); skipPrevious(); }}>⏮</button>
-                        <button
-                            className="play-btn"
-                            onClick={(e) => { e.stopPropagation(); isPlaying ? pausePlayback() : playTrack(); }}
-                        >
-                            {isPlaying ? "⏸" : "▶"}
-                        </button>
-                        <button className="ctrl-btn" onClick={(e) => { e.stopPropagation(); skipNext(); }}>⏭</button>
-                    </div>
-                    <div className="volume-row" style={{ display:"flex", alignItems:"center", gap:6 }}>
-                        <span className="vol-icon">🔊</span>
-                        <input
-                            className="vol-slider" type="range"
-                            min="0" max="100" value={vol}
-                            onClick={(e) => e.stopPropagation()}
-                            onChange={e => {
-                                setVol(e.target.value);
-                                if (setVolume) setVolume(e.target.value);
-                            }}
-                            style={{
-                                background: `linear-gradient(90deg, #1DB954 ${vol}%, rgba(29,185,84,0.2) ${vol}%)`,
-                                width: '60px'
-                            }}
-                        />
-                    </div>
-                </div>
-                {/* Progress Bar */}
-                <div onClick={handleSeek} style={{ width:"100%", height:4, background:"rgba(0,0,0,0.4)", borderRadius:2, cursor:"pointer", position:"relative" }}>
-                    <div style={{ position:"absolute", left:0, top:0, bottom:0, width:`${progress}%`, background:"#dc143c", borderRadius:2, transition:"width 1s linear" }} />
-                </div>
-            </div>
-        </div>
-    );
-});
-VampireSpotifyCard.displayName = "VampireSpotifyCard";
-
 // ── Hidden Nexus Bat ───────────────────────────────────────────────────────
 const HiddenNexusBat = memo(({ nexus, onReveal, index, totalCount }) => {
     const [grabbed, setGrabbed] = useState(false);
@@ -1892,15 +1780,6 @@ export default function OrbitVampire({ children }) {
                             <HangingBats />
 
                             <div className="cards-grid">
-                                <VampireSpotifyCard
-                                    addCardRef={addCardRef}
-                                    isPlaying={isPlaying}
-                                    setIsPlaying={setIsPlaying}
-                                    volume={volume}
-                                    setVolume={setVolume}
-                                    navigate={navigate}
-                                />
-
                                 {/* Community Feed */}
                                 <div className="card" ref={el => addCardRef(el, 1)} onClick={() => navigate("/feed")} style={{ cursor: 'pointer' }}>
                                     <div className="card-icon" style={{ background: 'rgba(255, 69, 0, 0.15)', color: '#ff4500' }}>🔥</div>
@@ -2618,93 +2497,6 @@ export function VampireSettings({
                 </div>,
                 document.body
             )}
-        </div>
-    );
-}
-
-/* ─────────────────────────────────────────────
-   VAMPIRE SPOTIFY
-───────────────────────────────────────────── */
-export function VampireSpotify() {
-    const { spotifyLinked, currentTrack, isPlaying, pausePlayback, playTrack, skipNext, skipPrevious } = useSpotifyStore(useShallow(state => ({ spotifyLinked: state.spotifyLinked, currentTrack: state.currentTrack, isPlaying: state.isPlaying, pausePlayback: state.pausePlayback, playTrack: state.playTrack, skipNext: state.skipNext, skipPrevious: state.skipPrevious })));
-    const [playing, setPlaying] = useState(isPlaying || false);
-    useEffect(() => { setPlaying(isPlaying); }, [isPlaying]);
-
-    return (
-        <div className="vamp-theme-root">
-            <OrbitVampire>
-                <div style={{ display: 'flex', gap: 24, flex: 1, minHeight: 0 }}>
-                    {/* Left embellishment column */}
-                    <div style={{ width: 340, display: 'flex', flexDirection: 'column', gap: 16, minHeight: 0, flexShrink: 0 }}>
-                        <div className="card" style={{ flex: 1, padding: 36, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 20 }}>
-                            <div style={{ fontSize: 40, color: 'var(--crimson)', filter: 'drop-shadow(0 0 10px rgba(220,20,60,0.5))' }}>🦇</div>
-                            <h2 className="v-label" style={{ fontSize: 16, textAlign: 'center' }}>SYMPHONY OF NIGHT</h2>
-                            <div style={{ fontSize: 12, color: 'var(--mist)', textAlign: 'center', lineHeight: 1.6, fontStyle: 'italic' }}>
-                                Bind your soul to the eternal resonance. Let the dark melodies guide your path across the shadows.
-                            </div>
-                        </div>
-                    </div>
-
-                    {/* Main player area */}
-                    <div className="card" style={{ flex: 1, padding: 48, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 32 }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', marginBottom: 30 }}>
-                            <h2 style={{ fontSize: 32, fontWeight: 900, color: 'var(--crimson)', fontFamily: "'Cinzel',serif", letterSpacing: '6px', textShadow: '0 0 20px rgba(220,20,60,0.4)', margin: 0 }}>
-                                NOCTURNAL HARMONY
-                            </h2>
-                            <div style={{ display: 'flex', gap: 12 }}>
-                                <button className="nav-btn" onClick={() => (window.location.href = "/")} style={{ border: '1px solid rgba(139,0,0,0.3)', padding: '8px 16px', borderRadius: '4px' }}>
-                                    ◀ RETURN
-                                </button>
-
-                            </div>
-                        </div>
-
-                        {!spotifyLinked ? (
-                            <div style={{ textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", gap: 24 }}>
-                                <div style={{ fontSize: 16, color: "var(--bone)", fontFamily: "'IM Fell English', serif", fontStyle: "italic", maxWidth: 460, lineHeight: 1.8 }}>
-                                    The ritual requires a conduit. Link your Spotify existence to broadcast hymns across the crimson void.
-                                </div>
-                                <button 
-                                  onClick={async () => {
-                                    try {
-                                      await spotifyService.initiateLogin();
-                                    } catch (error) {
-                                      console.error("Failed to connect Spotify:", error);
-                                    }
-                                  }}
-                                  style={{ padding: "16px 36px", borderRadius: 4, background: "linear-gradient(135deg,rgba(139,0,0,0.4),rgba(220,20,60,0.2))", color: "var(--ivory)", border: "1px solid var(--crimson)", fontSize: 14, fontWeight: 900, fontFamily: "'Cinzel',serif", letterSpacing: "3px", cursor: "pointer", boxShadow: "0 0 20px rgba(139,0,0,0.3), inset 0 0 10px rgba(220,20,60,0.2)", transition: "all 0.3s" }} 
-                                  onMouseEnter={e => { e.currentTarget.style.boxShadow = "0 0 30px rgba(220,20,60,0.5), inset 0 0 20px rgba(220,20,60,0.4)"; }} 
-                                  onMouseLeave={e => { e.currentTarget.style.boxShadow = "0 0 20px rgba(139,0,0,0.3), inset 0 0 10px rgba(220,20,60,0.2)"; }}
-                                >
-                                    COMMENCE RITUAL
-                                </button>
-                            </div>
-                        ) : (
-                            <>
-                                <div style={{ width: 280, height: 280, borderRadius: '50%', border: '2px solid var(--crimson)', padding: 8, background: 'linear-gradient(135deg,var(--void),#200000)', boxShadow: '0 0 40px rgba(220,20,60,0.2)', position: 'relative' }}>
-                                    <div style={{ width: '100%', height: '100%', borderRadius: '50%', overflow: 'hidden', border: '1px solid rgba(220,20,60,0.3)' }}>
-                                        {currentTrack ? <img loading="lazy" decoding="async" src={currentTrack.imageUrl} style={{ width: "100%", height: "100%", objectFit: "cover", filter: playing ? "none" : "grayscale(0.6)" }} alt="Album Art" /> : <div style={{ width: '100%', height: '100%', background: 'var(--void)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 40 }}>🎵</div>}
-                                    </div>
-                                    {playing && <div style={{ position: 'absolute', inset: -4, borderRadius: '50%', border: '1px solid var(--crimson)', animation: 'pulse-glow 2s infinite', pointerEvents: 'none' }} />}
-                                </div>
-
-                                <div style={{ textAlign: "center", minHeight: 64 }}>
-                                    <div style={{ fontSize: 24, fontWeight: 700, color: "var(--ivory)", fontFamily: "'Cinzel',serif", letterSpacing: '2px', textShadow: '0 0 10px rgba(255,255,255,0.2)' }}>{currentTrack ? currentTrack.name : "Awaiting the Hymn..."}</div>
-                                    <div style={{ fontSize: 16, color: "var(--mist)", marginTop: 8, fontFamily: "'IM Fell English', serif", fontStyle: 'italic' }}>{currentTrack ? currentTrack.artist : "The silent choir"}</div>
-                                </div>
-
-                                <div style={{ display: "flex", alignItems: "center", gap: 36 }}>
-                                    <button onClick={skipPrevious} style={{ background: "none", border: "none", cursor: "pointer", color: "var(--crimson)", fontSize: 24, opacity: 0.7, transition: "opacity 0.2s" }} onMouseEnter={e => e.currentTarget.style.opacity = 1} onMouseLeave={e => e.currentTarget.style.opacity = 0.7}>⏮</button>
-                                    <button onClick={() => playing ? pausePlayback() : playTrack()} style={{ width: 72, height: 72, borderRadius: "50%", background: "linear-gradient(135deg,var(--blood),var(--crimson))", border: "1px solid var(--ivory)", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--ivory)", fontSize: 24, boxShadow: "0 0 24px rgba(220,20,60,0.5)", transition: "transform 0.2s" }} onMouseEnter={e => e.currentTarget.style.transform = "scale(1.05)"} onMouseLeave={e => e.currentTarget.style.transform = "scale(1)"}>
-                                        {playing ? "⏸" : "▶"}
-                                    </button>
-                                    <button onClick={skipNext} style={{ background: "none", border: "none", cursor: "pointer", color: "var(--crimson)", fontSize: 24, opacity: 0.7, transition: "opacity 0.2s" }} onMouseEnter={e => e.currentTarget.style.opacity = 1} onMouseLeave={e => e.currentTarget.style.opacity = 0.7}>⏭</button>
-                                </div>
-                            </>
-                        )}
-                    </div>
-                </div>
-            </OrbitVampire>
         </div>
     );
 }

@@ -26,8 +26,6 @@ const clearDB = async () => {
       "constellationprofiles",
       "otps",
       "starweaves",
-      "spotifycredentials",
-      "spotifysessions",
       "auditlogs"
     ];
 

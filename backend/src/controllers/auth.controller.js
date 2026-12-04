@@ -1146,8 +1146,6 @@ export const deleteAccount = async (req, res) => {
     const Message = (await import("../models/message.model.js")).default;
     const DeviceRegistry = (await import("../models/deviceRegistry.model.js")).default;
     const PrekeyBundle = (await import("../models/prekeyBundle.model.js")).default;
-    const SpotifyCredential = (await import("../models/spotifyCredential.model.js")).default;
-    const SpotifySession = (await import("../models/spotifySession.model.js")).default;
 
     // 1. Remove from all Nexus memberships and admin arrays
     await Nexus.updateMany(
@@ -1176,11 +1174,7 @@ export const deleteAccount = async (req, res) => {
     // 7. Expire other active session tokens
     await Session.deleteMany({ userId });
 
-    // 8. Wipe third-party integrations
-    await SpotifyCredential.deleteMany({ userId });
-    await SpotifySession.deleteMany({ $or: [{ hostId: userId }, { guests: userId }] });
-
-    // 9. Wipe the main User record itself
+    // 8. Wipe the main User record itself
     await User.findByIdAndDelete(userId);
 
     // 10. Audit log the deletion event

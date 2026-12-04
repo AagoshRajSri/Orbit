@@ -27,7 +27,6 @@
  */
 
 import { useEffect, useRef } from 'react';
-import { useSpotifyStore } from '../store/useSpotifyStore';
 import { useAuthStore } from '../store/useAuthStore';
 import { useChatStore } from '../store/useChatStore';
 
@@ -162,27 +161,6 @@ export function OrbitalThemeEngine(): null {
   const activityRef      = useRef<number>(0);
   const musicHueRef      = useRef<number>(0);
   const musicHueTargetRef= useRef<number>(0);
-
-  // Subscribe to Spotify for music hue shift — no React re-renders
-  useEffect(() => {
-    const unsub = useSpotifyStore.subscribe(
-      state => ({ isPlaying: state.isPlaying, currentTrack: state.currentTrack }),
-      ({ isPlaying, currentTrack }) => {
-        if (!isPlaying || !currentTrack) {
-          musicHueTargetRef.current = 0;
-          return;
-        }
-        // Derive a gentle hue shift from track name hash
-        let hash = 0;
-        for (const ch of (currentTrack.name ?? '')) {
-          hash = (hash * 31 + ch.charCodeAt(0)) & 0xffff;
-        }
-        // Map to ±20° hue rotation
-        musicHueTargetRef.current = ((hash % 40) - 20);
-      },
-    );
-    return unsub;
-  }, []);
 
   // Sample activity level every 10 seconds (no store subscription needed)
   useEffect(() => {

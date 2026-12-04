@@ -89,18 +89,6 @@ export default function AdminSystem() {
             </div>
             <div className="toggle-row">
               <div>
-                <div className="toggle-label">Spotify Sync</div>
-                <div className="toggle-sub">Global control for shared listening sessions</div>
-              </div>
-              <button
-                className={`toggle-switch ${systemConfig.featureFlags?.enableSpotifySync ? "toggle-on" : "toggle-off"}`}
-                onClick={() => toggleFeature("enableSpotifySync")}
-              >
-                {systemConfig.featureFlags?.enableSpotifySync ? "ON" : "OFF"}
-              </button>
-            </div>
-            <div className="toggle-row">
-              <div>
                 <div className="toggle-label">Media Uploads</div>
                 <div className="toggle-sub">Allow image uploads in chats and nexuses</div>
               </div>

@@ -11,7 +11,6 @@ const LoginPage = lazy(() => import("./pages/LoginPage"));
 const ForgotPasswordPage = lazy(() => import("./pages/ForgotPasswordPage"));
 const SettingsPage = lazy(() => import("./pages/SettingsPage"));
 const ProfilePage = lazy(() => import("./pages/ProfilePage"));
-const SpotifyPage = lazy(() => import("./pages/SpotifyPage"));
 const FeedPage = lazy(() => import("./pages/FeedPage"));
 const TetherApproval = lazy(() => import("./pages/TetherApproval"));
 
@@ -37,7 +36,6 @@ import { useChatStore } from "./store/useChatStore";
 import { useNexusStore } from "./store/useNexusStore";
 import { useContactStore } from "./store/useContactStore";
 import { useDevicePerformance } from "./hooks/useDevicePerformance";
-import { useSpotifyStore } from "./store/useSpotifyStore";
 import { getSocket, disconnectSocket, updateSocketToken } from "./lib/socket";
 import ChatLoader from "./components/chat/ChatLoader";
 // OrbitLoader import removed – replaced with lightweight placeholder
@@ -58,7 +56,6 @@ import { THEMES, THEME_LABELS } from "./constants/index";
 import NexusActionOverlay from "./components/nexus/NexusActionOverlay";
 import { soundManager } from "./lib/SoundManager";
 import ThemePortal from "./components/common/ThemePortal";
-import GlobalMiniPlayer from "./components/layout/GlobalMiniPlayer";
 import GlobalAnnouncementBanner from "./components/layout/GlobalAnnouncementBanner";
 import { normalizeId } from "./lib/idUtils";
 
@@ -599,19 +596,6 @@ const AppContent = () => {
     if (!authUser) return;
   }, [authUser]);
 
-  const spotifyLinked = useSpotifyStore((state) => state.spotifyLinked);
-  const startPolling = useSpotifyStore((state) => state.startPolling);
-  const stopPolling = useSpotifyStore((state) => state.stopPolling);
-
-  useEffect(() => {
-    if (spotifyLinked) {
-      startPolling();
-    } else {
-      stopPolling();
-    }
-    return () => stopPolling();
-  }, [spotifyLinked, startPolling, stopPolling]);
-
   const [isOrbitMode, setIsOrbitMode] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [mobileDrawerTab, setMobileDrawerTab] = useState("nexus");
@@ -635,7 +619,7 @@ const AppContent = () => {
   }, []);
 
   useEffect(() => {
-    const isOverlayPage = isOrbitMode || location.pathname === "/spotify";
+    const isOverlayPage = isOrbitMode;
     if (isOverlayPage) {
       window.dispatchEvent(new CustomEvent("orbit:fade-out-for-overlay"));
     } else {
@@ -812,12 +796,6 @@ const AppContent = () => {
                         }
                       />
                       <Route
-                        path="/spotify"
-                        element={
-                          authUser ? <SpotifyPage /> : isCheckingAuth ? <div className="flex-1 auth-loading-placeholder" /> : <Navigate to="/login" />
-                        }
-                      />
-                      <Route
                         path="/feed"
                         element={
                           authUser ? <FeedPage /> : isCheckingAuth ? <div className="flex-1 auth-loading-placeholder" /> : <Navigate to="/login" />
@@ -865,7 +843,6 @@ const AppContent = () => {
               </div>
             )}
           </main>
-          <GlobalMiniPlayer />
           <AnimatePresence>
             {isOffline && (
               <motion.div

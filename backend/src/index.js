@@ -22,8 +22,6 @@ import { requestLogger } from "./middleware/logger.middleware.js";
 import authRoutes from "./routes/auth.route.js";
 import messageRoutes from "./routes/message.route.js";
 import nexusRoutes from "./routes/nexus.route.js";
-import spotifyRoutes from "./routes/spotify.route.js";
-import spotifySessionRoutes from "./routes/spotifySession.route.js";
 import starweaveRoutes from "./routes/starweave.route.js";
 import adminRoutes from "./routes/admin.route.js";
 import notificationRoutes from "./routes/notification.route.js";
@@ -38,7 +36,6 @@ import { connectDB } from "./lib/db.js";
 import { initializeConfig } from "./lib/config.init.js";
 import { initializeSocketIO } from "./socket/socket.js";
 import "./services/insights.service.js"; // Initialize rule engine on startup
-import { registerSpotifyEvents } from "./socket/spotify-events.js";
 import { registerFeedEvents } from "./socket/feed-events.js";
 import { pubClient, subClient, connectRedis, isRedisAvailable } from "./lib/redis.js";
 import { createAdapter } from "@socket.io/redis-adapter";
@@ -137,9 +134,9 @@ app.use(helmet({
       fontSrc: ["'self'", "data:", "https://fonts.gstatic.com"],
       workerSrc: ["'self'", "blob:"],
       childSrc: ["'self'", "blob:"],
-      connectSrc: ["'self'", "wss:", "ws:", "https:", "http:", "https://api.spotify.com", "https://accounts.spotify.com"],
-      imgSrc: ["'self'", "data:", "blob:", "https://res.cloudinary.com", "https://i.scdn.co", "https://*.spotifycdn.com"],
-      mediaSrc: ["'self'", "data:", "blob:", "https://res.cloudinary.com", "https://*.spotifycdn.com"],
+      connectSrc: ["'self'", "wss:", "ws:", "https:", "http:"],
+      imgSrc: ["'self'", "data:", "blob:", "https://res.cloudinary.com"],
+      mediaSrc: ["'self'", "data:", "blob:", "https://res.cloudinary.com"],
       objectSrc: ["'none'"],
       frameAncestors: ["'self'"],
       baseUri: ["'self'"],
@@ -217,8 +214,6 @@ app.use("/api/contacts", contactsRoutes);
 app.use("/api/starweave", starweaveRoutes);
 app.use("/api/admin", adminRoutes);
 app.use("/api/notifications", notificationRoutes);
-app.use("/api/spotify", spotifyRoutes);
-app.use("/api/spotify/session", spotifySessionRoutes);
 app.use("/api/config", configRoutes);
 app.use("/api/prekeys", prekeyRoutes);
 app.use("/api/devices", deviceRoutes);
@@ -320,7 +315,6 @@ async function initApp() {
     console.log("[Socket.IO] Using default in-memory adapter (single-node).");
   }
   initializeSocketIO(io);
-  registerSpotifyEvents(io);
   // Register feed socket events (additive — does not touch existing handlers)
   registerFeedEvents(io);
   global.io = io;
