@@ -1,10 +1,28 @@
+import { ml_kem768 } from "@noble/post-quantum/ml-kem.js";
 import {
+  type GeneratedBundleResult,
+  type GenerateBundleOptions,
+  type PublicOneTimeKem,
+  type PublicOneTimeX25519,
+  encodeBundleAuthBytes,
+  signOneTimePrekey,
+} from "./bundles.js";
+import {
+  DEFAULT_DEVICE_ID,
+  DEFAULT_OPK_POOL_SIZE,
+  DEFAULT_PQ_OT_POOL_SIZE,
   ED25519_KEY_BYTES,
   ED25519_SIG_BYTES,
   ENVELOPE_ID_BYTES,
+  HMAC_SHA256_BYTES,
   INBOX_ID_BYTES,
+  MAX_BUNDLE_EXPIRY_MS,
+  MLKEM768_CT_BYTES,
+  MLKEM768_PK_BYTES,
+  MLKEM768_SS_BYTES,
   POW_NONCE_BYTES,
   PROTOCOL_VERSION,
+  SPK_ROTATION_INTERVAL_MS,
   SUITE_ID,
   SYMMETRIC_KEY_BYTES,
   TOKEN_BYTES,
@@ -14,8 +32,19 @@ import {
 } from "./constants.js";
 import { BinaryWriter, assertExactLength, lengthPrefixLabel, zeroize } from "./codec.js";
 import { OrbitCryptoError } from "./errors.js";
+import { type LongTermIdentity } from "./identity.js";
 import { encodePQXDHHeader } from "./pqxdh.js";
-import { aeadSeal, ed25519Sign, generateRandomX25519KeyPair, hkdfSha256, x25519SharedSecret } from "./primitives.js";
+import {
+  type MlKemKeyPair,
+  type X25519KeyPair,
+  aeadSeal,
+  ed25519Sign,
+  generateRandomMlKem768KeyPair,
+  generateRandomX25519KeyPair,
+  hkdfSha256,
+  hmacSha256,
+  x25519SharedSecret,
+} from "./primitives.js";
 import {
   type RatchetHeader,
   type RatchetPacket,
@@ -28,11 +57,127 @@ import {
   type RelayTokenType,
   type SealEnvelopeOptions,
   type SealedEnvelope,
+  buildSealedMacData,
+  deriveSealedMacKey,
   padSealedPlaintext,
 } from "./sealedSender.js";
 
 const SS_KDF_PREFIX = lengthPrefixLabel("Orbit-SealedSender-v1");
-const SS_SIG_PREFIX = lengthPrefixLabel("Orbit-SS-Sig-v1");
+
+/**
+ * Test-only deterministic ML-KEM-768 keypair generation from 64-byte seed.
+ * NEVER exported from @orbit/core's main package index.
+ */
+export function mlKem768KeygenFromSeed(seed64: Uint8Array): MlKemKeyPair {
+  assertExactLength(seed64, 64, "ml-kem-768 keygen seed");
+  const kp = ml_kem768.keygen(seed64);
+  return { pub: kp.publicKey, priv: kp.secretKey };
+}
+
+/**
+ * Test-only deterministic ML-KEM-768 encapsulation with 32-byte seed.
+ * NEVER exported from @orbit/core's main package index.
+ */
+export function mlKem768EncapsulateDeterministic(
+  recipientPub: Uint8Array,
+  seed32: Uint8Array
+): { readonly cipherText: Uint8Array; readonly sharedSecret: Uint8Array } {
+  if (recipientPub.length !== MLKEM768_PK_BYTES) {
+    throw new OrbitCryptoError("MLKEM_FAILURE", "Invalid ML-KEM-768 public key length");
+  }
+  assertExactLength(seed32, 32, "ml-kem-768 encap seed");
+  const res = ml_kem768.encapsulate(recipientPub, seed32);
+  if (res.cipherText.length !== MLKEM768_CT_BYTES || res.sharedSecret.length !== MLKEM768_SS_BYTES) {
+    throw new OrbitCryptoError("MLKEM_FAILURE", "Unexpected ML-KEM-768 output lengths");
+  }
+  return { cipherText: res.cipherText, sharedSecret: res.sharedSecret };
+}
+
+/**
+ * Test-only bundle generation with deterministic startingId.
+ * NEVER exported from @orbit/core's main package index.
+ */
+export function generatePrekeyBundleDeterministic(
+  identity: LongTermIdentity,
+  options: GenerateBundleOptions & { readonly startingId: number }
+): GeneratedBundleResult {
+  const nowMs = options.nowMs ?? Date.now();
+  const ttlMs = Math.min(options.ttlMs ?? SPK_ROTATION_INTERVAL_MS, MAX_BUNDLE_EXPIRY_MS);
+  const expiresAtMs = nowMs + ttlMs;
+  const numOpks = options.numOpks ?? DEFAULT_OPK_POOL_SIZE;
+  const numPqOt = options.numPqOt ?? DEFAULT_PQ_OT_POOL_SIZE;
+  const bundleSeq = options.bundleSeq ?? 1;
+  const baseId = options.startingId >>> 0;
+
+  const spkId = (baseId + 1) >>> 0;
+  const epkId = (baseId + 2) >>> 0;
+  const pqLrId = (baseId + 3) >>> 0;
+
+  const spk = generateRandomX25519KeyPair();
+  const epk = generateRandomX25519KeyPair();
+  const pqLr = generateRandomMlKem768KeyPair();
+
+  const opks = new Map<number, X25519KeyPair>();
+  let firstOpk: PublicOneTimeX25519 | undefined;
+  for (let i = 0; i < numOpks; i++) {
+    const id = (baseId + 100 + i) >>> 0;
+    const kp = generateRandomX25519KeyPair();
+    opks.set(id, kp);
+    if (i === 0) {
+      firstOpk = { id, pub: kp.pub, sig: signOneTimePrekey(identity, 0x01, id, kp.pub, expiresAtMs) };
+    }
+  }
+
+  const pqOts = new Map<number, MlKemKeyPair>();
+  let firstPqOt: PublicOneTimeKem | undefined;
+  for (let i = 0; i < numPqOt; i++) {
+    const id = (baseId + 10_000 + i) >>> 0;
+    const kp = generateRandomMlKem768KeyPair();
+    pqOts.set(id, kp);
+    if (i === 0) {
+      firstPqOt = { id, pub: kp.pub, sig: signOneTimePrekey(identity, 0x02, id, kp.pub, expiresAtMs) };
+    }
+  }
+
+  const unsigned = {
+    protocolVersion: PROTOCOL_VERSION,
+    suiteId: SUITE_ID,
+    deviceId: identity.deviceId || DEFAULT_DEVICE_ID,
+    inboxId: identity.inboxId.slice(),
+    bundleSeq,
+    ikSigPub: identity.ikSigPub,
+    ikDhPub: identity.ikDhPub,
+    idBindingSig: identity.idBindingSig,
+    spkId,
+    spkPub: spk.pub,
+    epkId,
+    epkEnvPub: epk.pub,
+    pqLrId,
+    pqLrPub: pqLr.pub,
+    issuedAtMs: nowMs,
+    expiresAtMs,
+  };
+  const bundleSig = ed25519Sign(encodeBundleAuthBytes(unsigned), identity.ikSigPriv);
+
+  return {
+    publicBundle: { ...unsigned, bundleSig, opk: firstOpk, pqOt: firstPqOt },
+    secrets: {
+      bundleSeq,
+      spkId,
+      spkPriv: spk.priv,
+      spkPub: spk.pub,
+      epkId,
+      epkPriv: epk.priv,
+      epkPub: epk.pub,
+      pqLrId,
+      pqLrPriv: pqLr.priv,
+      pqLrPub: pqLr.pub,
+      expiresAtMs,
+      opks,
+      pqOts,
+    },
+  };
+}
 
 /**
  * Test-only deterministic Double Ratchet encryption with caller-supplied nonce24.
@@ -114,22 +259,35 @@ export function sealEnvelopeWithNonce(options: SealEnvelopeOptions, nonce24: Uin
   zeroize(ekSs.priv, dh);
 
   const pqxdhHeaderBytes = options.isInit && options.pqxdhHeader ? encodePQXDHHeader(options.pqxdhHeader) : undefined;
-  const sigWriter = new BinaryWriter()
-    .writeFixed(SS_SIG_PREFIX)
-    .writeFixed(options.recipientInboxId, INBOX_ID_BYTES, "destInboxId")
-    .writeFixed(options.envelopeId, ENVELOPE_ID_BYTES, "envelopeId")
-    .writeU32(options.recipientEpkId)
-    .writeFixed(ekSs.pub, X25519_KEY_BYTES, "ekSsPub")
-    .writeFixed(options.senderIdentity.inboxId, INBOX_ID_BYTES, "senderInboxId")
-    .writeFixed(options.senderIdentity.ikSigPub, ED25519_KEY_BYTES, "senderIkSigPub")
-    .writeFixed(options.senderIdentity.ikDhPub, X25519_KEY_BYTES, "senderIkDhPub")
-    .writeU32(options.senderIdentity.deviceId)
-    .writeFixed(options.senderIdentity.idBindingSig, ED25519_SIG_BYTES, "senderIdBindingSig")
-    .writeU8(options.isInit ? 1 : 0);
-  if (pqxdhHeaderBytes) sigWriter.writeVarU16(pqxdhHeaderBytes);
-  sigWriter.writeVarU32(options.ratchetBytes);
-
-  const ssSig = ed25519Sign(sigWriter.toBytes(), options.senderIdentity.ikSigPriv);
+  const kMac = deriveSealedMacKey(
+    options.senderIdentity.ikDhPriv,
+    options.recipientIdentity.ikDhPub,
+    ekSs.pub,
+    options.senderIdentity,
+    options.recipientIdentity
+  );
+  let ssMac: Uint8Array;
+  try {
+    ssMac = hmacSha256(
+      kMac,
+      buildSealedMacData({
+        destInboxId: options.recipientInboxId,
+        envelopeId: options.envelopeId,
+        epkId: options.recipientEpkId,
+        ekSsPub: ekSs.pub,
+        senderInboxId: options.senderIdentity.inboxId,
+        senderIkSigPub: options.senderIdentity.ikSigPub,
+        senderIkDhPub: options.senderIdentity.ikDhPub,
+        senderDeviceId: options.senderIdentity.deviceId,
+        senderIdBindingSig: options.senderIdentity.idBindingSig,
+        isInit: options.isInit,
+        pqxdhHeaderBytes,
+        ratchetBytes: options.ratchetBytes,
+      })
+    );
+  } finally {
+    zeroize(kMac);
+  }
 
   const pw = new BinaryWriter()
     .writeFixed(options.senderIdentity.inboxId, INBOX_ID_BYTES, "senderInboxId")
@@ -137,7 +295,7 @@ export function sealEnvelopeWithNonce(options: SealEnvelopeOptions, nonce24: Uin
     .writeFixed(options.senderIdentity.ikDhPub, X25519_KEY_BYTES, "senderIkDhPub")
     .writeU32(options.senderIdentity.deviceId)
     .writeFixed(options.senderIdentity.idBindingSig, ED25519_SIG_BYTES, "senderIdBindingSig")
-    .writeFixed(ssSig, ED25519_SIG_BYTES, "ssSig")
+    .writeFixed(ssMac, HMAC_SHA256_BYTES, "ssMac")
     .writeU8(options.isInit ? 1 : 0);
   if (pqxdhHeaderBytes) pw.writeVarU16(pqxdhHeaderBytes);
   pw.writeVarU32(options.ratchetBytes);
@@ -166,4 +324,3 @@ export function sealEnvelopeWithNonce(options: SealEnvelopeOptions, nonce24: Uin
     sealedCiphertext,
   };
 }
-

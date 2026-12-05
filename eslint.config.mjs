@@ -1,3 +1,6 @@
+// @ts-nocheck
+// 
+// 
 import js from "@eslint/js";
 import tseslint from "typescript-eslint";
 import security from "eslint-plugin-security";

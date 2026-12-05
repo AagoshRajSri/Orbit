@@ -1,7 +1,7 @@
 # Orbit Wire & Cryptographic Protocol Specification (`ORBIT_PROTOCOL.md`)
 
 - **Version:** `0x01` (`ORBIT_PROTO_V1`)
-- **Status:** **P2b HARDENED** (incorporating P2b security hardening, state lifecycle, glare, outer padding, and spec-code reconciliation)
+- **Status:** **P2c HARDENED** (ADR 0003 Option B static-DH `ss_mac`, individually signed OTKs with fallback, monotonic `bundle_seq`, strict RFC 8032 Ed25519)
 - **Cryptographic Suite (`suite_id = 0x0001`):** `X25519 + ML-KEM-768 + Ed25519 + HKDF-SHA-256 + XChaCha20-Poly1305` ([ADR 0001](../adr/0001-cryptographic-primitives-and-protocol.md), [ADR 0002](../adr/0002-no-header-encryption-rely-on-sealed-sender.md))
 - **Reference Specifications:** Signal X3DH, Signal PQXDH, Signal Double Ratchet, NIST FIPS 203 (`ML-KEM-768`), BIP-39 (24-word 256-bit mnemonic), RFC 7748, RFC 8032, RFC 5869, RFC 8439 / `draft-irtf-cfrg-xchacha`.
 
@@ -74,13 +74,15 @@ Per owner decision, **zero server backup exists in v1**. A user's long-term iden
 4. **`PQ_PK_lr` (`ML-KEM-768` Encapsulation Key, `1184 B` + `pq_lr_id: u32`):** Mandatory **signed random last-resort ML-KEM-768 prekey** (7-day rotation, 7-day grace retention). Guarantees PQ hybrid handshake even when one-time prekeys are exhausted.
 5. **`PQ_PK_ot` pool (`ML-KEM-768` Encapsulation Key, `1184 B` each + `pq_ot_id: u32`):** One-time random ML-KEM-768 prekeys (`16–32` per batch).
 
-### 3.2 Canonical Bundle Encoding & Signature
+### 3.2 Canonical Bundle Encoding, `bundle_seq`, & Exact Signed Bytes
 `BundleAuthBytes`:
 ```text
 "Orbit-Bundle-v1" (15 B)
 || protocol_version (1 B)
 || suite_id (2 B)
 || device_id (4 B)
+|| inbox_id (16 B)
+|| bundle_seq (8 B, u64)
 || IK_sig_pub (32 B)
 || IK_dh_pub (32 B)
 || id_binding_sig (64 B)
@@ -90,7 +92,32 @@ Per owner decision, **zero server backup exists in v1**. A user's long-term iden
 || issued_at_ms (8 B, u64)
 || expires_at_ms (8 B, u64)
 ```
-Signed as `bundle_sig = Ed25519.Sign(IK_sig_priv, BundleAuthBytes)`. Uploaded one-time `OPK` and `PQ_PK_ot` batches are signed by `IK_sig_priv` over `"Orbit-PrekeyBatch-v1" || inbox_id || kind (u8) || count (u32) || [id (u32) || pub]...`.
+Signed as `bundle_sig = Ed25519.Sign(IK_sig_priv, BundleAuthBytes)` (verified with strict RFC 8032 `zip215: false` and explicit small-order public key rejection per [ADR 0004](../adr/0004-ed25519-strict-rfc8032-verification.md)).
+- **Monotonic `bundle_seq` & Clock Checks:** Clients pin the highest `bundle_seq` seen per contact and reject any bundle with `bundle_seq < pinnedMinBundleSeq`. Bundles with `issued_at_ms > now_ms + 5 min` (future-dated beyond clock-skew tolerance) MUST be rejected (`BUNDLE_EXPIRED`).
+- **Individually Signed One-Time Prekeys (`OPK` and `PQ_PK_ot`):**
+  Every advertised `opk` (`kind = 0x01`) and `pqOt` (`kind = 0x02`) carries its own `64 B` Ed25519 signature (`sig`) over:
+  ```text
+  lp("Orbit-OTK-v1") (13 B)
+  || protocol_version (1 B)
+  || suite_id (2 B)
+  || device_id (4 B)
+  || inbox_id (16 B)
+  || IK_sig_pub (32 B)
+  || IK_dh_pub (32 B)
+  || kind (1 B: 0x01=OPK, 0x02=PQ_OT)
+  || key_id (4 B, u32)
+  || key_pub (32 B for OPK, 1184 B for PQ_OT)
+  || expires_at_ms (8 B, u64)
+  ```
+  - `verifyPrekeyBundle` MUST verify `opk.sig` and `pqOt.sig` if present (throwing `INVALID_SIGNATURE` on invalid/missing signature).
+  - During handshake initiation (`pqxdhInitiate` with fallback enabled / `verifyAndSelectPrekeys`), an invalid or unsigned `opk` / `pqOt` MUST NEVER be used — the initiator strips the unverified one-time key(s) and **falls back to the bundle's signed last-resort keys (`SPK` + `PQ_PK_lr`)**.
+
+#### Complete Protocol Signature Catalog (Cross-Context Domain Separation)
+Every Ed25519 signature in Orbit v1 uses a distinct ASCII domain-separation prefix:
+1. **`id_binding_sig`:** `"Orbit-IdBind-v1" || protocol_version (1B) || suite_id (2B) || device_id (4B) || IK_sig_pub (32B) || IK_dh_pub (32B)`
+2. **`bundle_sig`:** `"Orbit-Bundle-v1" || protocol_version (1B) || suite_id (2B) || device_id (4B) || inbox_id (16B) || bundle_seq (8B) || IK_sig_pub (32B) || IK_dh_pub (32B) || id_binding_sig (64B) || spk_id (4B) || SPK_pub (32B) || epk_id (4B) || EPK_env_pub (32B) || pq_lr_id (4B) || PQ_PK_lr (1184B) || issued_at_ms (8B) || expires_at_ms (8B)`
+3. **`otk_sig` (`opk.sig` / `pqOt.sig`):** `lp("Orbit-OTK-v1") || protocol_version (1B) || suite_id (2B) || device_id (4B) || inbox_id (16B) || IK_sig_pub (32B) || IK_dh_pub (32B) || kind (1B) || key_id (4B) || key_pub || expires_at_ms (8B)`
+4. **Prekey batch upload auth (P3 Directory):** `"Orbit-PrekeyBatch-v1" || inbox_id (16B) || kind (1B) || count (4B) || [id (4B) || pub || otk_sig (64B)]...`
 
 ### 3.3 Directory Fetch & Anti-Drain Rules
 - Fetching `/prekeys/:inbox_id` **MUST present a valid `delivery_token` OR (`request_token` + PoW)** authorized for `inbox_id`.
@@ -101,7 +128,7 @@ Signed as `bundle_sig = Ed25519.Sign(IK_sig_priv, BundleAuthBytes)`. Uploaded on
 ## 4. Hybrid PQXDH Handshake (Fail-Closed)
 
 ### 4.1 Initiator (Alice -> Bob)
-1. **Verify Bundle & Pinning:** Verify `id_binding_sig`, `bundle_sig`, and `current_time <= expires_at_ms` (`±5 min` clock-skew tolerance); if Bob is pinned, confirm `(IK_sig_pub, IK_dh_pub)` match pinned keys (else abort `KEY_CHANGED`).
+1. **Verify Bundle, `bundle_seq` & Pinning:** Verify `id_binding_sig`, `bundle_sig`, `issued_at_ms <= now_ms + 5 min`, `now_ms <= expires_at_ms + 5 min`, and `bundle_seq >= pinnedMinBundleSeq`; if Bob is pinned, confirm `(IK_sig_pub, IK_dh_pub, device_id)` match pinned keys (else abort `KEY_CHANGED`). Verify `opk.sig` / `pqOt.sig`; if invalid or missing, discard the untrusted one-time key(s) and fall back to signed last-resort keys (`SPK` + `PQ_PK_lr`).
 2. **Random Ephemerals & Fail-Closed KEM:**
    - Generate CSPRNG `EK_A` (`X25519`, `32 B`).
    - Encapsulate against `PQ_PK_ot` (if returned) else `PQ_PK_lr`: `(ct_kem (1088 B), ss_kem (32 B)) = ML-KEM-768.Encap(PQ_PK_B)`. Any error aborts immediately — **no classical fallback**.
@@ -174,7 +201,7 @@ If Alice and Bob simultaneously send `is_init = true` handshakes to each other b
 
 ---
 
-## 7. Sealed Sender (Encrypted to Rotating `EPK_env` — ADR 0002 Revised)
+## 7. Sealed Sender (Rotating `EPK_env` + Static-DH `ss_mac` — ADR 0002 & ADR 0003)
 
 - **Relay-Visible `SEND` Shell (Canonical Wire Order):**
   `protocol_version (u8 = 0x01) || envelope_id (16 B) || dest_inbox_id (16 B) || token_type (u8) || token (32 B) || pow_nonce (8 B) || epk_id (u32, 4 B) || sealed_box_bytes`
@@ -182,10 +209,14 @@ If Alice and Bob simultaneously send `is_init = true` handshakes to each other b
 - **Inner Sealed Box Construction & Outer Bucket Padding:**
   1. Generate CSPRNG single-use `EK_ss` (`X25519`, `32 B`).
   2. Derive `k_ss = HKDF-SHA-256(salt=0^32, ikm=X25519(EK_ss_priv, EPK_env_B_pub), info=lp("Orbit-SealedSender-v1") || suite_id || dest_inbox_id || epk_id (4 B) || EK_ss_pub)` using recipient's **rotating `EPK_env`**, NOT long-term `IK_B_dh`.
-  3. Sign inner binding: `ss_sig = Ed25519.Sign(IK_A_sig_priv, lp("Orbit-SS-Sig-v1") || dest_inbox_id || envelope_id || epk_id || EK_ss_pub || sender_inbox_id || sender_IK_sig || sender_IK_dh || sender_device_id || is_init || [PQXDHHeader] || inner_ratchet_packet)` *(pending [ADR 0003](../adr/0003-sealed-sender-sig-vs-static-dh-mac.md) owner decision on Ed25519 `ss_sig` vs static-DH MAC)*.
-  4. Build `RawSealedPlaintext = sender_inbox_id (16 B) || sender_IK_sig (32 B) || sender_IK_dh (32 B) || sender_device_id (4 B) || sender_id_binding_sig (64 B) || ss_sig (64 B) || is_init (u8) || [PQXDHHeader] || inner_ratchet_packet`.
-     - Recipient MUST verify `sender_id_binding_sig` against `(sender_IK_sig, sender_IK_dh, sender_device_id)` AND check receiver-side pinning (`KEY_CHANGED`) before accepting.
-  5. **Outer Sealed-Box Padding (Hides `is_init` vs Normal Size Difference):** Frame `u32_len (4 B) || RawSealedPlaintext || 0x00*` into fixed outer plaintext buckets: **`2048 B`, `4096 B`, `8192 B`, and multiples of `4096 B` (`<= 69632 B`)**. Because a normal `256 B` / `512 B` / `1024 B` message and an initial handshake (`PQXDHHeader` `~1165 B` + `256 B` inner `~1550 B`) both fit inside the **`2048 B` outer bucket**, the relay **cannot** distinguish `is_init = true` from normal messages by packet length.
+  3. Compute static-DH MAC key and tag ([ADR 0003](../adr/0003-sealed-sender-sig-vs-static-dh-mac.md) Option B):
+     - `k_static = X25519(IK_A_dh_priv, IK_B_dh_pub)` (reject all-zero).
+     - `k_mac = HKDF-SHA-256(salt = k_static, ikm = EK_ss_pub, info = lp("Orbit-SS-MAC-v1") || protocol_version (1B) || suite_id (2B) || IK_A_sig (32B) || IK_A_dh (32B) || device_id_A (4B) || IK_B_sig (32B) || IK_B_dh (32B) || device_id_B (4B))`.
+     - `ss_mac (32 B) = HMAC-SHA-256(k_mac, lp("Orbit-SS-MacTag-v1") || dest_inbox_id || envelope_id || epk_id || EK_ss_pub || sender_inbox_id || sender_IK_sig || sender_IK_dh || sender_device_id || sender_id_binding_sig || is_init || [PQXDHHeader] || inner_ratchet_packet)`.
+  4. Build `RawSealedPlaintext = sender_inbox_id (16 B) || sender_IK_sig (32 B) || sender_IK_dh (32 B) || sender_device_id (4 B) || sender_id_binding_sig (64 B) || ss_mac (32 B) || is_init (u8) || [PQXDHHeader] || inner_ratchet_packet`.
+     - Recipient MUST verify `sender_id_binding_sig`, check receiver-side pinning (`KEY_CHANGED`), and verify `ss_mac` **before** running any expensive `ML-KEM-768` decapsulation or Double Ratchet operations.
+     - **Tradeoff ([ADR 0003](../adr/0003-sealed-sender-sig-vs-static-dh-mac.md)):** Provides full protocol deniability; however, compromise of the recipient's `IK_dh` private key enables forging the Sealed Sender MAC *toward that recipient* (though NOT forging the PQXDH handshake or Double Ratchet).
+  5. **Outer Sealed-Box Padding (Hides `is_init` vs Normal Size Difference):** Frame `u32_len (4 B) || RawSealedPlaintext || 0x00*` into fixed outer plaintext buckets: **`2048 B`, `4096 B`, `8192 B`, and multiples of `4096 B` (`<= 69632 B`)**. Because a normal `256 B` / `512 B` / `1024 B` message and an initial handshake (`PQXDHHeader` `~1165 B` + `256 B` inner `~1518 B`) both fit inside the **`2048 B` outer bucket**, the relay **cannot** distinguish `is_init = true` from normal messages by packet length.
      - **Residual Size Leaks Documented:** Messages whose inner plaintext pushes `RawSealedPlaintext` past `2044 B` spill into `4096 B` (or higher `4096 B` multiples); `epk_id` still leaks the 7-day key epoch; and traffic burst timing is unpadded unless opt-in jitter is enabled.
   6. Encrypt the padded outer plaintext with `XChaCha20-Poly1305` (`24 B` CSPRNG nonce, `AAD = protocol_version || dest_inbox_id || epk_id || EK_ss_pub`).
   7. Wire `sealed_box_bytes = EK_ss_pub (32 B) || nonce (24 B) || sealed_ciphertext`.

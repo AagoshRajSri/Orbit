@@ -4,6 +4,7 @@ import {
   ED25519_KEY_BYTES,
   ED25519_SIG_BYTES,
   ENVELOPE_ID_BYTES,
+  HMAC_SHA256_BYTES,
   INBOX_ID_BYTES,
   MAX_SEALED_OUTER_FRAME,
   POW_NONCE_BYTES,
@@ -30,16 +31,16 @@ import { decodeRatchetPacket, initResponderRatchet, ratchetDecrypt, type Ratchet
 import {
   aeadOpen,
   aeadSeal,
-  ed25519Sign,
-  ed25519Verify,
   generateRandomX25519KeyPair,
   hkdfSha256,
+  hmacSha256,
   randomBytes,
   x25519SharedSecret,
 } from "./primitives.js";
 
 const SS_KDF_PREFIX = lengthPrefixLabel("Orbit-SealedSender-v1");
-const SS_SIG_PREFIX = lengthPrefixLabel("Orbit-SS-Sig-v1");
+const SS_MAC_KDF_PREFIX = lengthPrefixLabel("Orbit-SS-MAC-v1");
+const SS_MAC_TAG_PREFIX = lengthPrefixLabel("Orbit-SS-MacTag-v1");
 
 export type RelayTokenType = 0x01 | 0x02; // 0x01 = delivery token, 0x02 = request token
 
@@ -58,6 +59,7 @@ export interface SealedEnvelope {
 
 export interface SealEnvelopeOptions {
   readonly senderIdentity: LongTermIdentity;
+  readonly recipientIdentity: PublicIdentityTuple;
   readonly recipientInboxId: Uint8Array;
   readonly recipientEpkId: number;
   readonly recipientEpkPub: Uint8Array;
@@ -76,6 +78,7 @@ export interface OpenedSealedEnvelope {
   readonly senderIkDhPub: Uint8Array;
   readonly senderDeviceId: number;
   readonly senderIdBindingSig: Uint8Array;
+  readonly ssMac: Uint8Array;
   readonly isInit: boolean;
   readonly pqxdhHeader?: PQXDHHeader | undefined;
   readonly ratchetBytes: Uint8Array;
@@ -140,7 +143,33 @@ export function unpadSealedPlaintext(padded: Uint8Array): Uint8Array {
   return padded.slice(4, 4 + len);
 }
 
-function buildSealedSigData(options: {
+export function deriveSealedMacKey(
+  localIkDhPriv: Uint8Array,
+  peerIkDhPub: Uint8Array,
+  ekSsPub: Uint8Array,
+  sender: PublicIdentityTuple,
+  recipient: PublicIdentityTuple
+): Uint8Array {
+  const kStatic = x25519SharedSecret(localIkDhPriv, peerIkDhPub);
+  const info = new BinaryWriter()
+    .writeFixed(SS_MAC_KDF_PREFIX)
+    .writeU8(PROTOCOL_VERSION)
+    .writeU16(SUITE_ID)
+    .writeFixed(sender.ikSigPub, ED25519_KEY_BYTES, "sender.ikSigPub")
+    .writeFixed(sender.ikDhPub, X25519_KEY_BYTES, "sender.ikDhPub")
+    .writeU32(sender.deviceId)
+    .writeFixed(recipient.ikSigPub, ED25519_KEY_BYTES, "recipient.ikSigPub")
+    .writeFixed(recipient.ikDhPub, X25519_KEY_BYTES, "recipient.ikDhPub")
+    .writeU32(recipient.deviceId)
+    .toBytes();
+  try {
+    return hkdfSha256(ekSsPub, kStatic, info, SYMMETRIC_KEY_BYTES);
+  } finally {
+    zeroize(kStatic);
+  }
+}
+
+export function buildSealedMacData(options: {
   readonly destInboxId: Uint8Array;
   readonly envelopeId: Uint8Array;
   readonly epkId: number;
@@ -155,7 +184,7 @@ function buildSealedSigData(options: {
   readonly ratchetBytes: Uint8Array;
 }): Uint8Array {
   const w = new BinaryWriter()
-    .writeFixed(SS_SIG_PREFIX)
+    .writeFixed(SS_MAC_TAG_PREFIX)
     .writeFixed(options.destInboxId, INBOX_ID_BYTES, "destInboxId")
     .writeFixed(options.envelopeId, ENVELOPE_ID_BYTES, "envelopeId")
     .writeU32(options.epkId)
@@ -219,23 +248,35 @@ export function sealEnvelope(options: SealEnvelopeOptions): SealedEnvelope {
   zeroize(ekSs.priv);
 
   const pqxdhHeaderBytes = options.isInit && options.pqxdhHeader ? encodePQXDHHeader(options.pqxdhHeader) : undefined;
-  const ssSig = ed25519Sign(
-    buildSealedSigData({
-      destInboxId: options.recipientInboxId,
-      envelopeId: options.envelopeId,
-      epkId: options.recipientEpkId,
-      ekSsPub: ekSs.pub,
-      senderInboxId: options.senderIdentity.inboxId,
-      senderIkSigPub: options.senderIdentity.ikSigPub,
-      senderIkDhPub: options.senderIdentity.ikDhPub,
-      senderDeviceId: options.senderIdentity.deviceId,
-      senderIdBindingSig: options.senderIdentity.idBindingSig,
-      isInit: options.isInit,
-      pqxdhHeaderBytes,
-      ratchetBytes: options.ratchetBytes,
-    }),
-    options.senderIdentity.ikSigPriv
+  const kMac = deriveSealedMacKey(
+    options.senderIdentity.ikDhPriv,
+    options.recipientIdentity.ikDhPub,
+    ekSs.pub,
+    options.senderIdentity,
+    options.recipientIdentity
   );
+  let ssMac: Uint8Array;
+  try {
+    ssMac = hmacSha256(
+      kMac,
+      buildSealedMacData({
+        destInboxId: options.recipientInboxId,
+        envelopeId: options.envelopeId,
+        epkId: options.recipientEpkId,
+        ekSsPub: ekSs.pub,
+        senderInboxId: options.senderIdentity.inboxId,
+        senderIkSigPub: options.senderIdentity.ikSigPub,
+        senderIkDhPub: options.senderIdentity.ikDhPub,
+        senderDeviceId: options.senderIdentity.deviceId,
+        senderIdBindingSig: options.senderIdentity.idBindingSig,
+        isInit: options.isInit,
+        pqxdhHeaderBytes,
+        ratchetBytes: options.ratchetBytes,
+      })
+    );
+  } finally {
+    zeroize(kMac);
+  }
 
   const pw = new BinaryWriter()
     .writeFixed(options.senderIdentity.inboxId, INBOX_ID_BYTES, "senderInboxId")
@@ -243,7 +284,7 @@ export function sealEnvelope(options: SealEnvelopeOptions): SealedEnvelope {
     .writeFixed(options.senderIdentity.ikDhPub, X25519_KEY_BYTES, "senderIkDhPub")
     .writeU32(options.senderIdentity.deviceId)
     .writeFixed(options.senderIdentity.idBindingSig, ED25519_SIG_BYTES, "senderIdBindingSig")
-    .writeFixed(ssSig, ED25519_SIG_BYTES, "ssSig")
+    .writeFixed(ssMac, HMAC_SHA256_BYTES, "ssMac")
     .writeU8(options.isInit ? 1 : 0);
 
   if (pqxdhHeaderBytes) {
@@ -271,15 +312,16 @@ export function sealEnvelope(options: SealEnvelopeOptions): SealedEnvelope {
   };
 }
 
-/** Open and verify a Sealed Sender envelope using active or grace-retained EPK_env. */
+/** Open and verify a Sealed Sender envelope using active/grace EPK_env and static-DH ss_mac (ADR 0003 Option B). */
 export function openSealedEnvelope(options: {
-  readonly recipientInboxId: Uint8Array;
+  readonly recipientIdentity: LongTermIdentity;
   readonly bundleSecrets: BundleSecrets;
   readonly envelope: SealedEnvelope;
   readonly pinnedSender?: PublicIdentityTuple | undefined;
   readonly nowMs?: number | undefined;
 }): OpenedSealedEnvelope {
-  const { recipientInboxId, bundleSecrets, envelope, pinnedSender } = options;
+  const { recipientIdentity, bundleSecrets, envelope, pinnedSender } = options;
+  const recipientInboxId = recipientIdentity.inboxId;
   const nowMs = options.nowMs ?? Date.now();
   assertExactLength(recipientInboxId, INBOX_ID_BYTES, "recipientInboxId");
 
@@ -317,7 +359,7 @@ export function openSealedEnvelope(options: {
   const senderIkDhPub = r.readFixed(X25519_KEY_BYTES);
   const senderDeviceId = r.readU32();
   const senderIdBindingSig = r.readFixed(ED25519_SIG_BYTES);
-  const ssSig = r.readFixed(ED25519_SIG_BYTES);
+  const ssMac = r.readFixed(HMAC_SHA256_BYTES);
   const isInitByte = r.readU8();
   if (isInitByte !== 0 && isInitByte !== 1) {
     throw new OrbitCryptoError("INVALID_PAYLOAD", "Malformed isInit flag in sealed plaintext");
@@ -333,10 +375,8 @@ export function openSealedEnvelope(options: {
     ikDhPub: senderIkDhPub,
     deviceId: senderDeviceId,
   };
-  if (!verifyIdentityBinding(senderTuple, senderIdBindingSig)) {
-    throw new OrbitCryptoError("INVALID_SIGNATURE", "Sealed sender idBindingSig invalid");
-  }
 
+  // Pinning check runs BEFORE expensive operations or further processing
   if (pinnedSender) {
     const matchesSig = constantTimeEqual(pinnedSender.ikSigPub, senderIkSigPub);
     const matchesDh = constantTimeEqual(pinnedSender.ikDhPub, senderIkDhPub);
@@ -346,26 +386,41 @@ export function openSealedEnvelope(options: {
     }
   }
 
-  const sigValid = ed25519Verify(
-    ssSig,
-    buildSealedSigData({
-      destInboxId: recipientInboxId,
-      envelopeId: envelope.envelopeId,
-      epkId: envelope.epkId,
-      ekSsPub: envelope.ekSsPub,
-      senderInboxId,
-      senderIkSigPub,
-      senderIkDhPub,
-      senderDeviceId,
-      senderIdBindingSig,
-      isInit,
-      pqxdhHeaderBytes,
-      ratchetBytes,
-    }),
-    senderIkSigPub
+  if (!verifyIdentityBinding(senderTuple, senderIdBindingSig)) {
+    throw new OrbitCryptoError("INVALID_SIGNATURE", "Sealed sender idBindingSig invalid");
+  }
+
+  const kMac = deriveSealedMacKey(
+    recipientIdentity.ikDhPriv,
+    senderIkDhPub,
+    envelope.ekSsPub,
+    senderTuple,
+    recipientIdentity
   );
-  if (!sigValid) {
-    throw new OrbitCryptoError("INVALID_SIGNATURE", "Sealed sender inner Ed25519 signature invalid");
+  let expectedMac: Uint8Array;
+  try {
+    expectedMac = hmacSha256(
+      kMac,
+      buildSealedMacData({
+        destInboxId: recipientInboxId,
+        envelopeId: envelope.envelopeId,
+        epkId: envelope.epkId,
+        ekSsPub: envelope.ekSsPub,
+        senderInboxId,
+        senderIkSigPub,
+        senderIkDhPub,
+        senderDeviceId,
+        senderIdBindingSig,
+        isInit,
+        pqxdhHeaderBytes,
+        ratchetBytes,
+      })
+    );
+  } finally {
+    zeroize(kMac);
+  }
+  if (!constantTimeEqual(ssMac, expectedMac)) {
+    throw new OrbitCryptoError("AEAD_FAILED", "Sealed sender static-DH MAC verification failed");
   }
 
   return {
@@ -374,6 +429,7 @@ export function openSealedEnvelope(options: {
     senderIkDhPub,
     senderDeviceId,
     senderIdBindingSig,
+    ssMac,
     isInit,
     pqxdhHeader,
     ratchetBytes,
@@ -407,7 +463,7 @@ export function completeInitialHandshake(
 ): CompletedInitialHandshake {
   const nowMs = options.nowMs ?? Date.now();
   const opened = openSealedEnvelope({
-    recipientInboxId: options.recipientIdentity.inboxId,
+    recipientIdentity: options.recipientIdentity,
     bundleSecrets: options.bundleSecrets,
     envelope: options.envelope,
     pinnedSender: options.pinnedSender,

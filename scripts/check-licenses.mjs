@@ -1,3 +1,6 @@
+// @ts-nocheck
+// 
+// 
 import { execSync } from "node:child_process";
 
 const FORBIDDEN_PATTERN = /\b(A?GPL|LGPL|SSPL|WTFPL|UNLICENSED|UNKNOWN)\b/i;

@@ -3,6 +3,10 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import * as core from "../src/index.js";
 import {
+  mlKem768EncapsulateDeterministic,
+  mlKem768KeygenFromSeed,
+} from "../src/testing.js";
+import {
   DEFAULT_DEVICE_ID,
   MAX_SKIP_PER_CALL,
   bytesToHex,
@@ -21,8 +25,6 @@ import {
   initResponderRatchet,
   markSessionNeedsResync,
   mlKem768Decapsulate,
-  mlKem768Encapsulate,
-  mlKem768KeygenFromSeed,
   openSealedEnvelope,
   padSealedPlaintext,
   pickRecoveryVerificationIndices,
@@ -105,6 +107,7 @@ describe("P2b Hardening Suite (Tests First)", () => {
     const wire = encodeSealedEnvelope(
       sealEnvelope({
         senderIdentity: alice,
+        recipientIdentity: bob,
         recipientInboxId: bob.inboxId,
         recipientEpkId: publicBundle.epkId,
         recipientEpkPub: publicBundle.epkEnvPub,
@@ -130,6 +133,7 @@ describe("P2b Hardening Suite (Tests First)", () => {
 
     const env2 = sealEnvelope({
       senderIdentity: alice,
+      recipientIdentity: bob2,
       recipientInboxId: bob2.inboxId,
       recipientEpkId: bundle2.publicBundle.epkId,
       recipientEpkPub: bundle2.publicBundle.epkEnvPub,
@@ -146,7 +150,7 @@ describe("P2b Hardening Suite (Tests First)", () => {
     const wrongPinnedKey = randomBytes(32);
     expect(() =>
       openSealedEnvelope({
-        recipientInboxId: bob2.inboxId,
+        recipientIdentity: bob2,
         bundleSecrets: bundle2.secrets,
         envelope: env2,
         pinnedSender: {
@@ -159,7 +163,7 @@ describe("P2b Hardening Suite (Tests First)", () => {
 
     // Matching pinned key succeeds & verifies idBindingSig
     const opened = openSealedEnvelope({
-      recipientInboxId: bob2.inboxId,
+      recipientIdentity: bob2,
       bundleSecrets: bundle2.secrets,
       envelope: env2,
       pinnedSender: {
@@ -185,6 +189,7 @@ describe("P2b Hardening Suite (Tests First)", () => {
 
     const initEnv = sealEnvelope({
       senderIdentity: alice,
+      recipientIdentity: bob,
       recipientInboxId: bob.inboxId,
       recipientEpkId: publicBundle.epkId,
       recipientEpkPub: publicBundle.epkEnvPub,
@@ -199,6 +204,7 @@ describe("P2b Hardening Suite (Tests First)", () => {
 
     const normalEnv = sealEnvelope({
       senderIdentity: alice,
+      recipientIdentity: bob,
       recipientInboxId: bob.inboxId,
       recipientEpkId: publicBundle.epkId,
       recipientEpkPub: publicBundle.epkEnvPub,
@@ -255,6 +261,7 @@ describe("P2b Hardening Suite (Tests First)", () => {
 
     const badEnv = sealEnvelope({
       senderIdentity: alice,
+      recipientIdentity: bob,
       recipientInboxId: bob.inboxId,
       recipientEpkId: publicBundle.epkId,
       recipientEpkPub: publicBundle.epkEnvPub,
@@ -281,6 +288,7 @@ describe("P2b Hardening Suite (Tests First)", () => {
     // Valid envelope commits replay tag & deletes consumed one-time prekeys atomically
     const goodEnv = sealEnvelope({
       senderIdentity: alice,
+      recipientIdentity: bob,
       recipientInboxId: bob.inboxId,
       recipientEpkId: publicBundle.epkId,
       recipientEpkPub: publicBundle.epkEnvPub,
@@ -388,6 +396,7 @@ describe("P2b Hardening Suite (Tests First)", () => {
     expect(() =>
       sealEnvelope({
         senderIdentity: alice,
+        recipientIdentity: bob,
         recipientInboxId: bob.inboxId,
         recipientEpkId: publicBundle.epkId,
         recipientEpkPub: publicBundle.epkEnvPub,
@@ -422,7 +431,7 @@ describe("P2b Hardening Suite (Tests First)", () => {
       const ek = hexToBytes(tc.ek);
       const dk = hexToBytes(tc.dk);
       const m = hexToBytes(tc.m);
-      const enc = mlKem768Encapsulate(ek, m);
+      const enc = mlKem768EncapsulateDeterministic(ek, m);
       expect(bytesToHex(enc.cipherText)).toBe(tc.c.toLowerCase());
       expect(bytesToHex(enc.sharedSecret)).toBe(tc.k.toLowerCase());
       const dec = mlKem768Decapsulate(enc.cipherText, dk);

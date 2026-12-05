@@ -10,6 +10,7 @@ export const INBOX_ID_BYTES = 16;
 export const RECEIVE_SECRET_BYTES = 32;
 export const MASTER_SEED_BYTES = 32;
 export const SYMMETRIC_KEY_BYTES = 32;
+export const HMAC_SHA256_BYTES = 32;
 export const XCHACHA_NONCE_BYTES = 24;
 export const AEAD_TAG_BYTES = 16;
 export const ENVELOPE_ID_BYTES = 16;

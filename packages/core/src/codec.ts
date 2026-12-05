@@ -128,7 +128,12 @@ export class BinaryWriter {
   }
 
   public writeU64(val: number | bigint): this {
-    const big = typeof val === "bigint" ? val : BigInt(val);
+    let big: bigint;
+    try {
+      big = typeof val === "bigint" ? val : BigInt(val);
+    } catch {
+      throw new OrbitCryptoError("INVALID_LENGTH", "u64 value is not a valid integer");
+    }
     if (big < 0n || big > 0xffff_ffff_ffff_ffffn) {
       throw new OrbitCryptoError("INVALID_LENGTH", "u64 out of range");
     }
@@ -142,19 +147,19 @@ export class BinaryWriter {
     if (expectedLen !== undefined) {
       assertExactLength(bytes, expectedLen, label);
     }
-    this.chunks.push(bytes);
+    this.chunks.push(bytes.slice());
     return this;
   }
 
   public writeVarU16(bytes: Uint8Array): this {
     this.writeU16(bytes.length);
-    this.chunks.push(bytes);
+    this.chunks.push(bytes.slice());
     return this;
   }
 
   public writeVarU32(bytes: Uint8Array): this {
     this.writeU32(bytes.length);
-    this.chunks.push(bytes);
+    this.chunks.push(bytes.slice());
     return this;
   }
 

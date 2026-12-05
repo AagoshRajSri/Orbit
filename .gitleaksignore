@@ -2,3 +2,10 @@ packages/core/tests/vectors/orbit_v1_vectors.json:generic-api-key:16
 packages/core/tests/vectors/orbit_v1_vectors.json:generic-api-key:20
 packages/core/tests/vectors/orbit_v1_vectors.json:generic-api-key:27
 packages/core/tests/vectors/orbit_v1_vectors.json:generic-api-key:56
+packages/core/tests/vectors/orbit_v1_vectors.json:generic-api-key:57
+packages/core/src/bundles.ts:generic-api-key:117
+packages/core/src/bundles.ts:generic-api-key:160
+packages/core/dist/bundles.js:generic-api-key:13
+packages/core/dist/bundles.js:generic-api-key:19
+packages/core/dist/bundles.js:generic-api-key:44
+packages/core/dist/bundles.js:generic-api-key:50

@@ -5,6 +5,7 @@ import {
   DEFAULT_PQ_OT_POOL_SIZE,
   ED25519_KEY_BYTES,
   ED25519_SIG_BYTES,
+  INBOX_ID_BYTES,
   MAX_BUNDLE_EXPIRY_MS,
   MLKEM768_PK_BYTES,
   PROTOCOL_VERSION,
@@ -14,7 +15,7 @@ import {
   UTF8_ENCODER,
   X25519_KEY_BYTES,
 } from "./constants.js";
-import { BinaryReader, BinaryWriter, assertExactLength, zeroize } from "./codec.js";
+import { BinaryReader, BinaryWriter, assertExactLength, lengthPrefixLabel, zeroize } from "./codec.js";
 import { OrbitCryptoError } from "./errors.js";
 import { type LongTermIdentity, verifyIdentityBinding } from "./identity.js";
 import {
@@ -28,21 +29,26 @@ import {
 } from "./primitives.js";
 
 const BUNDLE_AUTH_PREFIX = UTF8_ENCODER.encode("Orbit-Bundle-v1");
+const OTK_AUTH_PREFIX = lengthPrefixLabel("Orbit-OTK-v1");
 
 export interface PublicOneTimeX25519 {
   readonly id: number;
   readonly pub: Uint8Array;
+  readonly sig: Uint8Array;
 }
 
 export interface PublicOneTimeKem {
   readonly id: number;
   readonly pub: Uint8Array;
+  readonly sig: Uint8Array;
 }
 
 export interface PublicPrekeyBundle {
   readonly protocolVersion: number;
   readonly suiteId: number;
   readonly deviceId: number;
+  readonly inboxId: Uint8Array;
+  readonly bundleSeq: number;
   readonly ikSigPub: Uint8Array;
   readonly ikDhPub: Uint8Array;
   readonly idBindingSig: Uint8Array;
@@ -60,6 +66,7 @@ export interface PublicPrekeyBundle {
 }
 
 export interface BundleSecrets {
+  readonly bundleSeq: number;
   readonly spkId: number;
   readonly spkPriv: Uint8Array;
   readonly spkPub: Uint8Array;
@@ -87,13 +94,86 @@ export interface GenerateBundleOptions {
   readonly ttlMs?: number;
   readonly numOpks?: number;
   readonly numPqOt?: number;
-  readonly startingId?: number;
+  readonly bundleSeq?: number;
 }
 
-function nextU32Id(fallback?: number): number {
-  if (fallback !== undefined) return fallback >>> 0;
+function nextRandomU32Id(): number {
   const view = new DataView(randomBytes(4).buffer);
   return view.getUint32(0, false);
+}
+
+export function encodeOneTimePrekeyAuthBytes(options: {
+  readonly protocolVersion: number;
+  readonly suiteId: number;
+  readonly deviceId: number;
+  readonly inboxId: Uint8Array;
+  readonly ikSigPub: Uint8Array;
+  readonly ikDhPub: Uint8Array;
+  readonly kind: 0x01 | 0x02;
+  readonly keyId: number;
+  readonly keyPub: Uint8Array;
+  readonly expiresAtMs: number;
+}): Uint8Array {
+  const expectedPubLen = options.kind === 0x01 ? X25519_KEY_BYTES : MLKEM768_PK_BYTES;
+  return new BinaryWriter()
+    .writeFixed(OTK_AUTH_PREFIX)
+    .writeU8(options.protocolVersion)
+    .writeU16(options.suiteId)
+    .writeU32(options.deviceId)
+    .writeFixed(options.inboxId, INBOX_ID_BYTES, "inboxId")
+    .writeFixed(options.ikSigPub, ED25519_KEY_BYTES, "ikSigPub")
+    .writeFixed(options.ikDhPub, X25519_KEY_BYTES, "ikDhPub")
+    .writeU8(options.kind)
+    .writeU32(options.keyId)
+    .writeFixed(options.keyPub, expectedPubLen, "otk.pub")
+    .writeU64(options.expiresAtMs)
+    .toBytes();
+}
+
+export function signOneTimePrekey(
+  identity: LongTermIdentity,
+  kind: 0x01 | 0x02,
+  keyId: number,
+  keyPub: Uint8Array,
+  expiresAtMs: number
+): Uint8Array {
+  const authBytes = encodeOneTimePrekeyAuthBytes({
+    protocolVersion: PROTOCOL_VERSION,
+    suiteId: SUITE_ID,
+    deviceId: identity.deviceId || DEFAULT_DEVICE_ID,
+    inboxId: identity.inboxId,
+    ikSigPub: identity.ikSigPub,
+    ikDhPub: identity.ikDhPub,
+    kind,
+    keyId,
+    keyPub,
+    expiresAtMs,
+  });
+  return ed25519Sign(authBytes, identity.ikSigPriv);
+}
+
+export function verifyOneTimePrekeySignature(
+  bundle: PublicPrekeyBundle,
+  kind: 0x01 | 0x02,
+  otk: PublicOneTimeX25519 | PublicOneTimeKem
+): boolean {
+  const expectedPubLen = kind === 0x01 ? X25519_KEY_BYTES : MLKEM768_PK_BYTES;
+  if (otk.pub.length !== expectedPubLen || otk.sig.length !== ED25519_SIG_BYTES) {
+    return false;
+  }
+  const authBytes = encodeOneTimePrekeyAuthBytes({
+    protocolVersion: bundle.protocolVersion,
+    suiteId: bundle.suiteId,
+    deviceId: bundle.deviceId,
+    inboxId: bundle.inboxId,
+    ikSigPub: bundle.ikSigPub,
+    ikDhPub: bundle.ikDhPub,
+    kind,
+    keyId: otk.id,
+    keyPub: otk.pub,
+    expiresAtMs: bundle.expiresAtMs,
+  });
+  return ed25519Verify(otk.sig, authBytes, bundle.ikSigPub);
 }
 
 export function encodeBundleAuthBytes(bundle: Omit<PublicPrekeyBundle, "bundleSig" | "opk" | "pqOt">): Uint8Array {
@@ -102,6 +182,8 @@ export function encodeBundleAuthBytes(bundle: Omit<PublicPrekeyBundle, "bundleSi
     .writeU8(bundle.protocolVersion)
     .writeU16(bundle.suiteId)
     .writeU32(bundle.deviceId)
+    .writeFixed(bundle.inboxId, INBOX_ID_BYTES, "inboxId")
+    .writeU64(bundle.bundleSeq)
     .writeFixed(bundle.ikSigPub, ED25519_KEY_BYTES, "ikSigPub")
     .writeFixed(bundle.ikDhPub, X25519_KEY_BYTES, "ikDhPub")
     .writeFixed(bundle.idBindingSig, ED25519_SIG_BYTES, "idBindingSig")
@@ -126,8 +208,12 @@ export function generatePrekeyBundle(
   const expiresAtMs = nowMs + ttlMs;
   const numOpks = options.numOpks ?? DEFAULT_OPK_POOL_SIZE;
   const numPqOt = options.numPqOt ?? DEFAULT_PQ_OT_POOL_SIZE;
+  const bundleSeq = options.bundleSeq ?? 1;
+  if (!Number.isInteger(bundleSeq) || bundleSeq < 1) {
+    throw new OrbitCryptoError("INVALID_PAYLOAD", "bundleSeq must be a positive integer");
+  }
 
-  const baseId = nextU32Id(options.startingId);
+  const baseId = nextRandomU32Id();
   const spkId = (baseId + 1) >>> 0;
   const epkId = (baseId + 2) >>> 0;
   const pqLrId = (baseId + 3) >>> 0;
@@ -142,7 +228,13 @@ export function generatePrekeyBundle(
     const id = (baseId + 100 + i) >>> 0;
     const kp = generateRandomX25519KeyPair();
     opks.set(id, kp);
-    if (i === 0) firstOpk = { id, pub: kp.pub };
+    if (i === 0) {
+      firstOpk = {
+        id,
+        pub: kp.pub,
+        sig: signOneTimePrekey(identity, 0x01, id, kp.pub, expiresAtMs),
+      };
+    }
   }
 
   const pqOts = new Map<number, MlKemKeyPair>();
@@ -151,13 +243,21 @@ export function generatePrekeyBundle(
     const id = (baseId + 10_000 + i) >>> 0;
     const kp = generateRandomMlKem768KeyPair();
     pqOts.set(id, kp);
-    if (i === 0) firstPqOt = { id, pub: kp.pub };
+    if (i === 0) {
+      firstPqOt = {
+        id,
+        pub: kp.pub,
+        sig: signOneTimePrekey(identity, 0x02, id, kp.pub, expiresAtMs),
+      };
+    }
   }
 
   const unsigned = {
     protocolVersion: PROTOCOL_VERSION,
     suiteId: SUITE_ID,
     deviceId: identity.deviceId || DEFAULT_DEVICE_ID,
+    inboxId: identity.inboxId.slice(),
+    bundleSeq,
     ikSigPub: identity.ikSigPub,
     ikDhPub: identity.ikDhPub,
     idBindingSig: identity.idBindingSig,
@@ -181,6 +281,7 @@ export function generatePrekeyBundle(
       pqOt: firstPqOt,
     },
     secrets: {
+      bundleSeq,
       spkId,
       spkPriv: spk.priv,
       spkPub: spk.pub,
@@ -199,7 +300,8 @@ export function generatePrekeyBundle(
 
 /**
  * Rotate SPK, EPK_env, and PQ_PK_lr on schedule (7 days), keeping previous keys
- * only inside their 7-day grace retention window and zeroizing expired prior keys.
+ * only inside their 7-day grace retention window, zeroizing expired prior keys,
+ * and advertising existing pool one-time prekeys (never discarding generated pools).
  */
 export function rotatePrekeyBundle(
   identity: LongTermIdentity,
@@ -210,7 +312,9 @@ export function rotatePrekeyBundle(
   const next = generatePrekeyBundle(identity, {
     ...options,
     nowMs,
-    startingId: ((Math.max(currentSecrets.spkId, currentSecrets.epkId, currentSecrets.pqLrId) + 20_000) >>> 0),
+    numOpks: 0,
+    numPqOt: 0,
+    bundleSeq: options.bundleSeq ?? currentSecrets.bundleSeq + 1,
   });
 
   // Zeroize any grandparent secrets that exceeded retention
@@ -231,8 +335,30 @@ export function rotatePrekeyBundle(
     zeroize(currentSecrets.spkPriv, currentSecrets.epkPriv, currentSecrets.pqLrPriv);
   }
 
+  const firstOpkEntry = currentSecrets.opks.entries().next().value;
+  const advertisedOpk: PublicOneTimeX25519 | undefined = firstOpkEntry
+    ? {
+        id: firstOpkEntry[0],
+        pub: firstOpkEntry[1].pub,
+        sig: signOneTimePrekey(identity, 0x01, firstOpkEntry[0], firstOpkEntry[1].pub, next.publicBundle.expiresAtMs),
+      }
+    : undefined;
+
+  const firstPqEntry = currentSecrets.pqOts.entries().next().value;
+  const advertisedPqOt: PublicOneTimeKem | undefined = firstPqEntry
+    ? {
+        id: firstPqEntry[0],
+        pub: firstPqEntry[1].pub,
+        sig: signOneTimePrekey(identity, 0x02, firstPqEntry[0], firstPqEntry[1].pub, next.publicBundle.expiresAtMs),
+      }
+    : undefined;
+
   return {
-    publicBundle: next.publicBundle,
+    publicBundle: {
+      ...next.publicBundle,
+      opk: advertisedOpk,
+      pqOt: advertisedPqOt,
+    },
     secrets: {
       ...next.secrets,
       previousSpk: keepCurrentAsPrevious
@@ -250,8 +376,17 @@ export function rotatePrekeyBundle(
   };
 }
 
-/** Verify identity binding, bundle Ed25519 signature, protocol suite, and expiry. */
-export function verifyPrekeyBundle(bundle: PublicPrekeyBundle, nowMs: number = Date.now()): void {
+export interface VerifyBundleOptions {
+  readonly minBundleSeq?: number | undefined;
+  readonly allowOtkFallback?: boolean | undefined;
+}
+
+/** Verify identity binding, bundle Ed25519 signature, bundleSeq, clock bounds, and OTK signatures. */
+export function verifyPrekeyBundle(
+  bundle: PublicPrekeyBundle,
+  nowMs: number = Date.now(),
+  options: VerifyBundleOptions = {}
+): PublicPrekeyBundle {
   if (bundle.protocolVersion !== PROTOCOL_VERSION) {
     throw new OrbitCryptoError("UNSUPPORTED_VERSION", `Unsupported bundle protocol version ${String(bundle.protocolVersion)}`);
   }
@@ -261,8 +396,14 @@ export function verifyPrekeyBundle(bundle: PublicPrekeyBundle, nowMs: number = D
   if (bundle.expiresAtMs - bundle.issuedAtMs > MAX_BUNDLE_EXPIRY_MS || bundle.expiresAtMs < bundle.issuedAtMs) {
     throw new OrbitCryptoError("BUNDLE_EXPIRED", "Bundle expiry bounds invalid");
   }
+  if (bundle.issuedAtMs > nowMs + CLOCK_SKEW_TOLERANCE_MS) {
+    throw new OrbitCryptoError("BUNDLE_EXPIRED", "Prekey bundle issuedAtMs is too far in the future");
+  }
   if (nowMs > bundle.expiresAtMs + CLOCK_SKEW_TOLERANCE_MS) {
     throw new OrbitCryptoError("BUNDLE_EXPIRED", "Prekey bundle has expired");
+  }
+  if (options.minBundleSeq !== undefined && bundle.bundleSeq < options.minBundleSeq) {
+    throw new OrbitCryptoError("INVALID_PAYLOAD", `Bundle sequence rollback rejected (${String(bundle.bundleSeq)} < ${String(options.minBundleSeq)})`);
   }
 
   const idOk = verifyIdentityBinding(
@@ -278,14 +419,40 @@ export function verifyPrekeyBundle(bundle: PublicPrekeyBundle, nowMs: number = D
     throw new OrbitCryptoError("INVALID_SIGNATURE", "Prekey bundle Ed25519 signature verification failed");
   }
 
+  let verifiedOpk = bundle.opk;
   if (bundle.opk) {
     assertExactLength(bundle.opk.pub, X25519_KEY_BYTES, "opk.pub");
-  }
-  if (bundle.pqOt) {
-    if (bundle.pqOt.pub.length !== MLKEM768_PK_BYTES) {
-      throw new OrbitCryptoError("MLKEM_FAILURE", "Invalid one-time ML-KEM-768 public key length");
+    if (!verifyOneTimePrekeySignature(bundle, 0x01, bundle.opk)) {
+      if (options.allowOtkFallback) {
+        verifiedOpk = undefined;
+      } else {
+        throw new OrbitCryptoError("INVALID_SIGNATURE", "One-time OPK signature verification failed");
+      }
     }
   }
+
+  let verifiedPqOt = bundle.pqOt;
+  if (bundle.pqOt) {
+    if (bundle.pqOt.pub.length !== MLKEM768_PK_BYTES) {
+      if (options.allowOtkFallback) {
+        verifiedPqOt = undefined;
+      } else {
+        throw new OrbitCryptoError("MLKEM_FAILURE", "Invalid one-time ML-KEM-768 public key length");
+      }
+    } else if (!verifyOneTimePrekeySignature(bundle, 0x02, bundle.pqOt)) {
+      if (options.allowOtkFallback) {
+        verifiedPqOt = undefined;
+      } else {
+        throw new OrbitCryptoError("INVALID_SIGNATURE", "One-time PQ_OT signature verification failed");
+      }
+    }
+  }
+
+  return {
+    ...bundle,
+    opk: verifiedOpk,
+    pqOt: verifiedPqOt,
+  };
 }
 
 export function encodePrekeyBundle(bundle: PublicPrekeyBundle): Uint8Array {
@@ -293,6 +460,8 @@ export function encodePrekeyBundle(bundle: PublicPrekeyBundle): Uint8Array {
     .writeU8(bundle.protocolVersion)
     .writeU16(bundle.suiteId)
     .writeU32(bundle.deviceId)
+    .writeFixed(bundle.inboxId, INBOX_ID_BYTES, "inboxId")
+    .writeU64(bundle.bundleSeq)
     .writeFixed(bundle.ikSigPub, ED25519_KEY_BYTES, "ikSigPub")
     .writeFixed(bundle.ikDhPub, X25519_KEY_BYTES, "ikDhPub")
     .writeFixed(bundle.idBindingSig, ED25519_SIG_BYTES, "idBindingSig")
@@ -307,13 +476,21 @@ export function encodePrekeyBundle(bundle: PublicPrekeyBundle): Uint8Array {
     .writeFixed(bundle.bundleSig, ED25519_SIG_BYTES, "bundleSig");
 
   if (bundle.opk) {
-    writer.writeU8(1).writeU32(bundle.opk.id).writeFixed(bundle.opk.pub, X25519_KEY_BYTES, "opk.pub");
+    writer
+      .writeU8(1)
+      .writeU32(bundle.opk.id)
+      .writeFixed(bundle.opk.pub, X25519_KEY_BYTES, "opk.pub")
+      .writeFixed(bundle.opk.sig, ED25519_SIG_BYTES, "opk.sig");
   } else {
     writer.writeU8(0);
   }
 
   if (bundle.pqOt) {
-    writer.writeU8(1).writeU32(bundle.pqOt.id).writeFixed(bundle.pqOt.pub, MLKEM768_PK_BYTES, "pqOt.pub");
+    writer
+      .writeU8(1)
+      .writeU32(bundle.pqOt.id)
+      .writeFixed(bundle.pqOt.pub, MLKEM768_PK_BYTES, "pqOt.pub")
+      .writeFixed(bundle.pqOt.sig, ED25519_SIG_BYTES, "pqOt.sig");
   } else {
     writer.writeU8(0);
   }
@@ -332,6 +509,8 @@ export function decodePrekeyBundle(bytes: Uint8Array): PublicPrekeyBundle {
     throw new OrbitCryptoError("UNSUPPORTED_SUITE", `Unsupported suite ${String(suiteId)}`);
   }
   const deviceId = reader.readU32();
+  const inboxId = reader.readFixed(INBOX_ID_BYTES);
+  const bundleSeq = reader.readU64Number();
   const ikSigPub = reader.readFixed(ED25519_KEY_BYTES);
   const ikDhPub = reader.readFixed(X25519_KEY_BYTES);
   const idBindingSig = reader.readFixed(ED25519_SIG_BYTES);
@@ -348,7 +527,7 @@ export function decodePrekeyBundle(bytes: Uint8Array): PublicPrekeyBundle {
   const hasOpk = reader.readU8();
   let opk: PublicOneTimeX25519 | undefined;
   if (hasOpk === 1) {
-    opk = { id: reader.readU32(), pub: reader.readFixed(X25519_KEY_BYTES) };
+    opk = { id: reader.readU32(), pub: reader.readFixed(X25519_KEY_BYTES), sig: reader.readFixed(ED25519_SIG_BYTES) };
   } else if (hasOpk !== 0) {
     throw new OrbitCryptoError("INVALID_PAYLOAD", "Malformed opk flag in prekey bundle");
   }
@@ -356,7 +535,7 @@ export function decodePrekeyBundle(bytes: Uint8Array): PublicPrekeyBundle {
   const hasPqOt = reader.readU8();
   let pqOt: PublicOneTimeKem | undefined;
   if (hasPqOt === 1) {
-    pqOt = { id: reader.readU32(), pub: reader.readFixed(MLKEM768_PK_BYTES) };
+    pqOt = { id: reader.readU32(), pub: reader.readFixed(MLKEM768_PK_BYTES), sig: reader.readFixed(ED25519_SIG_BYTES) };
   } else if (hasPqOt !== 0) {
     throw new OrbitCryptoError("INVALID_PAYLOAD", "Malformed pqOt flag in prekey bundle");
   }
@@ -367,6 +546,8 @@ export function decodePrekeyBundle(bytes: Uint8Array): PublicPrekeyBundle {
     protocolVersion,
     suiteId,
     deviceId,
+    inboxId,
+    bundleSeq,
     ikSigPub,
     ikDhPub,
     idBindingSig,

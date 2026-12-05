@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import vectors from "./vectors/orbit_v1_vectors.json" with { type: "json" };
 import * as core from "../src/index.js";
+import * as coreTesting from "../src/testing.js";
 
 describe("@orbit/core Known-Answer Test Vectors (orbit_v1_vectors.json)", () => {
   it("matches every committed KAT vector byte-for-byte", () => {
@@ -21,7 +22,7 @@ describe("@orbit/core Known-Answer Test Vectors (orbit_v1_vectors.json)", () => 
     const spk = core.x25519FromSeed(core.hexToBytes(vectors.bundle.spkSeedHex));
     const epk = core.x25519FromSeed(core.hexToBytes(vectors.bundle.epkSeedHex));
     const opk = core.x25519FromSeed(core.hexToBytes(vectors.bundle.opkSeedHex));
-    const pqLr = core.mlKem768KeygenFromSeed(core.hexToBytes(vectors.bundle.pqSeed64Hex));
+    const pqLr = coreTesting.mlKem768KeygenFromSeed(core.hexToBytes(vectors.bundle.pqSeed64Hex));
     const ekA = core.x25519FromSeed(core.hexToBytes(vectors.pqxdh.ekASeedHex));
 
     expect(core.bytesToHex(spk.pub)).toBe(vectors.bundle.spkPubHex);
@@ -33,6 +34,8 @@ describe("@orbit/core Known-Answer Test Vectors (orbit_v1_vectors.json)", () => 
       protocolVersion: core.PROTOCOL_VERSION,
       suiteId: core.SUITE_ID,
       deviceId: bob0.deviceId,
+      inboxId: bob0.inboxId,
+      bundleSeq: vectors.bundle.bundleSeq,
       ikSigPub: bob0.ikSigPub,
       ikDhPub: bob0.ikDhPub,
       idBindingSig: bob0.idBindingSig,
@@ -50,7 +53,7 @@ describe("@orbit/core Known-Answer Test Vectors (orbit_v1_vectors.json)", () => 
       core.ed25519Verify(core.hexToBytes(vectors.bundle.bundleSigHex), authBytes, bob0.ikSigPub)
     ).toBe(true);
 
-    const kem = core.mlKem768Encapsulate(pqLr.pub, core.hexToBytes(vectors.pqxdh.mlkemEncapSeed32Hex));
+    const kem = coreTesting.mlKem768EncapsulateDeterministic(pqLr.pub, core.hexToBytes(vectors.pqxdh.mlkemEncapSeed32Hex));
     expect(core.bytesToHex(kem.cipherText)).toBe(vectors.pqxdh.ctKemHex);
     expect(core.bytesToHex(kem.sharedSecret)).toBe(vectors.pqxdh.ssKemHex);
     expect(

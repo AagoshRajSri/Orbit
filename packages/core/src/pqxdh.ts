@@ -255,41 +255,46 @@ export interface InitiateOptions {
   readonly recipientBundle: PublicPrekeyBundle;
   readonly pinnedPeer?: PublicIdentityTuple | undefined;
   readonly nowMs?: number | undefined;
+  readonly minBundleSeq?: number | undefined;
+  readonly allowOtkFallback?: boolean | undefined;
 }
 
 /** Initiator side of fail-closed PQXDH handshake. */
 export function pqxdhInitiate(options: InitiateOptions): PQXDHInitResult {
   const { senderIdentity, recipientBundle, pinnedPeer } = options;
-  verifyPrekeyBundle(recipientBundle, options.nowMs ?? Date.now());
+  const verifiedBundle = verifyPrekeyBundle(recipientBundle, options.nowMs ?? Date.now(), {
+    minBundleSeq: options.minBundleSeq,
+    allowOtkFallback: options.allowOtkFallback,
+  });
 
   if (pinnedPeer) {
-    const matchesSig = constantTimeEqual(pinnedPeer.ikSigPub, recipientBundle.ikSigPub);
-    const matchesDh = constantTimeEqual(pinnedPeer.ikDhPub, recipientBundle.ikDhPub);
-    const matchesDev = pinnedPeer.deviceId === recipientBundle.deviceId;
+    const matchesSig = constantTimeEqual(pinnedPeer.ikSigPub, verifiedBundle.ikSigPub);
+    const matchesDh = constantTimeEqual(pinnedPeer.ikDhPub, verifiedBundle.ikDhPub);
+    const matchesDev = pinnedPeer.deviceId === verifiedBundle.deviceId;
     if (!matchesSig || !matchesDh || !matchesDev) {
       throw new OrbitCryptoError("KEY_CHANGED", "Recipient identity key does not match pinned contact");
     }
   }
 
-  const pqPub = recipientBundle.pqOt ? recipientBundle.pqOt.pub : recipientBundle.pqLrPub;
-  const pqKeyId = recipientBundle.pqOt ? recipientBundle.pqOt.id : recipientBundle.pqLrId;
-  const pqIsOneTime = recipientBundle.pqOt !== undefined;
+  const pqPub = verifiedBundle.pqOt ? verifiedBundle.pqOt.pub : verifiedBundle.pqLrPub;
+  const pqKeyId = verifiedBundle.pqOt ? verifiedBundle.pqOt.id : verifiedBundle.pqLrId;
+  const pqIsOneTime = verifiedBundle.pqOt !== undefined;
 
   // Fail-closed ML-KEM-768 encapsulation
   const { cipherText: ctKem, sharedSecret: ssKem } = mlKem768Encapsulate(pqPub);
 
   const ekA = generateRandomX25519KeyPair();
-  const dh1 = x25519SharedSecret(senderIdentity.ikDhPriv, recipientBundle.spkPub);
-  const dh2 = x25519SharedSecret(ekA.priv, recipientBundle.ikDhPub);
-  const dh3 = x25519SharedSecret(ekA.priv, recipientBundle.spkPub);
-  const dh4 = recipientBundle.opk ? x25519SharedSecret(ekA.priv, recipientBundle.opk.pub) : null;
+  const dh1 = x25519SharedSecret(senderIdentity.ikDhPriv, verifiedBundle.spkPub);
+  const dh2 = x25519SharedSecret(ekA.priv, verifiedBundle.ikDhPub);
+  const dh3 = x25519SharedSecret(ekA.priv, verifiedBundle.spkPub);
+  const dh4 = verifiedBundle.opk ? x25519SharedSecret(ekA.priv, verifiedBundle.opk.pub) : null;
 
   const header: PQXDHHeader = {
     protocolVersion: PROTOCOL_VERSION,
     suiteId: SUITE_ID,
-    spkId: recipientBundle.spkId,
-    hasOpk: recipientBundle.opk !== undefined,
-    opkId: recipientBundle.opk?.id,
+    spkId: verifiedBundle.spkId,
+    hasOpk: verifiedBundle.opk !== undefined,
+    opkId: verifiedBundle.opk?.id,
     pqIsOneTime,
     pqKeyId,
     ekAPub: ekA.pub,
@@ -297,9 +302,9 @@ export function pqxdhInitiate(options: InitiateOptions): PQXDHInitResult {
   };
 
   const recipientPub: PublicIdentityTuple = {
-    ikSigPub: recipientBundle.ikSigPub,
-    ikDhPub: recipientBundle.ikDhPub,
-    deviceId: recipientBundle.deviceId,
+    ikSigPub: verifiedBundle.ikSigPub,
+    ikDhPub: verifiedBundle.ikDhPub,
+    deviceId: verifiedBundle.deviceId,
   };
 
   const transcriptHash = buildTranscriptHash(senderIdentity, recipientPub, header);

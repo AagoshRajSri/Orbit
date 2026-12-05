@@ -156,6 +156,8 @@ def main() -> None:
     expected_bundle_auth = (
         b"Orbit-Bundle-v1"
         + struct.pack(">BHI", proto_ver, suite_id, device_id)
+        + bob0["inbox_id"]
+        + struct.pack(">Q", b["bundleSeq"])
         + bob0["ik_sig_pub"]
         + bob0["ik_dh_pub"]
         + bob0["id_binding_sig"]
@@ -254,9 +256,41 @@ def main() -> None:
         sn_digits += f"{val:05d}"
     assert sn_digits == vec["safetyNumber"]["digits60"]
 
+    # 6. Sealed Sender static-DH ss_mac (ADR 0003 Option B)
+    ss = vec["sealedSender"]
+    ek_ss_pub = x25519_pub(bytes.fromhex(ss["ekSsSeedHex"]))
+    assert ek_ss_pub.hex() == ss["ekSsPubHex"]
+    k_static = x25519_dh(alice0["ik_dh_priv"], bob0["ik_dh_pub"])
+    assert k_static == x25519_dh(bob0["ik_dh_priv"], alice0["ik_dh_pub"])
+    mac_info = (
+        lp(b"Orbit-SS-MAC-v1")
+        + struct.pack(">BH", proto_ver, suite_id)
+        + alice0["ik_sig_pub"] + alice0["ik_dh_pub"] + struct.pack(">I", device_id)
+        + bob0["ik_sig_pub"] + bob0["ik_dh_pub"] + struct.pack(">I", device_id)
+    )
+    k_mac = hkdf_sha256(ek_ss_pub, k_static, mac_info, 32)
+    assert k_mac.hex() == ss["kMacHex"]
+    mac_data = (
+        lp(b"Orbit-SS-MacTag-v1")
+        + bob0["inbox_id"]
+        + bytes.fromhex(ss["envelopeIdHex"])
+        + struct.pack(">I", b["epkId"])
+        + ek_ss_pub
+        + alice0["inbox_id"]
+        + alice0["ik_sig_pub"]
+        + alice0["ik_dh_pub"]
+        + struct.pack(">I", device_id)
+        + alice0["id_binding_sig"]
+        + struct.pack(">B", 0)
+        + struct.pack(">I", len(ct))
+        + ct
+    )
+    ss_mac = hmac.new(k_mac, mac_data, hashlib.sha256).digest()
+    assert ss_mac.hex() == ss["ssMacHex"]
+
     print(
-        "PYTHON_CROSSCHECK_OK: verified seed(epoch 0/1), id_bind, bundle_sig, "
-        "pqxdh(H_t,DH1..4,SK,AD), dr(KDF_RK,KDF_CK,XChaCha20-Poly1305), safetyNumber(5200x SHA-512)"
+        "PYTHON_CROSSCHECK_OK: verified seed(epoch 0/1), id_bind, bundle_sig(inboxId+seq), "
+        "pqxdh(H_t,DH1..4,SK,AD), dr(KDF_RK,KDF_CK,XChaCha20-Poly1305), safetyNumber(5200x SHA-512), sealedSender(ss_mac)"
     )
 
 

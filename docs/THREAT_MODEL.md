@@ -83,6 +83,7 @@ The following threats are **outside the security guarantees of Orbit v1**:
 - Orbit does **not** make recipients unable to screenshot, copy, or forward messages they legitimately decrypt on their device (including "burn-after-read" media or disappearing messages).
 - Orbit does **not** protect browser ("convenience tier") users if the web server itself turns malicious and serves altered JavaScript.
 - Orbit is **pre-audit beta software**; cryptographic designs have not yet undergone independent third-party review.
+- **JavaScript Runtime Constant-Time & Zeroization Limits:** In JS/TypeScript (V8 / WebKit / SpiderMonkey), JIT compilation, speculative execution, hidden-class transitions, and garbage-collected heap copies mean strict hardware-level constant-time execution and guaranteed physical memory wiping are **best-effort only**. Calling `Uint8Array.fill(0)` scrubs live mutable buffers after use, but prior GC-moved or copied slices (including BigInt/string intermediates if ever created) cannot be deterministically erased by JS userland code. Keep secrets out of strings/JSON, minimize buffer lifetime, and prefer native OS keystores / Tauri Rust boundaries for long-term key storage where available.
 
 ---
 

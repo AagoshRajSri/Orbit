@@ -23,15 +23,17 @@ Zero production runtime dependencies are installed in `packages/*` or `apps/*` d
 
 ## 2. Production Cryptographic & Protocol Dependencies (`@orbit/core` — Pinned Exact in P2)
 
-Exact pinned production dependencies installed in [`packages/core/package.json`](../packages/core/package.json) (`pnpm check:licenses`: `161` packages across permissive licenses):
+Exact pinned production dependencies installed in [`packages/core/package.json`](../packages/core/package.json) (`pnpm check:licenses`: `301` workspace packages across `9` permissive license groups, checked `2026-12-05`).
 
-| Package | Pinned Version | Scope | License | Purpose | Verified Audit & Risk Status |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| `@noble/curves` | `2.4.0` | `@orbit/core` | MIT | `X25519` ECDH + `Ed25519` signatures | Audited by Cure53 (`ed25519` Feb 2022; full curves `v1.6.0` Sept 2024, OpenSats) & Trail of Bits (Feb 2023). Inspect `1.6.0 -> 2.4.0` changelog before public beta. |
-| `@noble/hashes` | `2.4.0` | `@orbit/core` | MIT | `SHA-256`, `SHA-512`, `HKDF-SHA-256`, `HMAC-SHA-256` | Core stack audited by Cure53 (Dec 2021–Jan 2022). **FLAG:** Confirm independent audit coverage of `argon2id` (`@noble/hashes/argon2.js`) in `v2.4.0` before shipping P4 VaultStore (`UNVERIFIED` separately). |
-| `@noble/ciphers` | `2.4.0` | `@orbit/core` | MIT | `XChaCha20-Poly1305` AEAD | Audited by Cure53 (`v1.0.0`, Sept 2024, OpenSats). Avoids T-table AES timing trade-off by using XChaCha20-Poly1305. |
-| `@noble/post-quantum` | `0.7.1` | `@orbit/core` | MIT | `ML-KEM-768` (FIPS 203) hybrid PQ KEM | **NOT independently audited** (self-audited `v0.6.1` April 2026 + NIST ACVP vectors). Used fail-closed in hybrid composition with X25519; must undergo external audit in P9. |
-| `@scure/bip39` | `2.4.0` | `@orbit/core` | MIT | 24-word English BIP-39 recovery phrase generation & validation | Core `@scure/bip39` codebase audited by Cure53 (Ethereum Foundation / Nomic Labs); relies on `@scure/base` and `@noble/hashes`. |
+### Audit-Coverage-by-Version Ledger (Verified `2026-12-05`)
+
+| Package | Pinned Version | Audited Version(s) & Primary Source | Delta Coverage Status | Purpose in `@orbit/core` |
+| :--- | :--- | :--- | :--- | :--- |
+| `@noble/curves` | `2.4.0` | `v1.6.0` audited Sept 2024 by **Cure53** (OpenSats, [noble-curves README](https://github.com/paulmillr/noble-curves#security)); `ed25519` audited Feb 2022 by **Cure53** & Feb 2023 by **Trail of Bits**. | **`UNVERIFIED` for `1.6.0 -> 2.4.0` delta** (no independent external audit of `2.4.0` found; changelog & API review required before public beta). | `X25519` ECDH + strict RFC 8032 `Ed25519` (`zip215: false`) |
+| `@noble/hashes` | `2.4.0` | `v1.0.0` core hash/HKDF/HMAC audited Dec 2021–Jan 2022 by **Cure53** ([noble-hashes README](https://github.com/paulmillr/noble-hashes#security)). | **`UNVERIFIED` for `1.0.0 -> 2.4.0` delta** and **`argon2id` (`@noble/hashes/argon2.js`)** independent audit coverage in `2.4.0` not yet confirmed. | `SHA-256`, `SHA-512`, `HKDF-SHA-256`, `HMAC-SHA-256` |
+| `@noble/ciphers` | `2.4.0` | `v1.0.0` audited Sept 2024 by **Cure53** (OpenSats, [noble-ciphers README](https://github.com/paulmillr/noble-ciphers#security)). | **`UNVERIFIED` for `1.0.0 -> 2.4.0` delta** (review changelog before public beta). | `XChaCha20-Poly1305` AEAD |
+| `@noble/post-quantum` | `0.7.1` | **None (NO independent external audit)** — self-audited `v0.6.1` (April 2026, [noble-post-quantum README](https://github.com/paulmillr/noble-post-quantum#security)). | **`UNVERIFIED`** (mitigated via fail-closed hybrid with `X25519`, official NIST ACVP FIPS 203 vectors, and `OpenSSL 3.5.10` CLI interop; external audit planned in P9). | `ML-KEM-768` (FIPS 203) |
+| `@scure/bip39` | `2.4.0` | Core `@scure/bip39` (`v1.x`) audited by **Cure53** (Ethereum Foundation / Nomic Labs, [scure-bip39 README](https://github.com/paulmillr/scure-bip39#security)). | **`UNVERIFIED` for `2.4.0` exact tag** (relies on `@scure/base` and `@noble/hashes`). | 24-word English BIP-39 mnemonic |
 
 ### Planned Future Transport Dependencies (P3+)
 

@@ -41,13 +41,18 @@ fun kem_encap_ss(kem_pk, seed): key.
 reduc forall sk_pq: kem_sk, r: seed;
   kem_decap(kem_encap_ct(kem_pub(sk_pq), r), sk_pq) = kem_encap_ss(kem_pub(sk_pq), r).
 
-(* HKDF & Dual-Secret KDFs *)
+(* HKDF, HMAC & Dual-Secret KDFs *)
 fun kdf_pqxdh(key, key, key, key, key, bitstring): key.
 fun kdf_rk_root(key, key): key.
 fun kdf_rk_chain(key, key): key.
 fun kdf_ck_next(key): key.
 fun kdf_ck_mk(key): key.
 fun kdf_ss(key, inbox_id, pk): key.
+fun kdf_ss_mac(key, pk, spk, pk, spk, pk): key.
+fun hmac(key, bitstring): bitstring.
+
+(* Replay cache table partitioned by SPK *)
+table seen_init(pk, bitstring).
 
 (* AEAD (XChaCha20-Poly1305) with explicit Associated Data *)
 fun aead_enc(key, bitstring, bitstring): bitstring.
@@ -123,12 +128,15 @@ let Initiator(
   event SendMsg1(vk(ikA_sig), ikB_sig_pub, secret_m1);
   let inner1 = aead_enc(mk1, secret_m1, (ad, dhsA_pub)) in
 
-  (* Sealed Sender outer wrapper: uses rotating EPK_env (NOT long-term IK_dh) *)
+  (* Sealed Sender outer wrapper: rotating EPK_env + static-DH ss_mac (ADR 0003 Option B) *)
   new ek_ss: sk;
-  let k_ss = kdf_ss(dh(ek_ss, epkEnvB_pub), idB_inbox, dh_pub(ek_ss)) in
-  let ss_sig = sign((idB_inbox, dh_pub(ek_ss), inner1), ikA_sig) in
-  let sealed_ct = aead_enc(k_ss, (idA_inbox, vk(ikA_sig), dh_pub(ikA_dh), ss_sig, dh_pub(ekA), ct_kem, dhsA_pub, inner1), (idB_inbox, dh_pub(ek_ss))) in
-  out(c, (idB_inbox, dh_pub(ek_ss), sealed_ct)).
+  let ek_ss_pub = dh_pub(ek_ss) in
+  let k_ss = kdf_ss(dh(ek_ss, epkEnvB_pub), idB_inbox, ek_ss_pub) in
+  let id_bind_sig = sign((vk(ikA_sig), dh_pub(ikA_dh)), ikA_sig) in
+  let k_mac = kdf_ss_mac(dh(ikA_dh, ikB_dh_pub), ek_ss_pub, vk(ikA_sig), dh_pub(ikA_dh), ikB_sig_pub, ikB_dh_pub) in
+  let ss_mac = hmac(k_mac, (idB_inbox, ek_ss_pub, idA_inbox, vk(ikA_sig), dh_pub(ikA_dh), id_bind_sig, dh_pub(ekA), ct_kem, dhsA_pub, inner1)) in
+  let sealed_ct = aead_enc(k_ss, (idA_inbox, vk(ikA_sig), dh_pub(ikA_dh), id_bind_sig, ss_mac, dh_pub(ekA), ct_kem, dhsA_pub, inner1), (idB_inbox, ek_ss_pub)) in
+  out(c, (idB_inbox, ek_ss_pub, sealed_ct)).
 
 let Responder(
   idB_inbox: inbox_id, ikB_sig: ssk, ikB_dh: sk,
@@ -136,9 +144,11 @@ let Responder(
 ) =
   in(c, (=idB_inbox, ek_ss_pub: pk, sealed_ct: bitstring));
   let k_ss = kdf_ss(dh(epkEnvB, ek_ss_pub), idB_inbox, ek_ss_pub) in
-  let (idA_inbox: inbox_id, ikA_sig_pub: spk, ikA_dh_pub: pk, ss_sig: bitstring, ekA_pub: pk, ct_kem: bitstring, dhsA_pub: pk, inner1: bitstring) =
+  let (idA_inbox: inbox_id, ikA_sig_pub: spk, ikA_dh_pub: pk, id_bind_sig: bitstring, ss_mac: bitstring, ekA_pub: pk, ct_kem: bitstring, dhsA_pub: pk, inner1: bitstring) =
     aead_dec(sealed_ct, k_ss, (idB_inbox, ek_ss_pub)) in
-  let (=idB_inbox, =ek_ss_pub, =inner1) = checksign(ss_sig, ikA_sig_pub) in
+  let (=ikA_sig_pub, =ikA_dh_pub) = checksign(id_bind_sig, ikA_sig_pub) in
+  let k_mac = kdf_ss_mac(dh(ikB_dh, ikA_dh_pub), ek_ss_pub, ikA_sig_pub, ikA_dh_pub, vk(ikB_sig), dh_pub(ikB_dh)) in
+  let =ss_mac = hmac(k_mac, (idB_inbox, ek_ss_pub, idA_inbox, ikA_sig_pub, ikA_dh_pub, id_bind_sig, ekA_pub, ct_kem, dhsA_pub, inner1)) in
 
   let dh1 = dh(spkB, ikA_dh_pub) in
   let dh2 = dh(ikB_dh, ekA_pub) in
@@ -152,6 +162,7 @@ let Responder(
   let ckr1 = kdf_rk_chain(sk_root, dh(spkB, dhsA_pub)) in
   let mk1 = kdf_ck_mk(ckr1) in
   let m1 = aead_dec(inner1, mk1, (ad, dhsA_pub)) in
+  insert seen_init(dh_pub(spkB), (ikA_dh_pub, ekA_pub, ct_kem));
   event RecvMsg1(ikA_sig_pub, vk(ikB_sig), m1).
 
 (* Top-level skeleton instantiation (extended with full bundle directory,

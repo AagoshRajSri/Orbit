@@ -84,7 +84,13 @@ export function ed25519Verify(sig: Uint8Array, message: Uint8Array, pub: Uint8Ar
     return false;
   }
   try {
-    return ed25519.verify(sig, message, pub);
+    // Reject all small-order public keys (order 1, 2, 4, 8): 8 * A == O
+    const point = ed25519.Point.fromBytes(pub);
+    if (point.multiply(8n).equals(ed25519.Point.ZERO)) {
+      return false;
+    }
+    // Enforce strict RFC 8032 verification (no ZIP-215 cofactor/non-canonical leniency)
+    return ed25519.verify(sig, message, pub, { zip215: false });
   } catch {
     return false;
   }
@@ -120,29 +126,15 @@ export function generateRandomMlKem768KeyPair(): MlKemKeyPair {
   }
 }
 
-export function mlKem768KeygenFromSeed(seed64: Uint8Array): MlKemKeyPair {
-  assertExactLength(seed64, 64, "ml-kem-768 keygen seed");
-  try {
-    const kp = ml_kem768.keygen(seed64);
-    return { pub: kp.publicKey, priv: kp.secretKey };
-  } catch (err) {
-    throw new OrbitCryptoError("MLKEM_FAILURE", (err as Error).message);
-  }
-}
-
 /** Fail-closed ML-KEM-768 encapsulation. */
 export function mlKem768Encapsulate(
-  recipientPub: Uint8Array,
-  deterministicSeed32?: Uint8Array
+  recipientPub: Uint8Array
 ): { readonly cipherText: Uint8Array; readonly sharedSecret: Uint8Array } {
   if (recipientPub.length !== MLKEM768_PK_BYTES) {
     throw new OrbitCryptoError("MLKEM_FAILURE", "Invalid ML-KEM-768 public key length");
   }
   try {
-    const res =
-      deterministicSeed32 !== undefined
-        ? ml_kem768.encapsulate(recipientPub, deterministicSeed32)
-        : ml_kem768.encapsulate(recipientPub);
+    const res = ml_kem768.encapsulate(recipientPub);
     if (res.cipherText.length !== MLKEM768_CT_BYTES || res.sharedSecret.length !== MLKEM768_SS_BYTES) {
       throw new OrbitCryptoError("MLKEM_FAILURE", "Unexpected ML-KEM-768 output lengths");
     }

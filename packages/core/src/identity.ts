@@ -91,11 +91,14 @@ export function mnemonicToMasterSeed(phrase: string): Uint8Array {
 /** Pick 3 distinct random 0-based word indices [0..23] using modulo-bias-free rejection sampling. */
 export function pickRecoveryVerificationIndices(count = 3): readonly number[] {
   const indices = new Set<number>();
-  while (indices.size < count) {
+  for (let attempts = 0; attempts < 512 && indices.size < count; attempts++) {
     const rnd = randomBytes(1)[0] ?? 255;
     if (rnd >= 240) continue; // 240 = 24 * 10; reject 240..255 to eliminate modulo bias
     const idx = rnd % 24;
     indices.add(idx);
+  }
+  if (indices.size < count) {
+    throw new OrbitCryptoError("INVALID_STATE", "Rejection sampling exceeded attempt budget");
   }
   return [...indices].sort((a, b) => a - b);
 }
@@ -157,6 +160,9 @@ export function deriveLongTermIdentity(
   }
 
   const deviceId = options.deviceId ?? DEFAULT_DEVICE_ID;
+  if (!Number.isInteger(deviceId) || deviceId < 1 || deviceId > 0xffff_ffff) {
+    throw new OrbitCryptoError("INVALID_LENGTH", "deviceId must be an integer in [1..0xffffffff]");
+  }
   const infoBase = new BinaryWriter()
     .writeFixed(SEED_INFO_PREFIX)
     .writeU8(seedVersion)

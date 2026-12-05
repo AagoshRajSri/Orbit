@@ -392,6 +392,7 @@ describe("Master Prompt V2 §6.8 & P1 Spec Regression Tests (Tests-First)", () =
 
     const sealed = core.sealEnvelope({
       senderIdentity: alice,
+      recipientIdentity: bob,
       recipientInboxId: bob.inboxId,
       recipientEpkId: bundle.publicBundle.epkId,
       recipientEpkPub: bundle.publicBundle.epkEnvPub,
@@ -409,7 +410,7 @@ describe("Master Prompt V2 §6.8 & P1 Spec Regression Tests (Tests-First)", () =
 
     // Recipient opens using bundle secrets (EPK_env)
     const opened = core.openSealedEnvelope({
-      recipientInboxId: bob.inboxId,
+      recipientIdentity: bob,
       bundleSecrets: bundle.secrets,
       envelope: sealed,
     });
@@ -422,7 +423,7 @@ describe("Master Prompt V2 §6.8 & P1 Spec Regression Tests (Tests-First)", () =
     const rotated2 = core.rotatePrekeyBundle(bob, rotated1.secrets, { nowMs: 1_000_000 + 3 * core.SPK_ROTATION_INTERVAL_MS });
     expect(() =>
       core.openSealedEnvelope({
-        recipientInboxId: bob.inboxId,
+        recipientIdentity: bob,
         bundleSecrets: rotated2.secrets,
         envelope: sealed,
       })
