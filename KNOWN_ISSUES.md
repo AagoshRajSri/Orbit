@@ -1,43 +1,18 @@
-# Known Issues (`strip/blind-relay`)
+# Known Issues (`strip/blind-relay` / P0 Housekeeping)
 
-## 1. No Client, Unverified Accounts & Relay Persistence (End-to-End Verification Pending)
-- **accounts are unverified in this branch until step 7; DO NOT DEPLOY this branch.** (Signup/login temporarily run without email/OTP verification after comms provider removal until `email` is stripped in plan step 7 / keypair identity.)
-- The legacy `frontend/` client has been deleted to make way for a ground-up strict-TypeScript client and shared `packages/core` library (legacy WebCrypto modules are archived for reference only under `learning/legacy-client-crypto/`).
-- Messages are still persisted in MongoDB and `backend/scripts/smoke-dm.js` verifies history via `GET /api/message/:id`; both change in the relay rewrite (plan step 9), when the smoke test must verify delivery via Socket.IO plus the Redis offline queue instead.
-- **Relay-rewrite design inputs (plan step 9):**
-  1. Offline queue is **at-most-once**: the reconnect drain in `backend/src/socket/socket.js` calls `rpop` then `socket.emit` with no client ack, so a socket drop in between loses the message. `emitToUser` also has a check-then-emit race (`fetchSockets`, then emit or queue). The rewrite must be ack-based with atomic in-flight state.
-  2. With the directory/search/profile endpoints gone (Commit 7), there is no way for a client to learn another user's ID; this is expected until keypair identity (plan step 7). Currently `backend/scripts/smoke-dm.js` depends on the IDs returned by signup.
-- Because there is currently no active client, the golden-path relay smoke check (`backend/scripts/smoke-dm.js`) sends a **placeholder ciphertext payload** (`v: 3` base64 stub values) rather than real X3DH/Double-Ratchet ciphertext.
-- The blind relay **cannot be verified end to end** (real client key exchange → encryption → relay delivery → decryption) until `packages/core` and a CLI test client exist.
+## 1. Frozen Legacy Reference (`legacy/backend-v1`) — Not Deployable
+- `backend/` was moved to [`legacy/backend-v1/`](legacy/backend-v1/) in Phase P0 and is **frozen strictly as a historical reference** (not deployable).
+- Because the legacy `frontend/` client has been deleted and `packages/core` / `apps/relay` are P0 scaffolds only, **no end-to-end live encrypted message flow exists yet**.
+- `legacy/backend-v1/scripts/smoke-dm.js` sends base64 placeholder ciphertext stubs, relies on signup-returned ObjectIds, persists encrypted messages in MongoDB, and requires live local `127.0.0.1:27017` (MongoDB) and `127.0.0.1:6379` (Redis) services to run full integration steps.
+- `legacy/backend-v1/src/socket/socket.js` uses at-most-once `rpop` queue drain without client `ack` and has a `fetchSockets()` check-then-emit race; both are replaced cleanly in Phase P3 (`apps/relay`).
+- `GET /health` in `legacy/backend-v1/src/index.js` checks unset `global.mongoose?.connections` and static `isRedisAvailable`; real dependency probes + Redis persistence-off guards are built in Phase P3.
 
-## 2. Health Endpoint & Redirect Caveats (To Rebuild Later)
-- `GET /health` in `backend/src/index.js` checks `global.mongoose?.connections`, which is not assigned by `backend/src/lib/db.js`, and uses a static `isRedisAvailable` flag rather than a live ping; in production/container runs without Redis or under standard Mongoose initialization, `/health` can report `mongodb: "disconnected"` / `redis: "disconnected"` regardless of actual state.
-- `/health` is exempted from the production HTTPS redirect by exact `req.path !== "/health"` match so local/Docker container healthchecks receive `200 OK`.
-- Both `/health` dependency checks (real live probes + tests) and production TLS/proxy redirect behavior must be rebuilt cleanly after the strip.
-- **Raw IDs in interim (Commit 9):** `obfuscation.js` (`orb_*` ID encryption + `orbit-default-obfuscation-secret`) and `idResolver.middleware.js` were deleted. HTTP routes, payloads, and Socket.IO events now pass/return raw Mongo ObjectIds directly until keypair identity replaces ObjectId identifiers in plan step 7.
-  - Note: raw MongoDB ObjectIds are public identifiers and partly predictable (first 4 bytes are creation timestamp).
-- **Post-strip hardening caveats (Phase 2 cleanup):**
-  - `GET /api/prekeys/bundle/:userId` lets any authenticated user pop/drain one-time prekeys (only IP-level rate limiting applies today; needs per-requester limits and a last-resort key).
-  - `AuditLog`, `BlockedIP`, `GET /api/auth/security-logs`, and `DeviceRegistry` (`registrationIp`, `lastSeenIp`) store IP addresses in MongoDB, contradicting the no-IP-logging claim in `docs/CLAIMS.md`.
-  - `PUT /api/auth/update-profile` and email/password/session auth are temporary until plan step 7 (keypair identity).
-  - Messages are persisted in MongoDB (temporary until plan step 9 RAM-only relay rewrite).
-- All 9 backend strip commits (`strip-complete`) plus the Nexus seal (`sealed/nexus` branch, `strip-complete-2` tag) are complete. Next phase: design gate (crypto choice, RAM-only relay architecture, port plan, protocol skeleton), then `packages/core` and `apps/relay`.
+## 2. Live App (`archive/pre-strip` / `main`) Critical Findings
+- Verified on `archive/pre-strip`: `refreshAccessToken` accepts a public 24-hex ObjectId `req.body?.sessionId` fallback without `refresh_jwt`, and `admin.auth.controller.js` / `socket.js` contain hardcoded admin credentials and `"fallback_secret"`.
+- Detailed in [`docs/LIVE_APP_NOTES.md`](docs/LIVE_APP_NOTES.md) with a review-only patch at [`docs/patches/archive-pre-strip-hotfix.patch`](docs/patches/archive-pre-strip-hotfix.patch).
 
-## 3. Open DM Send Authorization & Removed Server Abuse Controls (Commit 7 & Commit 9)
-- `POST /api/message/send/:id` (`sendMessage` in `backend/src/controllers/message.controller.js`) never enforced contact membership or `blockedContacts` checks; only `protectRoute` gates delivery.
-- Removing contacts, `blockedContacts`, `reportContact`, and `User.moderationFlags` in Commit 7 removes the only server-side block/report controls, leaving **no server-side sender blocklist, allowlist, or per-pair anti-spam gate** against unsolicited DMs from any authenticated user who knows a `receiverId` until sealed-sender / client-side blocking / relay rate controls are designed.
-- In Commit 9, `User.isLocked` (which had zero remaining writers after admin removal) was also deleted from `User`, `auth.middleware.js`, and `lib/utils.js`.
-
-## 4. Removed Plaintext & Legacy Crypto Surface (Commit 9)
-- DM `POST /api/message/send/:id` accepts strictly `v: 3` Double Ratchet envelopes (`.strict()` schema); group messaging (Nexus) has been sealed to branch `sealed/nexus` (`strip-complete-2`).
-- Plaintext `text`/`image` fields, v1 RSA-OAEP, v2 ECDH, unknown fields, and `PATCH /api/message/:messageId` (`updateMessage`) are removed and rejected with `400 VALIDATION_ERROR` (no silent stripping).
-- `hybridKem` (`/api/prekeys/hybrid-bundle`) and unused `lib/encryption.js` were deleted.
-
-## 4. PII in Logs (To Sanitize After Strip)
-Audit of remaining `logger.*` and `console.*` calls in `backend/src/` (intentionally left untouched in Commit 4):
-- **HTTP request / error metadata (`ip`, `userId`, `User-Agent`):** `backend/src/lib/logger.js:104-112` (`requestLogger` logs `ip: req.ip`, `userId: req.user?._id?.toString()`, `userAgent`, `path`, `method`), `backend/src/middleware/error.middleware.js:9-15` (`logger.error("API Error", ...)` logs `ip: req.ip`, `path`, `method`, `stack`).
-- **Emails:** `backend/src/controllers/starweave.controller.js:383,395,404` (logs `email` + canonical pattern).
-- **IP & `userId`-with-identity/device in security & middleware:** `backend/src/services/security.service.js:36,52` (`[AUDIT]` logs `userId`, `ip`, `riskScore`, `details`; `blockIp` logs `ip`), `backend/src/middleware/csrf.middleware.js:119` (logs `req.ip`), `backend/src/middleware/anomalyDetector.js:77,105,123,131` (logs `userId`, `deviceId`, `distKm`, `riskScore`), `backend/src/middleware/auth.middleware.js:112,118` (logs `decoded.userId`).
-- **User/conversation/message IDs:** `backend/src/controllers/prekey.controller.js:274` (`req.user._id`), `backend/src/controllers/nexus.controller.js:359,368` (`userId`, `nexus._id`), `backend/src/socket/socket.js:213,220,419,473,495,507,580,619,659,685,692,743` (`socket.userId`, `messageId`, `nexusId`, offline count).
-- **Message size / ciphertext:** no `logger.*` or `console.*` call currently logs raw ciphertext or byte size.
-
+## 3. Legacy Crypto & Server Caveats Tracked for Greenfield P1–P4
+- **14 Legacy Client Crypto Defects (`learning/legacy-client-crypto/`):** Missing identity pinning/TOFU, replay without OPK, missing identity binding in KDF/AAD, `sigKey || ik` fallback bug, JSON AAD, pre-AEAD state mutation, first-msg `pn > 0` crash, unrejected `n < Nr` + unbounded `MKSKIPPED`, extractable `DHs`, missing SPK schedule & last-resort prekey, OPK drain endpoint, silent PQ fallback, server-less sealed sender HMAC, and short 4-digit unverified device-link SAS (`deviceTrust.js`). Tracked in Master Prompt V2 Section 6.8 to become failing tests first in P2 (`packages/core`), with multi-device SAS deferred until post-v1 multi-device support returns.
+- **IP & PII in `legacy/backend-v1`:** `AuditLog`, `BlockedIP`, `DeviceRegistry`, `logger.js`, and `anomalyDetector.js` store or transmit IP addresses; none of these modules are carried into `apps/relay` (P3).
+- **Pre-Audit Cryptographic Dependencies:** Per [ADR 0001](docs/adr/0001-cryptographic-primitives-and-protocol.md) and [`docs/DEPENDENCIES.md`](docs/DEPENDENCIES.md), `@noble/post-quantum` (`ML-KEM-768`) has no independent third-party audit yet (`UNAUDITED` — self-audited `v0.6.1`), and `@noble/hashes/argon2` independent audit scope must be verified before P4 `VaultStore`.
+- **Untracked Local `backend/.env`:** The user's pre-existing `backend/.env` remains gitignored on disk outside version control; `gitleaks` scans must target tracked/workspace source directories (`gitleaks dir packages apps docs scripts legacy`) rather than unscoped directory scans.

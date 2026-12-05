@@ -1,16 +1,25 @@
 Orbit (internal codename)
-Copyright 2025-2026 [YOUR LEGAL NAME]
+Copyright 2025-2026 [YOUR LEGAL NAME] (draft holder: Aagosh Raj Srivastava — confirm legal entity name before public release; see release gate)
 
-This product includes software developed by [YOUR LEGAL NAME].
+This product includes software developed for the Orbit project.
 
 Third-Party Dependencies, Specifications, and Assets
 ----------------------------------------------------
-Orbit is implemented from standard libraries and public cryptographic
-specifications. No source code is copied from Signal, Shhh, Session,
-SimpleX, or other third-party messaging applications.
+Orbit is implemented from permissive open-source libraries and public
+cryptographic specifications. No source code is copied from Signal, Matrix,
+Session, SimpleX, or other third-party messaging applications.
 
-- Runtime dependencies and their licenses are tracked via automated license
-  auditing (excluding GPL/AGPL dependencies unless explicitly approved).
-- Any permissively-licensed fonts, icons, or media assets retained in the
-  application will be itemized in this NOTICE file prior to release.
+Public Specifications Referenced:
+- Signal X3DH Key Agreement Protocol Specification (Moxie Marlinspike, Trevor Perrin)
+- Signal PQXDH Post-Quantum Extended Diffie-Hellman Specification (Ehren Kret, Rolfe Schmidt)
+- Signal Double Ratchet Algorithm Specification (Trevor Perrin, Moxie Marlinspike)
+- NIST FIPS 203 (ML-KEM / Module-Lattice-Based Key-Encapsulation Mechanism)
+- IETF RFC 7748 (Elliptic Curves for Security: X25519) & RFC 8032 (EdDSA: Ed25519)
+- IETF RFC 5869 (HKDF-SHA-256) & RFC 9106 (Argon2)
+- IETF RFC 8439 (ChaCha20-Poly1305) & draft-irtf-cfrg-xchacha (XChaCha20-Poly1305)
 
+Supply Chain Policy:
+- Runtime dependencies and their licenses are tracked in `docs/DEPENDENCIES.md`
+  and verified in CI via `pnpm check:licenses` (GPL/AGPL/LGPL dependencies are disallowed).
+- Any third-party assets retained in future client builds will be itemized in
+  this NOTICE file prior to release.

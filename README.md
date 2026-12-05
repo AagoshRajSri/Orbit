@@ -1,296 +1,65 @@
-<div align="center">
+# Orbit (Internal Codename)
 
-<br />
+**Private by design. Fast by default.**
 
-```
-   ✦  O  R  B  I  T  ✦
-```
-
-### *Where every message is a universe of its own.*
-
-<br />
-
-[![Live App](https://img.shields.io/badge/▶%20Launch%20Orbit-Live-6c3bff?style=for-the-badge&logoColor=white)](https://orbitnexus.vercel.app)
-[![Security](https://img.shields.io/badge/Security-Zero--Trust%20v3-ef4444?style=for-the-badge&logo=shield&logoColor=white)](#-security--cryptography)
-[![Crypto](https://img.shields.io/badge/Crypto-X3DH%20%2B%20Double%20Ratchet-3b82f6?style=for-the-badge&logo=lock&logoColor=white)](#-cryptographic-stack)
-[![Realtime](https://img.shields.io/badge/Realtime-Socket.IO%20%2B%20Redis%20Adapter-22c55e?style=for-the-badge&logo=socket.io&logoColor=white)](#-distributed-systems--performance-engineering)
-
-<br />
-
-> **Orbit is undergoing transformation into a blind-relay, end-to-end encrypted messenger.**  
-> Currently backend-only (`backend/`) while the legacy `frontend/` client has been removed ahead of the `packages/core` and strict TypeScript redesign. *(Archived reference client crypto lives in [`learning/legacy-client-crypto/`](learning/legacy-client-crypto/README.md).)*
-
-<br />
-
-[**→ Launch Orbit**](https://orbitnexus.vercel.app) &nbsp;·&nbsp; [**→ Live API**](https://orbit-ajgs.onrender.com) &nbsp;·&nbsp; [**→ GitHub**](https://github.com/AagoshRajSri/Orbit)
-
-</div>
+> **Pre-Audit Software Notice:** Orbit is currently in **Phase P0 (monorepo & architecture baseline)**. No greenfield protocol or relay implementation is deployed yet, and **none of the cryptography or code in this repository has undergone an independent third-party security audit**. Do not use pre-audit beta code for high-risk communications.
 
 ---
 
-<br />
+## Target Architecture & Security Model
 
-## ✦ What is Orbit?
+- **End-to-End Encryption (`@orbit/core` — P1/P2):** Orbit's own strict-TypeScript composition of Signal's published **X3DH / PQXDH** hybrid handshake (`X25519` + fail-closed `ML-KEM-768` + `Ed25519` + `HKDF-SHA-256`) and **Double Ratchet** (`XChaCha20-Poly1305`), implemented over audited `@noble/*` primitives ([ADR 0001](docs/adr/0001-cryptographic-primitives-and-protocol.md)).
+- **Blind RAM-Only Relay (`apps/relay` — P3):** Routes sealed envelopes purely in memory (Redis with RDB/AOF disabled and TTL expiry), stores zero message bodies on disk, logs no application IPs, and keeps contacts strictly on the client.
+- **Directory Minimalism:** Stores only random 128-bit `inbox_id` routing IDs, domain-separated hashes of `receive_secret`, delivery/request token hashes, and public prekeys. No emails, phone numbers, names, or public user directory in v1.
+- **Memory-Only Client Default (`apps/web`, Tauri `apps/desktop`):** Wipes messages and session state on close/lock by default; opt-in local encrypted vault (`Argon2id` + `XChaCha20-Poly1305`). Two UI themes only: all-black (default) and off-white.
 
-Most social platforms store your passwords in plain text or basic hashes and degrade under heavy write contention. Orbit does neither.
-
-1. **Authentication & Sessions:** Password authentication backed by `bcryptjs` and database-tracked JWT sessions (pending keypair-identity migration on `strip/blind-relay`).
-2. **Signal-Grade Cryptography:** Private direct communications are encrypted on-device before hitting the network using **X3DH (Extended Triple Diffie-Hellman)** key agreement and the **Double Ratchet** algorithm with Perfect Forward Secrecy (PFS).
-3. **Multi-Core Clustered Concurrency:** Engineered across a native multi-core cluster with round-robin process scheduling (`cluster.SCHED_RR`) and in-memory session micro-caching.
-
-<br />
-
----
-
-<br />
-
-## 🌌 Platform Capabilities
-
-<br />
-
-| ✦ | Capability | Architectural Implementation |
-|:--|:--|:--|
-| 🔐 | **End-to-End Encryption** | X3DH handshake + Double Ratchet algorithm. Per-message ratchet keys with AES-256-GCM. |
-| 🛡️ | **Zero-Trust Security** | Hardware device binding, instant session revocation, CSRF double-submit cookies, HPP, and automated IP threat tarpitting. |
-| 🎨 | **6 Immersive Themes** | Amoled, Dark Cyberpunk, Pastel, Light, Gamer, Retro — with ambient audio crossfading. |
-
-<br />
+### Honest Trust Tier & Metadata Disclosure
+- **Browser Tier (`apps/web` — convenience tier):** Browser clients execute JavaScript served by the web origin. A compromised server could serve malicious JS to read in-page keys or plaintext.
+- **Native Tier (Tauri 2 — strong tier, planned P7):** Signed native binaries isolate long-term keys in OS keystores and do not depend on per-session web JS delivery.
+- **Metadata Visible to the Relay / Infrastructure:** Source IP transiently at the active TCP/WSS socket (never logged by Orbit app code, though hosting/network firewalls may observe ingress traffic), destination `inbox_id`, delivery/request token grouping, envelope byte bucket, and arrival timing. See [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) and [`docs/CLAIMS.md`](docs/CLAIMS.md).
 
 ---
 
-<br />
+## Repository Structure
 
-## ⚡ Distributed Systems & Performance Engineering
-
-<br />
-
+```text
+Orbit/
+├── legacy/backend-v1/            # Frozen v1 Express/Mongo reference (non-deployable)
+├── learning/legacy-client-crypto/# Archived WebCrypto P-256 client crypto (historical reference)
+├── packages/
+│   ├── core/                     # @orbit/core — protocol, codecs, ratchet (pure TS, zero I/O)
+│   ├── relay-protocol/           # @orbit/relay-protocol — shared binary wire types & framing
+│   └── client-sdk/               # @orbit/client-sdk — session/contact/storage/relay SDK
+├── apps/
+│   ├── relay/                    # @orbit/relay — blind RAM-only relay + minimal directory
+│   ├── cli/                      # @orbit/cli — scriptable E2E test & load-generator client
+│   └── web/                      # @orbit/web — browser UI ("#" bar interface)
+├── docs/                         # ARCHITECTURE, PROTOCOL, THREAT_MODEL, CLAIMS, GAPS, ADRs
+└── scripts/                      # Workspace supply-chain / license checks
 ```
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                       16-CORE NODE.JS CLUSTER ARCHITECTURE                  │
-├─────────────────────────────────────────────────────────────────────────────┤
-│                                                                             │
-│                 [Incoming HTTP / WebSocket Traffic on :5001]                │
-│                                      │                                      │
-│                                      ▼                                      │
-│               ┌──────────────────────────────────────────────┐              │
-│               │ Node.js Primary Cluster Master               │              │
-│               │ (cluster.SCHED_RR - Round-Robin Scheduling)  │              │
-│               └──────────────────────┬───────────────────────┘              │
-│                                      │                                      │
-│         ┌───────────┬───────────┬────┴──────┬───────────┬───────────┐       │
-│         ▼           ▼           ▼           ▼           ▼           ▼       │
-│    ┌─────────┐ ┌─────────┐ ┌─────────┐ ┌─────────┐ ┌─────────┐ ┌─────────┐  │
-│    │ Worker 1│ │ Worker 2│ │ Worker 3│ │ Worker 4│ │ Worker...│ │Worker 16│  │
-│    └────┬────┘ └────┬────┘ └────┬────┘ └────┬────┘ └────┬────┘ └────┬────┘  │
-│         │           │           │           │           │           │       │
-│         └───────────┴───────────┼───────────┴───────────┴───────────┘       │
-│                                 ▼                                           │
-│                ┌─────────────────────────────────┐                          │
-│                │ Shared Infrastructure Layer     │                          │
-│                │ ─────────────────────────────── │                          │
-│                │ • MongoDB Pool: 200 Connections │                          │
-│                │ • Redis Adapter: Pub/Sub Mesh   │                          │
-│                │ • Auth Cache: 30s Micro-TTL     │                          │
-│                │ • Redis Pipeline: 1 Round-Trip  │                          │
-│                └─────────────────────────────────┘                          │
-└─────────────────────────────────────────────────────────────────────────────┘
-```
-
-<br />
-
-### 1. Windows IOCP Hot-Core Elimination (`cluster.SCHED_RR`)
-On Windows systems, the default Node.js clustering policy (`SCHED_NONE`) relies on operating system socket handoffs, which frequently results in single-thread hot-core starvation (one core handling 98% of traffic while 15 cores sit idle). Orbit explicitly enforces `cluster.schedulingPolicy = cluster.SCHED_RR` in `src/cluster.js`, distributing incoming TCP handshakes evenly across all 16 cores.
-
-### 2. Mongoose Connection Pool Starvation Fix
-Default Mongoose drivers restrict `maxPoolSize` to 10 connections. Under 500 concurrent VUs, 490 requests blocked on the socket queue waiting for an open connection. We upgraded the database pool configuration in `src/lib/db.js`:
-```javascript
-maxPoolSize: 200,
-minPoolSize: 20,
-maxIdleTimeMS: 45000,
-```
-
-### 3. Redis Pipeline Batching ($N+1$ Query Elimination)
-Feed retrieval previously triggered per-post statistics lookups in an asynchronous loop. In `src/controllers/feed.controller.js`, post statistics and individual user vote statuses are bundled into a single batch Redis `pipeline()`, fetching up to 50 posts' metrics in **one network round-trip**.
-
-### 4. Zero-Trust In-Memory Micro-Caching
-Under high concurrency, re-verifying active user sessions and system configs against remote MongoDB Atlas on every HTTP request saturates database bandwidth. In `src/middleware/auth.middleware.js`, verified session states, user documents, and system configs are cached in local worker memory with a strict **30-second TTL**, reducing cloud WAN round-trips by over 90%.
-
-<br />
 
 ---
 
-<br />
-
-## 🔐 Security & Cryptography
-
-> Orbit treats security as a first-class engineering invariant — not a superficial layer.
-
-<br />
-
-### Cryptographic Pipeline
-
-```
-┌─────────────────────────────────────────────────────────────┐
-│                    ORBIT CRYPTO PIPELINE                    │
-├─────────────────────────────────────────────────────────────┤
-│  Key Agreement     →  X3DH (Extended Triple Diffie-Hellman) │
-│  Messaging         →  Double Ratchet Algorithm (KDF Chains) │
-│  Symmetric Cipher  →  AES-256-GCM (Authenticated Encryption)│
-│  Auth Hashing      →  Argon2id + Salt + Server Pepper       │
-│  Post-Quantum      →  ML-KEM-768 Hybrid Bundle (Experimental│
-│  Signatures        →  ECDSA Curve25519 per device           │
-└─────────────────────────────────────────────────────────────┘
-```
-
-<br />
-
-### Defense-in-Depth Protections
-- **Device-Bound Sessions:** JWT claims tie to an immutable `sessionId`. Terminating a session revokes access across all network channels instantly.
-- **CSRF Double-Submit Protection:** State-mutating endpoints enforce a cryptographically random token cross-verified against `httpOnly=false` headers.
-- **ReDoS Mitigation:** All user-supplied search parameters undergo regex character sanitization prior to index evaluation.
-- **Adaptive Threat Tarpitting:** Repeated authentication failures invoke progressive IP-level rate-limiting and tarpits.
-
-<br />
-
----
-
-<br />
-
-## 🏗️ High-Level System Architecture
-
-<br />
-
-```mermaid
-graph TD
-    Client["⬡ Future TS Client / CLI\n(packages/core · Blind-Relay Protocol)"]
-    Gateway["⬡ Clustered Gateway\n(Helmet · Rate-Limit · HPP)"]
-    Auth["⬡ Auth & Session Middleware\n(JWT · Zero-Trust)"]
-    Socket["⬡ Socket.IO Server\n(Redis Adapter)"]
-
-    Client -->|HTTP Authorization| Gateway
-    Client <-->|WebSocket bi-directional| Socket
-    Gateway --> Auth
-```
-
-<br />
-
-### Technology Stack
-
-#### Backend Infrastructure
-- **Runtime:** Node.js v22 (ESM) with native multi-core `cluster`
-- **Application Framework:** Express v5
-- **Primary Database:** MongoDB Atlas with Mongoose ODM (Pool Size: 200)
-- **In-Memory Store:** Redis 7 (Lua scripting, ZSET rankings, Pub/Sub adapter)
-- **Validation & Security:** Zod schemas, Helmet, bcryptjs, AES-256-GCM
-
-<br />
-
----
-
-<br />
-
-## 📡 API Reference
-
-### Core Authentication & Communication
-
-| Method | Route | Description |
-|:--|:--|:--|
-| `POST` | `/api/auth/signup` | Register an account (controlled by `ALLOW_SIGNUP`) |
-| `POST` | `/api/auth/login` | Authenticate and establish a session |
-| `POST` | `/api/message/send/:receiverId` | Dispatch an end-to-end encrypted direct message |
-| `DELETE` | `/api/devices/:deviceId` | Revoke a specific hardware session globally |
-| `GET` | `/health` | Live cluster health telemetry (Mongo, Redis, Sockets) |
-
-<br />
-
----
-
-<br />
-
-## 🛠️ Verification & Testing Playbook
-
-*(See [`docs/benchmark-results.md`](docs/benchmark-results.md) and [`docs/CLAIMS.md`](docs/CLAIMS.md).)*
-
-<br />
-
-### 1. Auth Crypto Multi-Core Load Script
-Fires concurrent logins across VUs using `tests/k6-auth-crypto.js`:
-```powershell
-# From backend directory:
-k6 run tests/k6-auth-crypto.js
-```
-
-<br />
-
-### 2. V8 Heap & Memory Footprint Verification
-Monitors active V8 heap and RSS per clustered worker:
-```powershell
-# From backend directory:
-node scripts/measure-heap.js
-```
-
-<br />
-
-### 3. Golden-Path DM Smoke Check
-Verifies signup -> login -> v3 DM send -> Socket.IO + HTTP receive against local MongoDB/Redis:
-```powershell
-# From backend directory:
-node scripts/smoke-dm.js
-```
-
-<br />
-
----
-
-<br />
-
-## 🚀 Getting Started Locally
-
-### Prerequisites
-- Node.js **18+** (v22 recommended)
-- MongoDB Atlas or local MongoDB instance
-- Redis Server (local or cloud instance)
-
-<br />
-
-### Quickstart
+## Local Verification Commands (P0)
 
 ```bash
-# 1. Clone repository
-git clone https://github.com/AagoshRajSri/Orbit.git
-cd Orbit
-
-# 2. Configure Backend
-cd backend
-npm install
-cp .env.example .env       # Provide MONGODB_URI, JWT_SECRET, ALLOW_SIGNUP ("true"|"false"), REDIS_URL
-
-# 3. Start Multi-Core Clustered Backend
-npm run cluster            # Spawns cluster across all CPU cores on :5001
+pnpm build          # Strict TypeScript build with project references (tsc -b)
+pnpm lint           # ESLint (strictTypeChecked, no explicit any, security rules)
+pnpm test           # Vitest suite
+pnpm check:licenses # Fails on GPL/AGPL/LGPL or unknown dependency licenses
+pnpm check:secrets  # Gitleaks scan on packages, apps, docs, scripts, and legacy
 ```
 
-- Backend API & Socket.IO Server: [http://localhost:5001](http://localhost:5001)
-- No standalone client is currently shipped on this branch (see [KNOWN_ISSUES.md](KNOWN_ISSUES.md)).
+Legacy reference checks (run from `legacy/backend-v1/`, requires local `127.0.0.1` MongoDB + Redis for full `smoke-dm.js`):
 
-<br />
+```bash
+cd legacy/backend-v1
+node --check src/index.js
+node scripts/test-env-config.js
+```
 
 ---
 
-<br />
+## License & Credits
 
-<div align="center">
-
-## 📄 License
-
-MIT License · © 2025-2026 Aagosh Raj Srivastava
-
-<br />
-
-```
-Built with mathematical rigor · Secured by design · Engineered to scale
-✦  O R B I T  ✦
-```
-
-*Every connection matters. Protect it accordingly.*
-
-</div>
+Licensed under **Apache-2.0** ([LICENSE](LICENSE), [NOTICE](NOTICE)). Orbit is written from original code following published cryptographic standards (Signal X3DH/PQXDH/Double Ratchet, NIST FIPS 203 ML-KEM, RFC 7748, RFC 8032, RFC 8439).
