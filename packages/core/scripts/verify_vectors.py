@@ -81,13 +81,17 @@ def x25519_dh(priv_bytes: bytes, pub_bytes: bytes) -> bytes:
     return priv.exchange(pub)
 
 
+def lp(label: bytes) -> bytes:
+    return bytes([len(label)]) + label
+
+
 def derive_identity(seed: bytes, seed_ver: int, suite_id: int, device_id: int, inbox_epoch: int):
     zero_salt = b"\x00" * 32
-    prefix = b"Orbit-Seed-v1" + struct.pack(">BH", seed_ver, suite_id)
-    ik_sig_seed = hkdf_sha256(seed, zero_salt, prefix + b"IK_sig" + struct.pack(">I", device_id), 32)
-    ik_dh_priv = hkdf_sha256(seed, zero_salt, prefix + b"IK_dh" + struct.pack(">I", device_id), 32)
-    inbox_id = hkdf_sha256(seed, zero_salt, prefix + b"inbox_id" + struct.pack(">I", inbox_epoch), 16)
-    recv_sec = hkdf_sha256(seed, zero_salt, prefix + b"receive_secret" + struct.pack(">I", inbox_epoch), 32)
+    prefix = lp(b"Orbit-Seed-v1") + struct.pack(">BH", seed_ver, suite_id)
+    ik_sig_seed = hkdf_sha256(seed, zero_salt, prefix + lp(b"IK_sig") + struct.pack(">I", device_id), 32)
+    ik_dh_priv = hkdf_sha256(seed, zero_salt, prefix + lp(b"IK_dh") + struct.pack(">I", device_id), 32)
+    inbox_id = hkdf_sha256(seed, zero_salt, prefix + lp(b"inbox_id") + struct.pack(">I", inbox_epoch), 16)
+    recv_sec = hkdf_sha256(seed, zero_salt, prefix + lp(b"receive_secret") + struct.pack(">I", inbox_epoch), 32)
 
     ik_sig_key = ed25519.Ed25519PrivateKey.from_private_bytes(ik_sig_seed)
     ik_sig_pub = ik_sig_key.public_key().public_bytes(
@@ -182,7 +186,7 @@ def main() -> None:
     assert expected_header.hex() == pq["headerBytesHex"]
 
     transcript_input = (
-        b"Orbit-PQXDH-Transcript-v1"
+        lp(b"Orbit-PQXDH-Transcript-v1")
         + struct.pack(">BH", proto_ver, suite_id)
         + alice0["ik_sig_pub"] + alice0["ik_dh_pub"] + struct.pack(">I", device_id)
         + bob0["ik_sig_pub"] + bob0["ik_dh_pub"] + struct.pack(">I", device_id)
@@ -198,7 +202,7 @@ def main() -> None:
     dh3 = x25519_dh(ek_a_priv, bytes.fromhex(b["spkPubHex"]))
     dh4 = x25519_dh(ek_a_priv, bytes.fromhex(b["opkPubHex"]))
     ikm = (b"\xff" * 32) + dh1 + dh2 + dh3 + dh4 + ss_kem
-    sk = hkdf_sha256(ikm, b"\x00" * 32, b"Orbit-PQXDH-v1" + struct.pack(">H", suite_id) + t_hash, 32)
+    sk = hkdf_sha256(ikm, b"\x00" * 32, lp(b"Orbit-PQXDH-v1") + struct.pack(">H", suite_id) + t_hash, 32)
     assert sk.hex() == pq["sessionKeyHex"]
 
     ad = (
@@ -216,7 +220,7 @@ def main() -> None:
     assert dhs_pub.hex() == rt["dhsAPubHex"]
 
     dh_step = x25519_dh(dhs_priv, bytes.fromhex(b["spkPubHex"]))
-    rk_out = hkdf_sha256(dh_step, sk, b"Orbit-DR-Root-v1" + struct.pack(">BH", proto_ver, suite_id), 64)
+    rk_out = hkdf_sha256(dh_step, sk, lp(b"Orbit-DR-Root-v1") + struct.pack(">BH", proto_ver, suite_id), 64)
     new_rk, cks = rk_out[:32], rk_out[32:]
     assert new_rk.hex() == rt["newRKHex"]
     assert cks.hex() == rt["cksHex"]

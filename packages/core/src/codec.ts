@@ -34,6 +34,30 @@ export function zeroize(...buffers: ReadonlyArray<Uint8Array | null | undefined>
   }
 }
 
+/** Length-prefixes an ASCII/UTF-8 protocol domain label with a 1-byte length prefix. */
+export function lengthPrefixLabel(label: string): Uint8Array {
+  const bytes = new TextEncoder().encode(label);
+  if (bytes.length > 0xff) {
+    throw new OrbitCryptoError("INVALID_LENGTH", "HKDF label exceeds 255 bytes");
+  }
+  const out = new Uint8Array(1 + bytes.length);
+  out[0] = bytes.length;
+  out.set(bytes, 1);
+  return out;
+}
+
+/** Lexicographical byte-array comparison returning -1, 0, or 1. */
+export function lexCompareBytes(a: Uint8Array, b: Uint8Array): number {
+  const minLen = Math.min(a.length, b.length);
+  for (let i = 0; i < minLen; i++) {
+    const av = a.at(i) ?? 0;
+    const bv = b.at(i) ?? 0;
+    if (av !== bv) return av < bv ? -1 : 1;
+  }
+  if (a.length === b.length) return 0;
+  return a.length < b.length ? -1 : 1;
+}
+
 export function assertExactLength(bytes: Uint8Array, expected: number, label: string): void {
   if (bytes.length !== expected) {
     throw new OrbitCryptoError(

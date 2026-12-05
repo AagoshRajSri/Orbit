@@ -4,6 +4,7 @@ import {
   verifyPrekeyBundle,
 } from "./bundles.js";
 import {
+  CLOCK_SKEW_TOLERANCE_MS,
   ED25519_KEY_BYTES,
   F32_DOMAIN_PREFIX,
   MAX_INIT_TAGS_PER_SPK,
@@ -15,7 +16,7 @@ import {
   X25519_KEY_BYTES,
   ZERO_SALT_32,
 } from "./constants.js";
-import { BinaryReader, BinaryWriter, bytesToHex, concatBytes, constantTimeEqual, zeroize } from "./codec.js";
+import { BinaryReader, BinaryWriter, bytesToHex, concatBytes, constantTimeEqual, lengthPrefixLabel, lexCompareBytes, zeroize } from "./codec.js";
 import { OrbitCryptoError } from "./errors.js";
 import { type LongTermIdentity, type PublicIdentityTuple } from "./identity.js";
 import {
@@ -28,8 +29,8 @@ import {
 } from "./primitives.js";
 
 const AD_PREFIX = UTF8_ENCODER.encode("Orbit-AD-v1");
-const TRANSCRIPT_PREFIX = UTF8_ENCODER.encode("Orbit-PQXDH-Transcript-v1");
-const PQXDH_INFO_PREFIX = UTF8_ENCODER.encode("Orbit-PQXDH-v1");
+const TRANSCRIPT_PREFIX = lengthPrefixLabel("Orbit-PQXDH-Transcript-v1");
+const PQXDH_INFO_PREFIX = lengthPrefixLabel("Orbit-PQXDH-v1");
 
 export interface PQXDHHeader {
   readonly protocolVersion: number;
@@ -338,10 +339,10 @@ export function pqxdhRespond(options: RespondOptions): PQXDHRespondResult {
   const initTag = computeInitialReplayTag(senderIdentityPub.ikDhPub, header.ekAPub, header.ctKem);
   replayCache.checkWritable(header.spkId, initTag);
 
-  // Lookup active or retained SPK
+  // Lookup active or retained SPK (active SPK has bounded CLOCK_SKEW_TOLERANCE_MS; retained SPK uses retainUntilMs)
   let spkPriv: Uint8Array;
   let spkPub: Uint8Array;
-  if (header.spkId === bundleSecrets.spkId && nowMs <= bundleSecrets.expiresAtMs + 7 * 24 * 60 * 60 * 1000) {
+  if (header.spkId === bundleSecrets.spkId && nowMs <= bundleSecrets.expiresAtMs + CLOCK_SKEW_TOLERANCE_MS) {
     spkPriv = bundleSecrets.spkPriv;
     spkPub = bundleSecrets.spkPub;
   } else if (
@@ -399,8 +400,32 @@ export function pqxdhRespond(options: RespondOptions): PQXDHRespondResult {
     ad,
     initTag,
     transcriptHash,
-    usedSpkPriv: spkPriv,
-    usedSpkPub: spkPub,
+    usedSpkPriv: spkPriv.slice(),
+    usedSpkPub: spkPub.slice(),
   };
+}
+
+export type GlareResolution = "keep_outbound" | "adopt_inbound";
+
+/**
+ * Deterministic glare (simultaneous initial handshake) tie-breaker (ORBIT_PROTOCOL.md §4.3).
+ * The peer with the lexicographically smaller IK_sig_pub wins as the canonical initiator.
+ */
+export function resolveHandshakeGlare(
+  localIkSigPub: Uint8Array,
+  remoteIkSigPub: Uint8Array
+): GlareResolution {
+  if (localIkSigPub.length !== ED25519_KEY_BYTES || remoteIkSigPub.length !== ED25519_KEY_BYTES) {
+    throw new OrbitCryptoError("INVALID_LENGTH", "IK_sig_pub must be 32 bytes for glare resolution");
+  }
+  const cmp = lexCompareBytes(localIkSigPub, remoteIkSigPub);
+  if (cmp === 0) {
+    throw new OrbitCryptoError("INVALID_STATE", "Glare tie-breaker requires distinct IK_sig_pub values");
+  }
+  return cmp < 0 ? "keep_outbound" : "adopt_inbound";
+}
+
+export function createSeenInitCache(options?: { readonly maxTagsPerSpk?: number }): PartitionedReplayCache {
+  return new PartitionedReplayCache(options);
 }
 

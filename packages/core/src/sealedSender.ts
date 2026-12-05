@@ -1,23 +1,32 @@
 import { type BundleSecrets } from "./bundles.js";
 import {
+  DEFAULT_DEVICE_ID,
   ED25519_KEY_BYTES,
   ED25519_SIG_BYTES,
   ENVELOPE_ID_BYTES,
   INBOX_ID_BYTES,
+  MAX_SEALED_OUTER_FRAME,
   POW_NONCE_BYTES,
   PROTOCOL_VERSION,
+  SEALED_OUTER_BUCKETS,
   SUITE_ID,
   SYMMETRIC_KEY_BYTES,
   TOKEN_BYTES,
-  UTF8_ENCODER,
   X25519_KEY_BYTES,
   XCHACHA_NONCE_BYTES,
   ZERO_SALT_32,
 } from "./constants.js";
-import { BinaryReader, BinaryWriter, assertExactLength, zeroize } from "./codec.js";
+import { BinaryReader, BinaryWriter, assertExactLength, constantTimeEqual, lengthPrefixLabel, zeroize } from "./codec.js";
 import { OrbitCryptoError } from "./errors.js";
-import { type LongTermIdentity } from "./identity.js";
-import { decodePQXDHHeader, encodePQXDHHeader, type PQXDHHeader } from "./pqxdh.js";
+import { type LongTermIdentity, type PublicIdentityTuple, verifyIdentityBinding } from "./identity.js";
+import {
+  type PartitionedReplayCache,
+  type PQXDHHeader,
+  decodePQXDHHeader,
+  encodePQXDHHeader,
+  pqxdhRespond,
+} from "./pqxdh.js";
+import { decodeRatchetPacket, initResponderRatchet, ratchetDecrypt, type RatchetState } from "./ratchet.js";
 import {
   aeadOpen,
   aeadSeal,
@@ -29,8 +38,8 @@ import {
   x25519SharedSecret,
 } from "./primitives.js";
 
-const SS_KDF_PREFIX = UTF8_ENCODER.encode("Orbit-SealedSender-v1");
-const SS_SIG_PREFIX = UTF8_ENCODER.encode("Orbit-SS-Sig-v1");
+const SS_KDF_PREFIX = lengthPrefixLabel("Orbit-SealedSender-v1");
+const SS_SIG_PREFIX = lengthPrefixLabel("Orbit-SS-Sig-v1");
 
 export type RelayTokenType = 0x01 | 0x02; // 0x01 = delivery token, 0x02 = request token
 
@@ -53,13 +62,12 @@ export interface SealEnvelopeOptions {
   readonly recipientEpkId: number;
   readonly recipientEpkPub: Uint8Array;
   readonly envelopeId: Uint8Array;
-  readonly tokenType?: RelayTokenType | undefined;
-  readonly token?: Uint8Array | undefined;
-  readonly powNonce?: Uint8Array | undefined;
+  readonly tokenType: RelayTokenType;
+  readonly token: Uint8Array;
+  readonly powNonce: Uint8Array;
   readonly isInit: boolean;
   readonly pqxdhHeader?: PQXDHHeader | undefined;
   readonly ratchetBytes: Uint8Array;
-  readonly nonce24?: Uint8Array | undefined;
 }
 
 export interface OpenedSealedEnvelope {
@@ -67,6 +75,7 @@ export interface OpenedSealedEnvelope {
   readonly senderIkSigPub: Uint8Array;
   readonly senderIkDhPub: Uint8Array;
   readonly senderDeviceId: number;
+  readonly senderIdBindingSig: Uint8Array;
   readonly isInit: boolean;
   readonly pqxdhHeader?: PQXDHHeader | undefined;
   readonly ratchetBytes: Uint8Array;
@@ -94,21 +103,74 @@ function deriveSealedKey(
   }
 }
 
-function buildSealedSigData(
-  destInboxId: Uint8Array,
-  envelopeId: Uint8Array,
-  epkId: number,
-  ekSsPub: Uint8Array,
-  ratchetBytes: Uint8Array
-): Uint8Array {
-  return new BinaryWriter()
+export function padSealedPlaintext(raw: Uint8Array): Uint8Array {
+  const needed = 4 + raw.length;
+  if (needed > MAX_SEALED_OUTER_FRAME) {
+    throw new OrbitCryptoError("INVALID_PADDING", `Sealed plaintext exceeds max outer frame (${String(needed)} > ${String(MAX_SEALED_OUTER_FRAME)})`);
+  }
+  let targetSize = 0;
+  for (const bucket of SEALED_OUTER_BUCKETS) {
+    if (needed <= bucket) {
+      targetSize = bucket;
+      break;
+    }
+  }
+  if (targetSize === 0) {
+    targetSize = Math.ceil(needed / 4096) * 4096;
+  }
+  const out = new Uint8Array(targetSize);
+  new DataView(out.buffer).setUint32(0, raw.length, false);
+  out.set(raw, 4);
+  return out;
+}
+
+export function unpadSealedPlaintext(padded: Uint8Array): Uint8Array {
+  if (padded.length < 4 || padded.length > MAX_SEALED_OUTER_FRAME) {
+    throw new OrbitCryptoError("INVALID_PADDING", "Invalid padded sealed plaintext length");
+  }
+  const len = new DataView(padded.buffer, padded.byteOffset, padded.byteLength).getUint32(0, false);
+  if (4 + len > padded.length) {
+    throw new OrbitCryptoError("INVALID_PADDING", "Truncated sealed plaintext frame");
+  }
+  for (let i = 4 + len; i < padded.length; i++) {
+    if (padded.at(i) !== 0) {
+      throw new OrbitCryptoError("INVALID_PADDING", "Non-zero outer sealed padding byte");
+    }
+  }
+  return padded.slice(4, 4 + len);
+}
+
+function buildSealedSigData(options: {
+  readonly destInboxId: Uint8Array;
+  readonly envelopeId: Uint8Array;
+  readonly epkId: number;
+  readonly ekSsPub: Uint8Array;
+  readonly senderInboxId: Uint8Array;
+  readonly senderIkSigPub: Uint8Array;
+  readonly senderIkDhPub: Uint8Array;
+  readonly senderDeviceId: number;
+  readonly senderIdBindingSig: Uint8Array;
+  readonly isInit: boolean;
+  readonly pqxdhHeaderBytes?: Uint8Array | undefined;
+  readonly ratchetBytes: Uint8Array;
+}): Uint8Array {
+  const w = new BinaryWriter()
     .writeFixed(SS_SIG_PREFIX)
-    .writeFixed(destInboxId, INBOX_ID_BYTES, "destInboxId")
-    .writeFixed(envelopeId, ENVELOPE_ID_BYTES, "envelopeId")
-    .writeU32(epkId)
-    .writeFixed(ekSsPub, X25519_KEY_BYTES, "ekSsPub")
-    .writeVarU32(ratchetBytes)
-    .toBytes();
+    .writeFixed(options.destInboxId, INBOX_ID_BYTES, "destInboxId")
+    .writeFixed(options.envelopeId, ENVELOPE_ID_BYTES, "envelopeId")
+    .writeU32(options.epkId)
+    .writeFixed(options.ekSsPub, X25519_KEY_BYTES, "ekSsPub")
+    .writeFixed(options.senderInboxId, INBOX_ID_BYTES, "senderInboxId")
+    .writeFixed(options.senderIkSigPub, ED25519_KEY_BYTES, "senderIkSigPub")
+    .writeFixed(options.senderIkDhPub, X25519_KEY_BYTES, "senderIkDhPub")
+    .writeU32(options.senderDeviceId)
+    .writeFixed(options.senderIdBindingSig, ED25519_SIG_BYTES, "senderIdBindingSig")
+    .writeU8(options.isInit ? 1 : 0);
+  if (options.isInit && options.pqxdhHeaderBytes) {
+    w.writeVarU16(options.pqxdhHeaderBytes);
+  }
+  w.writeVarU32(options.ratchetBytes);
+  return w.toBytes();
 }
 
 function buildSealedAAD(destInboxId: Uint8Array, epkId: number, ekSsPub: Uint8Array): Uint8Array {
@@ -129,9 +191,16 @@ export function sealEnvelope(options: SealEnvelopeOptions): SealedEnvelope {
   assertExactLength(options.envelopeId, ENVELOPE_ID_BYTES, "envelopeId");
   assertExactLength(options.recipientEpkPub, X25519_KEY_BYTES, "recipientEpkPub");
 
-  const tokenType: RelayTokenType = options.tokenType ?? 0x01;
-  const token = options.token ?? new Uint8Array(TOKEN_BYTES);
-  const powNonce = options.powNonce ?? new Uint8Array(POW_NONCE_BYTES);
+  const rawTokenType: number = options.tokenType;
+  if (rawTokenType !== 0x01 && rawTokenType !== 0x02) {
+    throw new OrbitCryptoError("INVALID_PAYLOAD", "Explicit relay tokenType (0x01 or 0x02) is required");
+  }
+  if (!(options.token instanceof Uint8Array) || !(options.powNonce instanceof Uint8Array)) {
+    throw new OrbitCryptoError("INVALID_PAYLOAD", "Explicit token and powNonce are required");
+  }
+  const tokenType: RelayTokenType = options.tokenType;
+  const token = options.token;
+  const powNonce = options.powNonce;
   assertExactLength(token, TOKEN_BYTES, "token");
   assertExactLength(powNonce, POW_NONCE_BYTES, "powNonce");
 
@@ -149,8 +218,22 @@ export function sealEnvelope(options: SealEnvelopeOptions): SealedEnvelope {
   );
   zeroize(ekSs.priv);
 
+  const pqxdhHeaderBytes = options.isInit && options.pqxdhHeader ? encodePQXDHHeader(options.pqxdhHeader) : undefined;
   const ssSig = ed25519Sign(
-    buildSealedSigData(options.recipientInboxId, options.envelopeId, options.recipientEpkId, ekSs.pub, options.ratchetBytes),
+    buildSealedSigData({
+      destInboxId: options.recipientInboxId,
+      envelopeId: options.envelopeId,
+      epkId: options.recipientEpkId,
+      ekSsPub: ekSs.pub,
+      senderInboxId: options.senderIdentity.inboxId,
+      senderIkSigPub: options.senderIdentity.ikSigPub,
+      senderIkDhPub: options.senderIdentity.ikDhPub,
+      senderDeviceId: options.senderIdentity.deviceId,
+      senderIdBindingSig: options.senderIdentity.idBindingSig,
+      isInit: options.isInit,
+      pqxdhHeaderBytes,
+      ratchetBytes: options.ratchetBytes,
+    }),
     options.senderIdentity.ikSigPriv
   );
 
@@ -159,18 +242,20 @@ export function sealEnvelope(options: SealEnvelopeOptions): SealedEnvelope {
     .writeFixed(options.senderIdentity.ikSigPub, ED25519_KEY_BYTES, "senderIkSigPub")
     .writeFixed(options.senderIdentity.ikDhPub, X25519_KEY_BYTES, "senderIkDhPub")
     .writeU32(options.senderIdentity.deviceId)
+    .writeFixed(options.senderIdentity.idBindingSig, ED25519_SIG_BYTES, "senderIdBindingSig")
     .writeFixed(ssSig, ED25519_SIG_BYTES, "ssSig")
     .writeU8(options.isInit ? 1 : 0);
 
-  if (options.isInit && options.pqxdhHeader) {
-    pw.writeVarU16(encodePQXDHHeader(options.pqxdhHeader));
+  if (pqxdhHeaderBytes) {
+    pw.writeVarU16(pqxdhHeaderBytes);
   }
   pw.writeVarU32(options.ratchetBytes);
 
-  const nonce = options.nonce24 ? options.nonce24.slice() : randomBytes(XCHACHA_NONCE_BYTES);
+  const paddedPlain = padSealedPlaintext(pw.toBytes());
+  const nonce = randomBytes(XCHACHA_NONCE_BYTES);
   const aad = buildSealedAAD(options.recipientInboxId, options.recipientEpkId, ekSs.pub);
-  const sealedCiphertext = aeadSeal(kSs, nonce, pw.toBytes(), aad);
-  zeroize(kSs);
+  const sealedCiphertext = aeadSeal(kSs, nonce, paddedPlain, aad);
+  zeroize(kSs, paddedPlain);
 
   return {
     protocolVersion: PROTOCOL_VERSION,
@@ -191,9 +276,10 @@ export function openSealedEnvelope(options: {
   readonly recipientInboxId: Uint8Array;
   readonly bundleSecrets: BundleSecrets;
   readonly envelope: SealedEnvelope;
+  readonly pinnedSender?: PublicIdentityTuple | undefined;
   readonly nowMs?: number | undefined;
 }): OpenedSealedEnvelope {
-  const { recipientInboxId, bundleSecrets, envelope } = options;
+  const { recipientInboxId, bundleSecrets, envelope, pinnedSender } = options;
   const nowMs = options.nowMs ?? Date.now();
   assertExactLength(recipientInboxId, INBOX_ID_BYTES, "recipientInboxId");
 
@@ -221,31 +307,61 @@ export function openSealedEnvelope(options: {
 
   const kSs = deriveSealedKey(epkPriv, envelope.ekSsPub, recipientInboxId, envelope.epkId, envelope.ekSsPub);
   const aad = buildSealedAAD(recipientInboxId, envelope.epkId, envelope.ekSsPub);
-  let plainBytes: Uint8Array;
-  try {
-    plainBytes = aeadOpen(kSs, envelope.nonce, envelope.sealedCiphertext, aad);
-  } finally {
-    zeroize(kSs);
-  }
+  const paddedPlain = aeadOpen(kSs, envelope.nonce, envelope.sealedCiphertext, aad);
+  zeroize(kSs);
+  const plainBytes = unpadSealedPlaintext(paddedPlain);
 
   const r = new BinaryReader(plainBytes);
   const senderInboxId = r.readFixed(INBOX_ID_BYTES);
   const senderIkSigPub = r.readFixed(ED25519_KEY_BYTES);
   const senderIkDhPub = r.readFixed(X25519_KEY_BYTES);
   const senderDeviceId = r.readU32();
+  const senderIdBindingSig = r.readFixed(ED25519_SIG_BYTES);
   const ssSig = r.readFixed(ED25519_SIG_BYTES);
   const isInitByte = r.readU8();
   if (isInitByte !== 0 && isInitByte !== 1) {
     throw new OrbitCryptoError("INVALID_PAYLOAD", "Malformed isInit flag in sealed plaintext");
   }
   const isInit = isInitByte === 1;
-  const pqxdhHeader = isInit ? decodePQXDHHeader(r.readVarU16(4096)) : undefined;
+  const pqxdhHeaderBytes = isInit ? r.readVarU16(4096) : undefined;
+  const pqxdhHeader = pqxdhHeaderBytes ? decodePQXDHHeader(pqxdhHeaderBytes) : undefined;
   const ratchetBytes = r.readVarU32(128 * 1024);
   r.assertEnd();
 
+  const senderTuple: PublicIdentityTuple = {
+    ikSigPub: senderIkSigPub,
+    ikDhPub: senderIkDhPub,
+    deviceId: senderDeviceId,
+  };
+  if (!verifyIdentityBinding(senderTuple, senderIdBindingSig)) {
+    throw new OrbitCryptoError("INVALID_SIGNATURE", "Sealed sender idBindingSig invalid");
+  }
+
+  if (pinnedSender) {
+    const matchesSig = constantTimeEqual(pinnedSender.ikSigPub, senderIkSigPub);
+    const matchesDh = constantTimeEqual(pinnedSender.ikDhPub, senderIkDhPub);
+    const matchesDev = pinnedSender.deviceId === senderDeviceId;
+    if (!matchesSig || !matchesDh || !matchesDev) {
+      throw new OrbitCryptoError("KEY_CHANGED", "Sealed sender identity does not match pinned contact");
+    }
+  }
+
   const sigValid = ed25519Verify(
     ssSig,
-    buildSealedSigData(recipientInboxId, envelope.envelopeId, envelope.epkId, envelope.ekSsPub, ratchetBytes),
+    buildSealedSigData({
+      destInboxId: recipientInboxId,
+      envelopeId: envelope.envelopeId,
+      epkId: envelope.epkId,
+      ekSsPub: envelope.ekSsPub,
+      senderInboxId,
+      senderIkSigPub,
+      senderIkDhPub,
+      senderDeviceId,
+      senderIdBindingSig,
+      isInit,
+      pqxdhHeaderBytes,
+      ratchetBytes,
+    }),
     senderIkSigPub
   );
   if (!sigValid) {
@@ -257,10 +373,106 @@ export function openSealedEnvelope(options: {
     senderIkSigPub,
     senderIkDhPub,
     senderDeviceId,
+    senderIdBindingSig,
     isInit,
     pqxdhHeader,
     ratchetBytes,
   };
+}
+
+export interface CompleteInitialHandshakeOptions {
+  readonly recipientIdentity: LongTermIdentity;
+  readonly bundleSecrets: BundleSecrets;
+  readonly envelope: SealedEnvelope;
+  readonly seenInitCache: PartitionedReplayCache;
+  readonly pinnedSender?: PublicIdentityTuple | undefined;
+  readonly nowMs?: number | undefined;
+}
+
+export interface CompletedInitialHandshake {
+  readonly state: RatchetState;
+  readonly plaintext: Uint8Array;
+  readonly opened: OpenedSealedEnvelope;
+  readonly peerVerificationStatus: "pinned_verified" | "unverified_tofu";
+}
+
+/**
+ * Atomic responder completion (P2b #6):
+ * 1. Open sealed box + verify idBindingSig + ssSig + receiver KEY_CHANGED pinning.
+ * 2. Derive PQXDH session key (returning key copies) and verify initial Double Ratchet AEAD.
+ * 3. ONLY AFTER AEAD succeeds: commit initTag to seenInitCache & delete consumed one-time prekeys.
+ */
+export function completeInitialHandshake(
+  options: CompleteInitialHandshakeOptions
+): CompletedInitialHandshake {
+  const nowMs = options.nowMs ?? Date.now();
+  const opened = openSealedEnvelope({
+    recipientInboxId: options.recipientIdentity.inboxId,
+    bundleSecrets: options.bundleSecrets,
+    envelope: options.envelope,
+    pinnedSender: options.pinnedSender,
+    nowMs,
+  });
+
+  if (!opened.isInit || !opened.pqxdhHeader) {
+    throw new OrbitCryptoError("INVALID_PAYLOAD", "Expected initial handshake envelope");
+  }
+
+  const senderTuple: PublicIdentityTuple = {
+    ikSigPub: opened.senderIkSigPub,
+    ikDhPub: opened.senderIkDhPub,
+    deviceId: opened.senderDeviceId || DEFAULT_DEVICE_ID,
+  };
+
+  const resp = pqxdhRespond({
+    recipientIdentity: options.recipientIdentity,
+    bundleSecrets: options.bundleSecrets,
+    senderIdentityPub: senderTuple,
+    header: opened.pqxdhHeader,
+    replayCache: options.seenInitCache,
+    nowMs,
+  });
+
+  let initialState: RatchetState | null = null;
+  try {
+    initialState = initResponderRatchet(
+      resp.sessionKey,
+      resp.ad,
+      resp.usedSpkPriv,
+      resp.usedSpkPub
+    );
+    const packet = decodeRatchetPacket(opened.ratchetBytes);
+    const decrypted = ratchetDecrypt(initialState, packet, { nowMs });
+
+    // AEAD succeeded — NOW commit replay tag & consume one-time prekeys atomically
+    options.seenInitCache.commit(opened.pqxdhHeader.spkId, resp.initTag);
+    if (opened.pqxdhHeader.hasOpk && opened.pqxdhHeader.opkId !== undefined) {
+      const consumedOpk = options.bundleSecrets.opks.get(opened.pqxdhHeader.opkId);
+      if (consumedOpk) {
+        zeroize(consumedOpk.priv);
+        options.bundleSecrets.opks.delete(opened.pqxdhHeader.opkId);
+      }
+    }
+    if (opened.pqxdhHeader.pqIsOneTime) {
+      const consumedPq = options.bundleSecrets.pqOts.get(opened.pqxdhHeader.pqKeyId);
+      if (consumedPq) {
+        zeroize(consumedPq.priv);
+        options.bundleSecrets.pqOts.delete(opened.pqxdhHeader.pqKeyId);
+      }
+    }
+
+    return {
+      state: decrypted.state,
+      plaintext: decrypted.plaintext,
+      opened,
+      peerVerificationStatus: options.pinnedSender ? "pinned_verified" : "unverified_tofu",
+    };
+  } finally {
+    zeroize(resp.sessionKey, resp.usedSpkPriv);
+    if (initialState) {
+      zeroize(initialState.DHsPriv, initialState.RK);
+    }
+  }
 }
 
 export function encodeSealedEnvelope(env: SealedEnvelope): Uint8Array {

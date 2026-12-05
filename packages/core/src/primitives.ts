@@ -51,6 +51,12 @@ export function x25519FromSeed(seed32: Uint8Array): X25519KeyPair {
   return { priv: kp.secretKey.slice(), pub: kp.publicKey.slice() };
 }
 
+/** Derives the canonical X25519 public key from a 32-byte private key. */
+export function x25519PublicFromPrivate(priv: Uint8Array): Uint8Array {
+  assertExactLength(priv, X25519_KEY_BYTES, "x25519 private key");
+  return x25519.getPublicKey(priv).slice();
+}
+
 export function ed25519FromSeed(seed32: Uint8Array): Ed25519KeyPair {
   assertExactLength(seed32, ED25519_KEY_BYTES, "ed25519 seed");
   const kp = ed25519.keygen(seed32.slice());

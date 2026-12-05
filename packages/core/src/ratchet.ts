@@ -10,7 +10,7 @@ import {
   X25519_KEY_BYTES,
   XCHACHA_NONCE_BYTES,
 } from "./constants.js";
-import { BinaryReader, BinaryWriter, assertExactLength, bytesToHex, constantTimeEqual, hexToBytes, zeroize } from "./codec.js";
+import { BinaryReader, BinaryWriter, assertExactLength, bytesToHex, constantTimeEqual, hexToBytes, lengthPrefixLabel, zeroize } from "./codec.js";
 import { OrbitCryptoError } from "./errors.js";
 import {
   aeadOpen,
@@ -19,11 +19,12 @@ import {
   hkdfSha256,
   hmacSha256,
   randomBytes,
+  x25519PublicFromPrivate,
   x25519SharedSecret,
 } from "./primitives.js";
 
 const INFO_ROOT = new BinaryWriter()
-  .writeFixed(UTF8_ENCODER.encode("Orbit-DR-Root-v1"))
+  .writeFixed(lengthPrefixLabel("Orbit-DR-Root-v1"))
   .writeU8(PROTOCOL_VERSION)
   .writeU16(SUITE_ID)
   .toBytes();
@@ -69,6 +70,7 @@ export interface RatchetState {
   readonly Nr: number;
   readonly PN: number;
   readonly skippedKeys: Map<string, SkippedKeyEntry>;
+  readonly needsResync?: boolean | undefined;
 }
 
 export function kdfRK(rk: Uint8Array, dhOut: Uint8Array): { readonly newRK: Uint8Array; readonly ck: Uint8Array } {
@@ -207,9 +209,8 @@ export function initResponderRatchet(
 
 export function ratchetEncrypt(
   state: RatchetState,
-  plaintext: Uint8Array,
-  options: { readonly nonce24?: Uint8Array | undefined } = {}
-): { readonly packet: RatchetPacket; readonly state: RatchetState } {
+  plaintext: Uint8Array
+): { readonly packet: RatchetPacket; readonly packetBytes: Uint8Array; readonly state: RatchetState } {
   if (!state.CKs) {
     throw new OrbitCryptoError("NO_SENDING_CHAIN", "Ratchet has no active sending chain");
   }
@@ -231,19 +232,67 @@ export function ratchetEncrypt(
   };
   next.Ns += 1;
 
-  const nonce = options.nonce24 ? options.nonce24.slice() : randomBytes(XCHACHA_NONCE_BYTES);
+  const nonce = randomBytes(XCHACHA_NONCE_BYTES);
   const aad = buildRatchetAAD(next.ad, header);
   const ciphertext = aeadSeal(mk, nonce, plaintext, aad);
   zeroize(mk);
 
+  const packet: RatchetPacket = { header, nonce, ciphertext };
   return {
-    packet: { header, nonce, ciphertext },
+    packet,
+    packetBytes: encodeRatchetPacket(packet),
     state: {
       protocolVersion: state.protocolVersion,
       suiteId: state.suiteId,
+      needsResync: state.needsResync,
       ...next,
     },
   };
+}
+
+/**
+ * Non-destructively marks a session as needing resynchronization (e.g., after SESSION_BREAK)
+ * while keeping all existing ratchet keys intact until an authenticated new session replaces it.
+ */
+export function markSessionNeedsResync(state: RatchetState): RatchetState {
+  const cloned = cloneState(state);
+  return {
+    protocolVersion: state.protocolVersion,
+    suiteId: state.suiteId,
+    needsResync: true,
+    ...cloned,
+  };
+}
+
+/** Zeroizes all sensitive key material inside a RatchetState. */
+export function zeroizeRatchetState(state: RatchetState): void {
+  zeroize(state.DHsPriv, state.RK, state.CKs, state.CKr);
+  for (const entry of state.skippedKeys.values()) {
+    zeroize(entry.mk);
+  }
+  state.skippedKeys.clear();
+}
+
+/**
+ * Transactional state lifecycle (persist -> zeroizeOld):
+ * 1. Persist `newState` first.
+ * 2. If persistence fails/crashes, zeroize `newState` and leave `oldState` intact.
+ * 3. Zeroize `oldState` ONLY after persistence succeeds.
+ */
+export function commitRatchetTransition<T>(
+  oldState: RatchetState,
+  newState: RatchetState,
+  persistFn: (next: RatchetState) => T
+): T {
+  let result: T;
+  try {
+    result = persistFn(newState);
+  } catch (err) {
+    zeroizeRatchetState(newState);
+    throw err;
+  }
+  zeroizeRatchetState(oldState);
+  return result;
 }
 
 /**
@@ -424,6 +473,7 @@ export function encodeRatchetState(state: RatchetState): Uint8Array {
     w.writeU8(0);
   }
 
+  w.writeU8(state.needsResync ? 1 : 0);
   w.writeU32(state.skippedKeys.size);
   for (const [k, entry] of state.skippedKeys.entries()) {
     const [dhHex, nStr] = k.split(":");
@@ -473,6 +523,16 @@ export function decodeRatchetState(bytes: Uint8Array): RatchetState {
   if (hasCKr !== 0 && hasCKr !== 1) throw new OrbitCryptoError("INVALID_STATE", "Bad CKr flag");
   const CKr = hasCKr === 1 ? r.readFixed(SYMMETRIC_KEY_BYTES) : null;
 
+  const needsResyncByte = r.readU8();
+  if (needsResyncByte !== 0 && needsResyncByte !== 1) {
+    throw new OrbitCryptoError("INVALID_STATE", "Bad needsResync flag");
+  }
+  const needsResync = needsResyncByte === 1;
+
+  if (!constantTimeEqual(x25519PublicFromPrivate(DHsPriv), DHsPub)) {
+    throw new OrbitCryptoError("INVALID_STATE", "DHsPub does not match derived DHsPriv public key");
+  }
+
   const skipCount = r.readU32();
   if (skipCount > MAX_SKIPPED_GLOBAL) {
     throw new OrbitCryptoError("INVALID_STATE", "Serialized skipped key count exceeds cap");
@@ -502,6 +562,7 @@ export function decodeRatchetState(bytes: Uint8Array): RatchetState {
     Nr,
     PN,
     skippedKeys,
+    needsResync,
   };
 }
 

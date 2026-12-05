@@ -39,6 +39,8 @@ export const SAFETY_NUMBER_ROUNDS = 5200;
 
 export const MAX_PLAINTEXT_FRAME = 65_536;
 export const PADDING_BUCKETS = [256, 512, 1024, 2048, 4096] as const;
+export const SEALED_OUTER_BUCKETS = [2048, 4096, 8192] as const;
+export const MAX_SEALED_OUTER_FRAME = 69_632;
 
 export const F32_DOMAIN_PREFIX = new Uint8Array(32).fill(0xff);
 export const ZERO_SALT_32 = new Uint8Array(32);

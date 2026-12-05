@@ -1,7 +1,7 @@
 # Orbit Wire & Cryptographic Protocol Specification (`ORBIT_PROTOCOL.md`)
 
 - **Version:** `0x01` (`ORBIT_PROTO_V1`)
-- **Status:** **P1 REVISED FOR P2 IMPLEMENTATION** (incorporating owner decisions at P1 Gate)
+- **Status:** **P2b HARDENED** (incorporating P2b security hardening, state lifecycle, glare, outer padding, and spec-code reconciliation)
 - **Cryptographic Suite (`suite_id = 0x0001`):** `X25519 + ML-KEM-768 + Ed25519 + HKDF-SHA-256 + XChaCha20-Poly1305` ([ADR 0001](../adr/0001-cryptographic-primitives-and-protocol.md), [ADR 0002](../adr/0002-no-header-encryption-rely-on-sealed-sender.md))
 - **Reference Specifications:** Signal X3DH, Signal PQXDH, Signal Double Ratchet, NIST FIPS 203 (`ML-KEM-768`), BIP-39 (24-word 256-bit mnemonic), RFC 7748, RFC 8032, RFC 5869, RFC 8439 / `draft-irtf-cfrg-xchacha`.
 
@@ -36,12 +36,14 @@ Each active identity holds:
 ### 2.2 Locked Seed Derivation Specification (Option A + C1)
 Per owner decision, **zero server backup exists in v1**. A user's long-term identity derives deterministically from a **256-bit CSPRNG `master_seed`** encoded once at onboarding as a **24-word BIP-39 recovery phrase** (no extra passphrase in v1; `seed_version = 0x01`):
 - Onboarding UX **MUST** require the user to verify and re-enter **3 randomly selected words** from the 24-word phrase before activating the account.
-- Let `info_prefix = "Orbit-Seed-v1" || seed_version (1B) || suite_id (2B)`:
-  - `IK_sig_seed (32 B)` = `HKDF-SHA-256(salt = 0x00^32, ikm = master_seed, info = info_prefix || "IK_sig" || device_id (4B))` -> standard Ed25519 seed keygen.
-  - `IK_dh_priv (32 B)` = `HKDF-SHA-256(salt = 0x00^32, ikm = master_seed, info = info_prefix || "IK_dh" || device_id (4B))` -> standard X25519 clamping/keypair.
+- Let `lp(s) = u8(len(s)) || s` be the length-prefixed ASCII label helper (all HKDF `info` strings in v1 MUST length-prefix string labels to prevent domain-separation ambiguity).
+- Let `info_prefix = lp("Orbit-Seed-v1") || seed_version (1B) || suite_id (2B)`:
+  - `IK_sig_seed (32 B)` = `HKDF-SHA-256(salt = 0x00^32, ikm = master_seed, info = info_prefix || lp("IK_sig") || device_id (4B))` -> standard Ed25519 seed keygen.
+  - `IK_dh_priv (32 B)` = `HKDF-SHA-256(salt = 0x00^32, ikm = master_seed, info = info_prefix || lp("IK_dh") || device_id (4B))` -> standard X25519 clamping/keypair.
   - Let `inbox_epoch: u32` (default `0`, incremented by client whenever the user rotates their routing inbox without discarding their identity/Safety Number):
-    - `inbox_id (16 B)` = first `16` bytes of `HKDF-SHA-256(salt = 0x00^32, ikm = master_seed, info = info_prefix || "inbox_id" || inbox_epoch (4B))`.
-    - `receive_secret (32 B)` = `HKDF-SHA-256(salt = 0x00^32, ikm = master_seed, info = info_prefix || "receive_secret" || inbox_epoch (4B))`.
+    - `inbox_id (16 B)` = first `16` bytes of `HKDF-SHA-256(salt = 0x00^32, ikm = master_seed, info = info_prefix || lp("inbox_id") || inbox_epoch (4B))`.
+    - `receive_secret (32 B)` = `HKDF-SHA-256(salt = 0x00^32, ikm = master_seed, info = info_prefix || lp("receive_secret") || inbox_epoch (4B))`.
+- **Uniform index sampling:** Recovery word verification indices (`3` distinct indices in `[0, 24)`) MUST use rejection sampling (`byte < 240`, `byte % 24`) to avoid modulo bias.
 
 > [!IMPORTANT]
 > **Strict Key-Derivation Separation Invariant (Forward Secrecy):**
@@ -108,30 +110,39 @@ Signed as `bundle_sig = Ed25519.Sign(IK_sig_priv, BundleAuthBytes)`. Uploaded on
    - Reject all-zero X25519 outputs.
    - `F_32 = 0xFF^32`; `IKM = F_32 || DH1 || DH2 || DH3 || (has_opk ? DH4 : empty) || ss_kem`.
 4. **Transcript Hash, Root Key & Bound `AD`:**
-   - `H_t = SHA-256("Orbit-PQXDH-Transcript-v1" || protocol_version || suite_id || IK_A_sig || IK_A_dh || device_id_A || IK_B_sig || IK_B_dh || device_id_B || spk_id || epk_id || pq_key_id || opk_flag || [opk_id] || EK_A_pub || ct_kem)`.
-   - `SK (32 B) = HKDF-SHA-256(salt = 0x00^32, ikm = IKM, info = "Orbit-PQXDH-v1" || suite_id || H_t)`.
+   - `H_t = SHA-256(lp("Orbit-PQXDH-Transcript-v1") || protocol_version || suite_id || IK_A_sig || IK_A_dh || device_id_A || IK_B_sig || IK_B_dh || device_id_B || spk_id || pq_onetime_flag || pq_key_id || opk_flag || [opk_id] || EK_A_pub || ct_kem)` (note: `epk_id` belongs to the outer Sealed Sender envelope, not PQXDH key agreement).
+   - `SK (32 B) = HKDF-SHA-256(salt = 0x00^32, ikm = IKM, info = lp("Orbit-PQXDH-v1") || suite_id || H_t)`.
    - Zero temporary secret buffers (`DH*`, `ss_kem`, `IKM`, `EK_A_priv`).
    - `AD = "Orbit-AD-v1" || protocol_version || suite_id || IK_A_sig || IK_A_dh || device_id_A || IK_B_sig || IK_B_dh || device_id_B`.
 
-### 4.2 Responder (Bob), Partitioned `seen_init_cache` & Reset Rules
+### 4.2 Responder (Bob), Atomic Completion, Active-SPK Window & `seen_init_cache`
 1. **Initial Header:** `PQXDHHeader = protocol_version || suite_id || spk_id || opk_flag || [opk_id] || pq_onetime_flag || pq_key_id || EK_A_pub (32 B) || ct_kem (1088 B)`.
-2. **`seen_init_cache` (Partitioned by `spk_id`, Reject-When-Full):**
+2. **Active-SPK Acceptance Window:** Responder accepts `spk_id` matching the current active `SPK` while `now_ms <= spk_expires_at_ms + 5 min` (bounded clock-skew tolerance), OR matching the retained previous `SPK` within its `7d` grace window after rotation (`now_ms <= prev_spk_retired_at_ms + 7d`). `pqxdhRespond` MUST return fresh copies (`slice()`) of `usedSpkPriv` / `usedSpkPub`, never references to stored `bundleSecrets`.
+3. **`seen_init_cache` (Partitioned by `spk_id`, Reject-When-Full):**
    - Replay tag `init_tag (32 B) = SHA-256(IK_A_dh || EK_A_pub || ct_kem)`.
    - `seen_init_cache` is **partitioned strictly by `spk_id`** (`Map<spk_id, Set<init_tag>>`), holding active `SPK` + previous retained `SPK` partitions.
    - **Expiry:** When an expired `SPK` is dropped (end of 7d grace window), **its entire partition is dropped immediately**.
    - **Cap & Overflow Rule (No FIFO Eviction):** Each `spk_id` partition enforces a hard cap `MAX_INIT_TAGS_PER_SPK = 25,000`. **When a partition is full, new `init_tag` entries MUST BE REJECTED (`INIT_CACHE_FULL`) instead of evicting older entries**, preventing replay attacks via cache-flooding!
-   - An accepted `init_tag` is committed (alongside deleting one-time `OPK`/`PQ_PK_ot` private keys) **only after** the enclosed initial Double Ratchet AEAD verifies.
-3. **Contact Pinning & Reset:**
-   - Unpinned caller (Requests mode): mark unverified TOFU.
-   - Pinned contact with mismatched `IK_sig` or `IK_dh`: **HARD BLOCK (`KEY_CHANGED`)** until explicit safety-number verification.
-   - Pinned contact with identical `IK_sig`/`IK_dh`, non-replayed `init_tag`, valid AEAD: commit re-key and emit visible `"session_reset"`.
+4. **Atomic Responder Completion & Receiver Identity Pinning (`KEY_CHANGED`):**
+   - Responder MUST expose and use a single atomic completion sequence:
+     1. Verify `id_binding_sig` carried inside the Sealed Sender init plaintext (`sender_IK_sig`, `sender_IK_dh`, `sender_device_id`).
+     2. Check receiver-side contact pinning: if `sender_IK_sig` / `sender_IK_dh` is pinned and mismatches, **HARD BLOCK (`KEY_CHANGED`)** before mutating any state or replay cache; if unpinned (Requests mode), mark unverified TOFU.
+     3. Check `seen_init_cache` (reject replay / full cache).
+     4. Derive `SK`, `AD`, `init_tag` via `pqxdhRespond` (using key copies) and initialize responder Double Ratchet + decrypt initial packet AEAD.
+     5. **ONLY AFTER AEAD verification succeeds:** commit `init_tag` into `seen_init_cache`, delete consumed one-time `OPK` / `PQ_PK_ot` private keys, persist the new session, and return `{ session, plaintext, peerVerificationStatus }`. If any step fails, zeroize derived secrets and leave `seen_init_cache`, one-time prekeys, and any existing session **completely untouched**.
+
+### 4.3 Glare (Simultaneous Initial Handshake) Rule
+If Alice and Bob simultaneously send `is_init = true` handshakes to each other before either completes:
+- Compare canonical `IK_sig_pub` bytes lexicographically (`lexCompare(IK_A_sig_pub, IK_B_sig_pub)`).
+- **The peer with the lexicographically smaller `IK_sig_pub` is the canonical initiator.**
+- The peer with the larger `IK_sig_pub` adopts the incoming authenticated initial session from the smaller `IK_sig_pub` peer as the active session (discarding its own unacknowledged outbound init session once persisted), while the smaller `IK_sig_pub` peer keeps its outbound init session and marks/ignores the concurrent inbound init from the larger `IK_sig_pub` peer as superseded (after verifying AEAD & committing `init_tag` to `seen_init_cache` so the one-time prekey/tag cannot be replayed).
 
 ---
 
 ## 5. Double Ratchet (`XChaCha20-Poly1305`) & Session-Break Recovery
 
 1. **KDFs:**
-   - `KDF_RK(rk, dh_out)` -> `HKDF-SHA-256(salt = rk, ikm = dh_out, info = "Orbit-DR-Root-v1" || protocol_version || suite_id)` (`64 B` split `[0..32]` / `[32..64]`).
+   - `KDF_RK(rk, dh_out)` -> `HKDF-SHA-256(salt = rk, ikm = dh_out, info = lp("Orbit-DR-Root-v1") || protocol_version || suite_id)` (`64 B` split `[0..32]` / `[32..64]`).
    - `KDF_CK(ck)` -> `new_ck = HMAC-SHA-256(ck, 0x01 || "Orbit-DR-Chain-v1")`, `mk = HMAC-SHA-256(ck, 0x02 || "Orbit-DR-Msg-v1")`.
 2. **AEAD & Header:**
    - `Header = dh_pub (32 B) || pn (u32) || n (u32)` (`40 B`). Random `24 B` nonce per message.
@@ -141,11 +152,17 @@ Signed as `bundle_sig = Ed25519.Sign(IK_sig_priv, BundleAuthBytes)`. Uploaded on
    - **Initial `pn > 0` guard:** If `state.DHr === null || state.CKr === null` (no receiving chain exists yet), reject `pn > 0` cleanly rather than invoking `KDF_CK(null)`.
    - **Stale Counter Rejection:** If `dh_pub == state.DHr` and `n < state.Nr` and `(dh_pub, n)` is absent from `MKSKIPPED` -> reject explicitly (`STALE_OR_REPLAYED_COUNTER`).
    - **Skipped Key Bounds:** `MAX_SKIP_PER_CALL = 100`, `MAX_SKIPPED_GLOBAL = 1,000` (deterministic oldest-inserted eviction), `SKIPPED_KEY_TTL_MS = 7d`.
-   - **Gap Exceeding Skip Limits -> Explicit `SESSION_BREAK` + Auto Re-Handshake:**
-     If an incoming message's gap `n - Nr > MAX_SKIP_PER_CALL (100)` or `pn - Nr > MAX_SKIP_PER_CALL` (e.g., >100 prior messages were dropped by queue `72h` TTL expiry or `1,000`-msg/`16 MiB` overflow):
-     - **NEVER fail silently or leave the session stuck.**
-     - Signal explicit **`SESSION_BREAK`** error/event containing context metadata, emit a visible system message in conversation (*"Some earlier messages could not be recovered (exceeded skip window or expired on relay). Re-establishing encrypted session..."*), reset the stale ratchet session state under the pinned identity, and **automatically initiate a fresh PQXDH re-handshake** (re-encrypting the current/pending peer notice or requesting re-sync cleanly without silent data loss).
-   - **Canonical Binary State Serialization:** Versioned magic (`"ORBS" || u8 version`), length-prefixed encoding, strict parser checks, best-effort `.fill(0)` key scrubbing.
+   - **Gap Exceeding Skip Limits -> Explicit `SESSION_BREAK` + `needsResync` (Never Destroy Healthy State on Unauthenticated Input):**
+     If an incoming message's gap `n - Nr > MAX_SKIP_PER_CALL (100)` or `pn - Nr > MAX_SKIP_PER_CALL`:
+     - **An unauthenticated counter gap MUST NEVER destroy or overwrite the active ratchet session!** (Protects against forged-header DoS).
+     - Keep all existing ratchet keys (`RK`, `DHs`, `DHr`, `CKs`, `CKr`, `MKSKIPPED`) intact; set **`needsResync = true`** on the session metadata and throw/emit **`SESSION_BREAK`** containing context metadata (`expectedNr`, `receivedN`, `receivedPn`).
+     - UI surfaces a visible system notice (*"Some earlier messages could not be recovered (exceeded skip window or expired on relay). Re-establishing encrypted session..."*) and initiates a fresh PQXDH re-handshake; the old session is replaced **only** once an authenticated new PQXDH session completes AEAD verification.
+   - **Transactional State Lifecycle Contract (`persist -> send -> zeroizeOld`, required for `@orbit/client-sdk`):**
+     1. Compute `nextState` via copy-on-encrypt / copy-on-decrypt without mutating `currentState`.
+     2. **Persist `nextState`** to durable encrypted storage **before** transmitting the wire packet (for send) or returning decrypted plaintext (for receive). If persistence throws or the process crashes before persistence commits, `currentState` remains intact and `nextState` is zeroized/discarded.
+     3. **Zeroize** superseded secret buffers in `currentState` **only after** `persist(nextState)` succeeds.
+   - **Caller Nonce & State Validation:** Public `ratchetEncrypt` / `sealEnvelope` APIs MUST NOT accept caller-supplied nonces (CSPRNG only; deterministic test RNG lives in `@orbit/core/testing`). `decodeRatchetState` MUST verify `X25519.getPublicKey(DHsPriv) == DHsPub` and reject mismatches.
+   - **Canonical Binary State Serialization:** Versioned magic (`"ORBS" || u8 version`), length-prefixed encoding, `needs_resync (u8)` flag, strict parser checks, best-effort `.fill(0)` key scrubbing.
 
 ---
 
@@ -159,14 +176,19 @@ Signed as `bundle_sig = Ed25519.Sign(IK_sig_priv, BundleAuthBytes)`. Uploaded on
 
 ## 7. Sealed Sender (Encrypted to Rotating `EPK_env` — ADR 0002 Revised)
 
-- **Relay-Visible `SEND` Shell:**
-  `envelope_id (16 B) || dest_inbox_id (16 B) || token_type (u8) || token (32 B) || pow_nonce (8 B) || crypto_version (u8 = 0x01) || epk_id (u32, 4 B) || sealed_box_bytes`
-- **Inner Sealed Box Construction:**
+- **Relay-Visible `SEND` Shell (Canonical Wire Order):**
+  `protocol_version (u8 = 0x01) || envelope_id (16 B) || dest_inbox_id (16 B) || token_type (u8) || token (32 B) || pow_nonce (8 B) || epk_id (u32, 4 B) || sealed_box_bytes`
+  (`token_type`, `token`, and `pow_nonce` MUST be explicitly provided by callers; no silent zero defaults in `sealEnvelope`).
+- **Inner Sealed Box Construction & Outer Bucket Padding:**
   1. Generate CSPRNG single-use `EK_ss` (`X25519`, `32 B`).
-  2. Derive `k_ss = HKDF-SHA-256(salt=0^32, ikm=X25519(EK_ss_priv, EPK_env_B_pub), info="Orbit-SealedSender-v1" || suite_id || dest_inbox_id || epk_id (4 B) || EK_ss_pub)` using recipient's **rotating `EPK_env`**, NOT long-term `IK_B_dh`.
-  3. Sign inner binding: `ss_sig = Ed25519.Sign(IK_A_sig_priv, "Orbit-SS-Sig-v1" || dest_inbox_id || envelope_id || epk_id || EK_ss_pub || inner_ratchet_packet)`.
-  4. Encrypt `SealedPlaintext = sender_inbox_id (16 B) || sender_IK_sig (32 B) || sender_IK_dh (32 B) || sender_device_id (4 B) || ss_sig (64 B) || is_init (u8) || [PQXDHHeader] || inner_ratchet_packet` with `XChaCha20-Poly1305` (`24 B` CSPRNG nonce, `AAD = crypto_version || dest_inbox_id || epk_id || EK_ss_pub`).
-  5. Wire `sealed_box_bytes = EK_ss_pub (32 B) || nonce (24 B) || sealed_ciphertext`.
+  2. Derive `k_ss = HKDF-SHA-256(salt=0^32, ikm=X25519(EK_ss_priv, EPK_env_B_pub), info=lp("Orbit-SealedSender-v1") || suite_id || dest_inbox_id || epk_id (4 B) || EK_ss_pub)` using recipient's **rotating `EPK_env`**, NOT long-term `IK_B_dh`.
+  3. Sign inner binding: `ss_sig = Ed25519.Sign(IK_A_sig_priv, lp("Orbit-SS-Sig-v1") || dest_inbox_id || envelope_id || epk_id || EK_ss_pub || sender_inbox_id || sender_IK_sig || sender_IK_dh || sender_device_id || is_init || [PQXDHHeader] || inner_ratchet_packet)` *(pending [ADR 0003](../adr/0003-sealed-sender-sig-vs-static-dh-mac.md) owner decision on Ed25519 `ss_sig` vs static-DH MAC)*.
+  4. Build `RawSealedPlaintext = sender_inbox_id (16 B) || sender_IK_sig (32 B) || sender_IK_dh (32 B) || sender_device_id (4 B) || sender_id_binding_sig (64 B) || ss_sig (64 B) || is_init (u8) || [PQXDHHeader] || inner_ratchet_packet`.
+     - Recipient MUST verify `sender_id_binding_sig` against `(sender_IK_sig, sender_IK_dh, sender_device_id)` AND check receiver-side pinning (`KEY_CHANGED`) before accepting.
+  5. **Outer Sealed-Box Padding (Hides `is_init` vs Normal Size Difference):** Frame `u32_len (4 B) || RawSealedPlaintext || 0x00*` into fixed outer plaintext buckets: **`2048 B`, `4096 B`, `8192 B`, and multiples of `4096 B` (`<= 69632 B`)**. Because a normal `256 B` / `512 B` / `1024 B` message and an initial handshake (`PQXDHHeader` `~1165 B` + `256 B` inner `~1550 B`) both fit inside the **`2048 B` outer bucket**, the relay **cannot** distinguish `is_init = true` from normal messages by packet length.
+     - **Residual Size Leaks Documented:** Messages whose inner plaintext pushes `RawSealedPlaintext` past `2044 B` spill into `4096 B` (or higher `4096 B` multiples); `epk_id` still leaks the 7-day key epoch; and traffic burst timing is unpadded unless opt-in jitter is enabled.
+  6. Encrypt the padded outer plaintext with `XChaCha20-Poly1305` (`24 B` CSPRNG nonce, `AAD = protocol_version || dest_inbox_id || epk_id || EK_ss_pub`).
+  7. Wire `sealed_box_bytes = EK_ss_pub (32 B) || nonce (24 B) || sealed_ciphertext`.
 - **Windowed Exposure & Cost ([ADR 0002](../adr/0002-no-header-encryption-rely-on-sealed-sender.md)):** Once an `EPK_env` expires (`7d` active + `7d` grace) and its private key is zeroed, captured outer envelopes from that window remain un-decryptable even if long-term `IK_dh` / seed is later compromised. Cost: `epk_id` reveals the 7-day key epoch in relay wire headers, clients must refresh bundles every `<= 7d`, and an envelope delayed offline >`14d` beyond the grace period fails outer decryption cleanly (caught as expired/unrecoverable).
 
 ---

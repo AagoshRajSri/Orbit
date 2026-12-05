@@ -14,7 +14,7 @@ import {
   X25519_KEY_BYTES,
   ZERO_SALT_32,
 } from "./constants.js";
-import { BinaryWriter, assertExactLength, concatBytes, zeroize } from "./codec.js";
+import { BinaryWriter, assertExactLength, concatBytes, lengthPrefixLabel, zeroize } from "./codec.js";
 import { OrbitCryptoError } from "./errors.js";
 import {
   ed25519FromSeed,
@@ -25,8 +25,12 @@ import {
   x25519FromSeed,
 } from "./primitives.js";
 
-const SEED_INFO_PREFIX = UTF8_ENCODER.encode("Orbit-Seed-v1");
+const SEED_INFO_PREFIX = lengthPrefixLabel("Orbit-Seed-v1");
 const ID_BIND_PREFIX = UTF8_ENCODER.encode("Orbit-IdBind-v1");
+const LP_IK_SIG = lengthPrefixLabel("IK_sig");
+const LP_IK_DH = lengthPrefixLabel("IK_dh");
+const LP_INBOX_ID = lengthPrefixLabel("inbox_id");
+const LP_RECV_SECRET = lengthPrefixLabel("receive_secret");
 
 export interface PublicIdentityTuple {
   readonly ikSigPub: Uint8Array;
@@ -84,11 +88,12 @@ export function mnemonicToMasterSeed(phrase: string): Uint8Array {
   return entropy;
 }
 
-/** Pick 3 distinct random 0-based word indices [0..23] for onboarding verification. */
+/** Pick 3 distinct random 0-based word indices [0..23] using modulo-bias-free rejection sampling. */
 export function pickRecoveryVerificationIndices(count = 3): readonly number[] {
   const indices = new Set<number>();
   while (indices.size < count) {
-    const rnd = randomBytes(1)[0] ?? 0;
+    const rnd = randomBytes(1)[0] ?? 255;
+    if (rnd >= 240) continue; // 240 = 24 * 10; reject 240..255 to eliminate modulo bias
     const idx = rnd % 24;
     indices.add(idx);
   }
@@ -160,25 +165,25 @@ export function deriveLongTermIdentity(
 
   const ikSigInfo = new BinaryWriter()
     .writeFixed(infoBase)
-    .writeFixed(UTF8_ENCODER.encode("IK_sig"))
+    .writeFixed(LP_IK_SIG)
     .writeU32(deviceId)
     .toBytes();
 
   const ikDhInfo = new BinaryWriter()
     .writeFixed(infoBase)
-    .writeFixed(UTF8_ENCODER.encode("IK_dh"))
+    .writeFixed(LP_IK_DH)
     .writeU32(deviceId)
     .toBytes();
 
   const inboxIdInfo = new BinaryWriter()
     .writeFixed(infoBase)
-    .writeFixed(UTF8_ENCODER.encode("inbox_id"))
+    .writeFixed(LP_INBOX_ID)
     .writeU32(inboxEpoch)
     .toBytes();
 
   const receiveSecretInfo = new BinaryWriter()
     .writeFixed(infoBase)
-    .writeFixed(UTF8_ENCODER.encode("receive_secret"))
+    .writeFixed(LP_RECV_SECRET)
     .writeU32(inboxEpoch)
     .toBytes();
 

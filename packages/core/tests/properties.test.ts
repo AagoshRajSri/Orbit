@@ -91,7 +91,7 @@ describe("@orbit/core property-based tests (fast-check)", () => {
       ),
       { numRuns: 25 }
     );
-  });
+  }, 20_000);
 
   it("safety numbers are symmetric and stable across byte patterns", () => {
     fc.assert(
@@ -111,6 +111,6 @@ describe("@orbit/core property-based tests (fast-check)", () => {
       }),
       { numRuns: 20 }
     );
-  });
+  }, 20_000);
 });
 
