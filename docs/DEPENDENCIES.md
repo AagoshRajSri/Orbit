@@ -21,14 +21,22 @@ Zero production runtime dependencies are installed in `packages/*` or `apps/*` d
 
 ---
 
-## 2. Planned Production Cryptographic & Transport Dependencies (Locked / Gated)
+## 2. Production Cryptographic & Protocol Dependencies (`@orbit/core` — Pinned Exact in P2)
+
+Exact pinned production dependencies installed in [`packages/core/package.json`](../packages/core/package.json) (`pnpm check:licenses`: `161` packages across permissive licenses):
+
+| Package | Pinned Version | Scope | License | Purpose | Verified Audit & Risk Status |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `@noble/curves` | `2.4.0` | `@orbit/core` | MIT | `X25519` ECDH + `Ed25519` signatures | Audited by Cure53 (`ed25519` Feb 2022; full curves `v1.6.0` Sept 2024, OpenSats) & Trail of Bits (Feb 2023). Inspect `1.6.0 -> 2.4.0` changelog before public beta. |
+| `@noble/hashes` | `2.4.0` | `@orbit/core` | MIT | `SHA-256`, `SHA-512`, `HKDF-SHA-256`, `HMAC-SHA-256` | Core stack audited by Cure53 (Dec 2021–Jan 2022). **FLAG:** Confirm independent audit coverage of `argon2id` (`@noble/hashes/argon2.js`) in `v2.4.0` before shipping P4 VaultStore (`UNVERIFIED` separately). |
+| `@noble/ciphers` | `2.4.0` | `@orbit/core` | MIT | `XChaCha20-Poly1305` AEAD | Audited by Cure53 (`v1.0.0`, Sept 2024, OpenSats). Avoids T-table AES timing trade-off by using XChaCha20-Poly1305. |
+| `@noble/post-quantum` | `0.7.1` | `@orbit/core` | MIT | `ML-KEM-768` (FIPS 203) hybrid PQ KEM | **NOT independently audited** (self-audited `v0.6.1` April 2026 + NIST ACVP vectors). Used fail-closed in hybrid composition with X25519; must undergo external audit in P9. |
+| `@scure/bip39` | `2.4.0` | `@orbit/core` | MIT | 24-word English BIP-39 recovery phrase generation & validation | Core `@scure/bip39` codebase audited by Cure53 (Ethereum Foundation / Nomic Labs); relies on `@scure/base` and `@noble/hashes`. |
+
+### Planned Future Transport Dependencies (P3+)
 
 | Package | Target Phase | Planned Exact Version Check | License | Purpose | Verified Audit & License Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `@noble/curves` | P2 (`@orbit/core`) | Latest verified `2.4.0` | MIT | `X25519` ECDH + `Ed25519` signatures | Audited by Cure53 (`ed25519` Feb 2022; full curves `v1.6.0` Sept 2024, OpenSats) & Trail of Bits (Feb 2023). Inspect `1.6.0 -> 2.4.0` diff before P2 pin. |
-| `@noble/hashes` | P2 (`@orbit/core`), P4 (`client-sdk`) | Latest verified `2.4.0` | MIT | `SHA-256`, `HKDF-SHA-256`, `Argon2id` | Core stack audited by Cure53 (Dec 2021–Jan 2022). **FLAG:** Confirm independent audit coverage of `argon2id` (`@noble/hashes/argon2.js`) in `v2.4.0` before shipping P4 VaultStore (`UNVERIFIED` separately). |
-| `@noble/ciphers` | P2 (`@orbit/core`) | Latest verified `2.4.0` | MIT | `XChaCha20-Poly1305` AEAD | Audited by Cure53 (`v1.0.0`, Sept 2024, OpenSats). Avoids T-table AES timing trade-off by using XChaCha20-Poly1305. |
-| `@noble/post-quantum` | P2 (`@orbit/core`) | Latest verified `0.7.1` | MIT | `ML-KEM-768` (FIPS 203) hybrid PQ KEM | **NOT independently audited** (self-audited `v0.6.1` April 2026 + NIST ACVP vectors). Used fail-closed in hybrid composition with X25519; must undergo external audit in P9. |
 | `ws` | P3 (`@orbit/relay`) | Verify at P3 | MIT | Default WebSocket transport for relay | Pure JS RFC 6455; benchmarked first in P3 before considering alternatives. |
 | `uWebSockets.js` *(conditional fallback only)* | P3 *(only if `ws` misses targets)* | `UNVERIFIED` | **`UNVERIFIED`** *(secondary summaries describe mixed Apache-2.0 / all-rights-reserved repo terms — DO NOT USE until primary `github.com/uNetworking/uWebSockets.js` license & binary provenance are directly read and approved)* | High-throughput native WS | **Blocked** unless `ws` benchmarks fail targets **AND** primary-source license/distribution audit passes. |
 
