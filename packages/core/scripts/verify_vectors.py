@@ -1,0 +1,261 @@
+#!/usr/bin/env python3
+"""
+Independent Python cross-check implementation of Orbit v1 cryptographic
+derivations and encodings against tests/vectors/orbit_v1_vectors.json.
+
+Uses Python stdlib (hashlib, hmac, struct, json) + cryptography (OpenSSL/Rust
+backed X25519, Ed25519, HKDF, ChaCha20Poly1305) + independent HChaCha20 subkey
+derivation for XChaCha20-Poly1305. Zero shared code with @noble/* TypeScript.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import struct
+from pathlib import Path
+
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ed25519, x25519
+from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+
+def hkdf_sha256(ikm: bytes, salt: bytes, info: bytes, length: int) -> bytes:
+    return HKDF(algorithm=hashes.SHA256(), length=length, salt=salt, info=info).derive(ikm)
+
+
+def _rotl32(v: int, c: int) -> int:
+    return ((v << c) & 0xFFFF_FFFF) | (v >> (32 - c))
+
+
+def _quarter_round(s: list[int], a: int, b: int, c: int, d: int) -> None:
+    s[a] = (s[a] + s[b]) & 0xFFFF_FFFF
+    s[d] = _rotl32(s[d] ^ s[a], 16)
+    s[c] = (s[c] + s[d]) & 0xFFFF_FFFF
+    s[b] = _rotl32(s[b] ^ s[c], 12)
+    s[a] = (s[a] + s[b]) & 0xFFFF_FFFF
+    s[d] = _rotl32(s[d] ^ s[a], 8)
+    s[c] = (s[c] + s[d]) & 0xFFFF_FFFF
+    s[b] = _rotl32(s[b] ^ s[c], 7)
+
+
+def hchacha20(key32: bytes, nonce16: bytes) -> bytes:
+    """RFC draft-irtf-cfrg-xchacha HChaCha20 subkey function."""
+    consts = b"expand 32-byte k"
+    state = list(struct.unpack("<4I8I4I", consts + key32 + nonce16))
+    for _ in range(10):
+        _quarter_round(state, 0, 4, 8, 12)
+        _quarter_round(state, 1, 5, 9, 13)
+        _quarter_round(state, 2, 6, 10, 14)
+        _quarter_round(state, 3, 7, 11, 15)
+        _quarter_round(state, 0, 5, 10, 15)
+        _quarter_round(state, 1, 6, 11, 12)
+        _quarter_round(state, 2, 7, 8, 13)
+        _quarter_round(state, 3, 4, 9, 14)
+    return struct.pack("<8I", *(state[0:4] + state[12:16]))
+
+
+def xchacha20_poly1305_encrypt(key32: bytes, nonce24: bytes, plaintext: bytes, aad: bytes) -> bytes:
+    subkey = hchacha20(key32, nonce24[:16])
+    subnonce = b"\x00\x00\x00\x00" + nonce24[16:24]
+    return ChaCha20Poly1305(subkey).encrypt(subnonce, plaintext, aad)
+
+
+def xchacha20_poly1305_decrypt(key32: bytes, nonce24: bytes, ciphertext: bytes, aad: bytes) -> bytes:
+    subkey = hchacha20(key32, nonce24[:16])
+    subnonce = b"\x00\x00\x00\x00" + nonce24[16:24]
+    return ChaCha20Poly1305(subkey).decrypt(subnonce, ciphertext, aad)
+
+
+def x25519_pub(priv_bytes: bytes) -> bytes:
+    return x25519.X25519PrivateKey.from_private_bytes(priv_bytes).public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw
+    )
+
+
+def x25519_dh(priv_bytes: bytes, pub_bytes: bytes) -> bytes:
+    priv = x25519.X25519PrivateKey.from_private_bytes(priv_bytes)
+    pub = x25519.X25519PublicKey.from_public_bytes(pub_bytes)
+    return priv.exchange(pub)
+
+
+def derive_identity(seed: bytes, seed_ver: int, suite_id: int, device_id: int, inbox_epoch: int):
+    zero_salt = b"\x00" * 32
+    prefix = b"Orbit-Seed-v1" + struct.pack(">BH", seed_ver, suite_id)
+    ik_sig_seed = hkdf_sha256(seed, zero_salt, prefix + b"IK_sig" + struct.pack(">I", device_id), 32)
+    ik_dh_priv = hkdf_sha256(seed, zero_salt, prefix + b"IK_dh" + struct.pack(">I", device_id), 32)
+    inbox_id = hkdf_sha256(seed, zero_salt, prefix + b"inbox_id" + struct.pack(">I", inbox_epoch), 16)
+    recv_sec = hkdf_sha256(seed, zero_salt, prefix + b"receive_secret" + struct.pack(">I", inbox_epoch), 32)
+
+    ik_sig_key = ed25519.Ed25519PrivateKey.from_private_bytes(ik_sig_seed)
+    ik_sig_pub = ik_sig_key.public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw
+    )
+    ik_dh_pub = x25519_pub(ik_dh_priv)
+    bind_msg = (
+        b"Orbit-IdBind-v1"
+        + struct.pack(">BHI", 1, suite_id, device_id)
+        + ik_sig_pub
+        + ik_dh_pub
+    )
+    id_binding_sig = ik_sig_key.sign(bind_msg)
+    return {
+        "ik_sig_key": ik_sig_key,
+        "ik_sig_pub": ik_sig_pub,
+        "ik_dh_priv": ik_dh_priv,
+        "ik_dh_pub": ik_dh_pub,
+        "id_binding_sig": id_binding_sig,
+        "inbox_id": inbox_id,
+        "receive_secret": recv_sec,
+    }
+
+
+def main() -> None:
+    vec_path = Path(__file__).resolve().parent.parent / "tests" / "vectors" / "orbit_v1_vectors.json"
+    vec = json.loads(vec_path.read_text(encoding="utf-8"))
+
+    proto_ver = vec["constants"]["protocolVersion"]
+    suite_id = vec["constants"]["suiteId"]
+    seed_ver = vec["constants"]["seedVersion"]
+    device_id = vec["constants"]["deviceId"]
+    assert (proto_ver, suite_id, seed_ver, device_id) == (1, 1, 1, 1)
+
+    # 1. Seed -> Identity derivation
+    alice0 = derive_identity(bytes.fromhex(vec["identity"]["aliceSeedHex"]), seed_ver, suite_id, device_id, 0)
+    alice1 = derive_identity(bytes.fromhex(vec["identity"]["aliceSeedHex"]), seed_ver, suite_id, device_id, 1)
+    bob0 = derive_identity(bytes.fromhex(vec["identity"]["bobSeedHex"]), seed_ver, suite_id, device_id, 0)
+
+    assert alice0["ik_sig_pub"].hex() == vec["identity"]["aliceEpoch0"]["ikSigPubHex"]
+    assert alice0["ik_dh_pub"].hex() == vec["identity"]["aliceEpoch0"]["ikDhPubHex"]
+    assert alice0["id_binding_sig"].hex() == vec["identity"]["aliceEpoch0"]["idBindingSigHex"]
+    assert alice0["inbox_id"].hex() == vec["identity"]["aliceEpoch0"]["inboxIdHex"]
+    assert alice0["receive_secret"].hex() == vec["identity"]["aliceEpoch0"]["receiveSecretHex"]
+
+    assert alice1["inbox_id"].hex() == vec["identity"]["aliceEpoch1"]["inboxIdHex"]
+    assert alice1["receive_secret"].hex() == vec["identity"]["aliceEpoch1"]["receiveSecretHex"]
+
+    assert bob0["ik_sig_pub"].hex() == vec["identity"]["bobEpoch0"]["ikSigPubHex"]
+    assert bob0["ik_dh_pub"].hex() == vec["identity"]["bobEpoch0"]["ikDhPubHex"]
+    assert bob0["id_binding_sig"].hex() == vec["identity"]["bobEpoch0"]["idBindingSigHex"]
+
+    # 2. Bundle auth bytes & Ed25519 signature verification
+    b = vec["bundle"]
+    spk_priv = bytes.fromhex(b["spkSeedHex"])
+    epk_priv = bytes.fromhex(b["epkSeedHex"])
+    opk_priv = bytes.fromhex(b["opkSeedHex"])
+    assert x25519_pub(spk_priv).hex() == b["spkPubHex"]
+    assert x25519_pub(epk_priv).hex() == b["epkPubHex"]
+    assert x25519_pub(opk_priv).hex() == b["opkPubHex"]
+
+    expected_bundle_auth = (
+        b"Orbit-Bundle-v1"
+        + struct.pack(">BHI", proto_ver, suite_id, device_id)
+        + bob0["ik_sig_pub"]
+        + bob0["ik_dh_pub"]
+        + bob0["id_binding_sig"]
+        + struct.pack(">I", b["spkId"])
+        + bytes.fromhex(b["spkPubHex"])
+        + struct.pack(">I", b["epkId"])
+        + bytes.fromhex(b["epkPubHex"])
+        + struct.pack(">I", b["pqLrId"])
+        + bytes.fromhex(b["pqLrPubHex"])
+        + struct.pack(">QQ", b["issuedAtMs"], b["expiresAtMs"])
+    )
+    assert expected_bundle_auth.hex() == b["bundleAuthBytesHex"]
+    bob0["ik_sig_key"].public_key().verify(bytes.fromhex(b["bundleSigHex"]), expected_bundle_auth)
+
+    # 3. PQXDH transcript, AD, and SK (using vector's FIPS 203 ss_kem + ct_kem)
+    pq = vec["pqxdh"]
+    ek_a_priv = bytes.fromhex(pq["ekASeedHex"])
+    ek_a_pub = x25519_pub(ek_a_priv)
+    assert ek_a_pub.hex() == pq["ekAPubHex"]
+    ct_kem = bytes.fromhex(pq["ctKemHex"])
+    ss_kem = bytes.fromhex(pq["ssKemHex"])
+
+    expected_header = (
+        struct.pack(">BHIBIBI", proto_ver, suite_id, b["spkId"], 1, b["opkId"], 0, b["pqLrId"])
+        + ek_a_pub
+        + ct_kem
+    )
+    assert expected_header.hex() == pq["headerBytesHex"]
+
+    transcript_input = (
+        b"Orbit-PQXDH-Transcript-v1"
+        + struct.pack(">BH", proto_ver, suite_id)
+        + alice0["ik_sig_pub"] + alice0["ik_dh_pub"] + struct.pack(">I", device_id)
+        + bob0["ik_sig_pub"] + bob0["ik_dh_pub"] + struct.pack(">I", device_id)
+        + struct.pack(">IBIBI", b["spkId"], 0, b["pqLrId"], 1, b["opkId"])
+        + ek_a_pub
+        + ct_kem
+    )
+    t_hash = hashlib.sha256(transcript_input).digest()
+    assert t_hash.hex() == pq["transcriptHashHex"]
+
+    dh1 = x25519_dh(alice0["ik_dh_priv"], bytes.fromhex(b["spkPubHex"]))
+    dh2 = x25519_dh(ek_a_priv, bob0["ik_dh_pub"])
+    dh3 = x25519_dh(ek_a_priv, bytes.fromhex(b["spkPubHex"]))
+    dh4 = x25519_dh(ek_a_priv, bytes.fromhex(b["opkPubHex"]))
+    ikm = (b"\xff" * 32) + dh1 + dh2 + dh3 + dh4 + ss_kem
+    sk = hkdf_sha256(ikm, b"\x00" * 32, b"Orbit-PQXDH-v1" + struct.pack(">H", suite_id) + t_hash, 32)
+    assert sk.hex() == pq["sessionKeyHex"]
+
+    ad = (
+        b"Orbit-AD-v1"
+        + struct.pack(">BH", proto_ver, suite_id)
+        + alice0["ik_sig_pub"] + alice0["ik_dh_pub"] + struct.pack(">I", device_id)
+        + bob0["ik_sig_pub"] + bob0["ik_dh_pub"] + struct.pack(">I", device_id)
+    )
+    assert ad.hex() == pq["adHex"]
+
+    # 4. Double Ratchet KDF_RK, KDF_CK, AAD, XChaCha20-Poly1305
+    rt = vec["ratchet"]
+    dhs_priv = bytes.fromhex(rt["dhsASeedHex"])
+    dhs_pub = x25519_pub(dhs_priv)
+    assert dhs_pub.hex() == rt["dhsAPubHex"]
+
+    dh_step = x25519_dh(dhs_priv, bytes.fromhex(b["spkPubHex"]))
+    rk_out = hkdf_sha256(dh_step, sk, b"Orbit-DR-Root-v1" + struct.pack(">BH", proto_ver, suite_id), 64)
+    new_rk, cks = rk_out[:32], rk_out[32:]
+    assert new_rk.hex() == rt["newRKHex"]
+    assert cks.hex() == rt["cksHex"]
+
+    next_cks = hmac.new(cks, b"\x01Orbit-DR-Chain-v1", hashlib.sha256).digest()
+    mk = hmac.new(cks, b"\x02Orbit-DR-Msg-v1", hashlib.sha256).digest()
+    assert next_cks.hex() == rt["nextCksHex"]
+    assert mk.hex() == rt["mkHex"]
+
+    aad = b"Orbit-DR-AAD-v1" + ad + dhs_pub + struct.pack(">II", 0, 0)
+    assert aad.hex() == rt["ratchetAadHex"]
+
+    ct = xchacha20_poly1305_encrypt(
+        mk, bytes.fromhex(rt["nonce24Hex"]), bytes.fromhex(rt["paddedPlaintextHex"]), aad
+    )
+    assert ct.hex() == rt["ciphertextHex"]
+    pt = xchacha20_poly1305_decrypt(mk, bytes.fromhex(rt["nonce24Hex"]), ct, aad)
+    assert pt.hex() == rt["paddedPlaintextHex"]
+
+    # 5. Safety Number (5,200 rounds of SHA-512)
+    t_a = alice0["ik_sig_pub"] + alice0["ik_dh_pub"] + struct.pack(">I", device_id)
+    t_b = bob0["ik_sig_pub"] + bob0["ik_dh_pub"] + struct.pack(">I", device_id)
+    first, second = (t_a, t_b) if t_a <= t_b else (t_b, t_a)
+    d = hashlib.sha512(b"Orbit-SafetyNum-v1" + struct.pack(">H", suite_id) + first + second).digest()
+    for _ in range(1, 5200):
+        d = hashlib.sha512(d + first + second).digest()
+    sn_digits = ""
+    for chunk in range(12):
+        off = chunk * 5
+        val = int.from_bytes(d[off : off + 5], "big") % 100_000
+        sn_digits += f"{val:05d}"
+    assert sn_digits == vec["safetyNumber"]["digits60"]
+
+    print(
+        "PYTHON_CROSSCHECK_OK: verified seed(epoch 0/1), id_bind, bundle_sig, "
+        "pqxdh(H_t,DH1..4,SK,AD), dr(KDF_RK,KDF_CK,XChaCha20-Poly1305), safetyNumber(5200x SHA-512)"
+    )
+
+
+if __name__ == "__main__":
+    main()
+

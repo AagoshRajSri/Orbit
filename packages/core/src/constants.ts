@@ -1,0 +1,48 @@
+export const PROTOCOL_VERSION = 0x01;
+export const SUITE_ID = 0x0001;
+export const DEFAULT_DEVICE_ID = 0x00000001;
+export const SEED_VERSION = 0x01;
+
+export const X25519_KEY_BYTES = 32;
+export const ED25519_KEY_BYTES = 32;
+export const ED25519_SIG_BYTES = 64;
+export const INBOX_ID_BYTES = 16;
+export const RECEIVE_SECRET_BYTES = 32;
+export const MASTER_SEED_BYTES = 32;
+export const SYMMETRIC_KEY_BYTES = 32;
+export const XCHACHA_NONCE_BYTES = 24;
+export const AEAD_TAG_BYTES = 16;
+export const ENVELOPE_ID_BYTES = 16;
+export const TOKEN_BYTES = 32;
+export const POW_NONCE_BYTES = 8;
+
+export const MLKEM768_PK_BYTES = 1184;
+export const MLKEM768_SK_BYTES = 2400;
+export const MLKEM768_CT_BYTES = 1088;
+export const MLKEM768_SS_BYTES = 32;
+
+export const SPK_ROTATION_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
+export const SPK_GRACE_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+export const MAX_BUNDLE_EXPIRY_MS = 30 * 24 * 60 * 60 * 1000;
+export const CLOCK_SKEW_TOLERANCE_MS = 5 * 60 * 1000;
+
+export const DEFAULT_OPK_POOL_SIZE = 64;
+export const OPK_REPLENISH_THRESHOLD = 16;
+export const DEFAULT_PQ_OT_POOL_SIZE = 16;
+
+export const MAX_SKIP_PER_CALL = 100;
+export const MAX_SKIPPED_GLOBAL = 1000;
+export const SKIPPED_KEY_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+export const MAX_INIT_TAGS_PER_SPK = 25_000;
+export const SAFETY_NUMBER_ROUNDS = 5200;
+
+export const MAX_PLAINTEXT_FRAME = 65_536;
+export const PADDING_BUCKETS = [256, 512, 1024, 2048, 4096] as const;
+
+export const F32_DOMAIN_PREFIX = new Uint8Array(32).fill(0xff);
+export const ZERO_SALT_32 = new Uint8Array(32);
+
+export const UTF8_ENCODER = new TextEncoder();
+export const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
+

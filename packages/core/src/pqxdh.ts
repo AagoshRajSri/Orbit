@@ -1,0 +1,406 @@
+import {
+  type BundleSecrets,
+  type PublicPrekeyBundle,
+  verifyPrekeyBundle,
+} from "./bundles.js";
+import {
+  ED25519_KEY_BYTES,
+  F32_DOMAIN_PREFIX,
+  MAX_INIT_TAGS_PER_SPK,
+  MLKEM768_CT_BYTES,
+  PROTOCOL_VERSION,
+  SUITE_ID,
+  SYMMETRIC_KEY_BYTES,
+  UTF8_ENCODER,
+  X25519_KEY_BYTES,
+  ZERO_SALT_32,
+} from "./constants.js";
+import { BinaryReader, BinaryWriter, bytesToHex, concatBytes, constantTimeEqual, zeroize } from "./codec.js";
+import { OrbitCryptoError } from "./errors.js";
+import { type LongTermIdentity, type PublicIdentityTuple } from "./identity.js";
+import {
+  generateRandomX25519KeyPair,
+  hkdfSha256,
+  mlKem768Decapsulate,
+  mlKem768Encapsulate,
+  sha256Hash,
+  x25519SharedSecret,
+} from "./primitives.js";
+
+const AD_PREFIX = UTF8_ENCODER.encode("Orbit-AD-v1");
+const TRANSCRIPT_PREFIX = UTF8_ENCODER.encode("Orbit-PQXDH-Transcript-v1");
+const PQXDH_INFO_PREFIX = UTF8_ENCODER.encode("Orbit-PQXDH-v1");
+
+export interface PQXDHHeader {
+  readonly protocolVersion: number;
+  readonly suiteId: number;
+  readonly spkId: number;
+  readonly hasOpk: boolean;
+  readonly opkId?: number | undefined;
+  readonly pqIsOneTime: boolean;
+  readonly pqKeyId: number;
+  readonly ekAPub: Uint8Array;
+  readonly ctKem: Uint8Array;
+}
+
+export interface PQXDHInitResult {
+  readonly sessionKey: Uint8Array;
+  readonly ad: Uint8Array;
+  readonly header: PQXDHHeader;
+  readonly transcriptHash: Uint8Array;
+}
+
+export interface PQXDHRespondResult {
+  readonly sessionKey: Uint8Array;
+  readonly ad: Uint8Array;
+  readonly initTag: Uint8Array;
+  readonly transcriptHash: Uint8Array;
+  readonly usedSpkPriv: Uint8Array;
+  readonly usedSpkPub: Uint8Array;
+}
+
+/**
+ * Seen-initial-message replay cache partitioned by spkId.
+ * - Drops entire partition cleanly when SPK expires.
+ * - REJECTS new entries (INIT_CACHE_FULL) instead of FIFO eviction when full.
+ */
+export class PartitionedReplayCache {
+  private readonly partitions = new Map<number, Set<string>>();
+  private readonly maxTagsPerSpk: number;
+
+  public constructor(options: { readonly maxTagsPerSpk?: number } = {}) {
+    this.maxTagsPerSpk = options.maxTagsPerSpk ?? MAX_INIT_TAGS_PER_SPK;
+  }
+
+  public has(spkId: number, initTag: Uint8Array): boolean {
+    const part = this.partitions.get(spkId);
+    if (!part) return false;
+    return part.has(bytesToHex(initTag));
+  }
+
+  public checkWritable(spkId: number, initTag: Uint8Array): void {
+    const hex = bytesToHex(initTag);
+    const part = this.partitions.get(spkId);
+    if (!part) return;
+    if (part.has(hex)) {
+      throw new OrbitCryptoError("INITIAL_REPLAY_DETECTED", "Initial handshake message replay rejected");
+    }
+    if (part.size >= this.maxTagsPerSpk) {
+      throw new OrbitCryptoError(
+        "INIT_CACHE_FULL",
+        `Replay cache partition for spkId ${String(spkId)} is full (cap ${String(this.maxTagsPerSpk)})`
+      );
+    }
+  }
+
+  /** Call only AFTER initial AEAD decryption verification succeeds. */
+  public commit(spkId: number, initTag: Uint8Array): void {
+    this.checkWritable(spkId, initTag);
+    let part = this.partitions.get(spkId);
+    if (!part) {
+      part = new Set<string>();
+      this.partitions.set(spkId, part);
+    }
+    part.add(bytesToHex(initTag));
+  }
+
+  public dropPartition(spkId: number): void {
+    this.partitions.delete(spkId);
+  }
+
+  public partitionSize(spkId: number): number {
+    return this.partitions.get(spkId)?.size ?? 0;
+  }
+}
+
+export function buildAssociatedData(
+  sender: PublicIdentityTuple,
+  recipient: PublicIdentityTuple
+): Uint8Array {
+  return new BinaryWriter()
+    .writeFixed(AD_PREFIX)
+    .writeU8(PROTOCOL_VERSION)
+    .writeU16(SUITE_ID)
+    .writeFixed(sender.ikSigPub, ED25519_KEY_BYTES, "sender.ikSigPub")
+    .writeFixed(sender.ikDhPub, X25519_KEY_BYTES, "sender.ikDhPub")
+    .writeU32(sender.deviceId)
+    .writeFixed(recipient.ikSigPub, ED25519_KEY_BYTES, "recipient.ikSigPub")
+    .writeFixed(recipient.ikDhPub, X25519_KEY_BYTES, "recipient.ikDhPub")
+    .writeU32(recipient.deviceId)
+    .toBytes();
+}
+
+export function buildTranscriptHash(
+  sender: PublicIdentityTuple,
+  recipient: PublicIdentityTuple,
+  header: PQXDHHeader
+): Uint8Array {
+  const writer = new BinaryWriter()
+    .writeFixed(TRANSCRIPT_PREFIX)
+    .writeU8(header.protocolVersion)
+    .writeU16(header.suiteId)
+    .writeFixed(sender.ikSigPub, ED25519_KEY_BYTES, "sender.ikSigPub")
+    .writeFixed(sender.ikDhPub, X25519_KEY_BYTES, "sender.ikDhPub")
+    .writeU32(sender.deviceId)
+    .writeFixed(recipient.ikSigPub, ED25519_KEY_BYTES, "recipient.ikSigPub")
+    .writeFixed(recipient.ikDhPub, X25519_KEY_BYTES, "recipient.ikDhPub")
+    .writeU32(recipient.deviceId)
+    .writeU32(header.spkId)
+    .writeU8(header.pqIsOneTime ? 1 : 0)
+    .writeU32(header.pqKeyId)
+    .writeU8(header.hasOpk ? 1 : 0);
+
+  if (header.hasOpk) {
+    writer.writeU32(header.opkId ?? 0);
+  }
+  writer
+    .writeFixed(header.ekAPub, X25519_KEY_BYTES, "ekAPub")
+    .writeFixed(header.ctKem, MLKEM768_CT_BYTES, "ctKem");
+
+  return sha256Hash(writer.toBytes());
+}
+
+export function derivePQXDHKey(
+  dh1: Uint8Array,
+  dh2: Uint8Array,
+  dh3: Uint8Array,
+  dh4: Uint8Array | null,
+  ssKem: Uint8Array,
+  transcriptHash: Uint8Array,
+  suiteId: number
+): Uint8Array {
+  const ikm = dh4
+    ? concatBytes(F32_DOMAIN_PREFIX, dh1, dh2, dh3, dh4, ssKem)
+    : concatBytes(F32_DOMAIN_PREFIX, dh1, dh2, dh3, ssKem);
+  const info = new BinaryWriter()
+    .writeFixed(PQXDH_INFO_PREFIX)
+    .writeU16(suiteId)
+    .writeFixed(transcriptHash, 32, "transcriptHash")
+    .toBytes();
+  try {
+    return hkdfSha256(ikm, ZERO_SALT_32, info, SYMMETRIC_KEY_BYTES);
+  } finally {
+    zeroize(ikm);
+  }
+}
+
+export function computeInitialReplayTag(
+  senderIkDhPub: Uint8Array,
+  ekAPub: Uint8Array,
+  ctKem: Uint8Array
+): Uint8Array {
+  return sha256Hash(concatBytes(senderIkDhPub, ekAPub, ctKem));
+}
+
+export function encodePQXDHHeader(header: PQXDHHeader): Uint8Array {
+  const w = new BinaryWriter()
+    .writeU8(header.protocolVersion)
+    .writeU16(header.suiteId)
+    .writeU32(header.spkId)
+    .writeU8(header.hasOpk ? 1 : 0);
+  if (header.hasOpk) {
+    w.writeU32(header.opkId ?? 0);
+  }
+  return w
+    .writeU8(header.pqIsOneTime ? 1 : 0)
+    .writeU32(header.pqKeyId)
+    .writeFixed(header.ekAPub, X25519_KEY_BYTES, "ekAPub")
+    .writeFixed(header.ctKem, MLKEM768_CT_BYTES, "ctKem")
+    .toBytes();
+}
+
+export function decodePQXDHHeader(bytes: Uint8Array): PQXDHHeader {
+  const r = new BinaryReader(bytes);
+  const protocolVersion = r.readU8();
+  if (protocolVersion !== PROTOCOL_VERSION) {
+    throw new OrbitCryptoError("UNSUPPORTED_VERSION", `Unsupported header protocol version ${String(protocolVersion)}`);
+  }
+  const suiteId = r.readU16();
+  if (suiteId !== SUITE_ID) {
+    throw new OrbitCryptoError("UNSUPPORTED_SUITE", `Unsupported suite ${String(suiteId)}`);
+  }
+  const spkId = r.readU32();
+  const hasOpkByte = r.readU8();
+  if (hasOpkByte !== 0 && hasOpkByte !== 1) {
+    throw new OrbitCryptoError("INVALID_PAYLOAD", "Invalid hasOpk byte");
+  }
+  const hasOpk = hasOpkByte === 1;
+  const opkId = hasOpk ? r.readU32() : undefined;
+  const pqOtByte = r.readU8();
+  if (pqOtByte !== 0 && pqOtByte !== 1) {
+    throw new OrbitCryptoError("INVALID_PAYLOAD", "Invalid pqIsOneTime byte");
+  }
+  const pqIsOneTime = pqOtByte === 1;
+  const pqKeyId = r.readU32();
+  const ekAPub = r.readFixed(X25519_KEY_BYTES);
+  const ctKem = r.readFixed(MLKEM768_CT_BYTES);
+  r.assertEnd();
+
+  return {
+    protocolVersion,
+    suiteId,
+    spkId,
+    hasOpk,
+    opkId,
+    pqIsOneTime,
+    pqKeyId,
+    ekAPub,
+    ctKem,
+  };
+}
+
+export interface InitiateOptions {
+  readonly senderIdentity: LongTermIdentity;
+  readonly recipientBundle: PublicPrekeyBundle;
+  readonly pinnedPeer?: PublicIdentityTuple | undefined;
+  readonly nowMs?: number | undefined;
+}
+
+/** Initiator side of fail-closed PQXDH handshake. */
+export function pqxdhInitiate(options: InitiateOptions): PQXDHInitResult {
+  const { senderIdentity, recipientBundle, pinnedPeer } = options;
+  verifyPrekeyBundle(recipientBundle, options.nowMs ?? Date.now());
+
+  if (pinnedPeer) {
+    const matchesSig = constantTimeEqual(pinnedPeer.ikSigPub, recipientBundle.ikSigPub);
+    const matchesDh = constantTimeEqual(pinnedPeer.ikDhPub, recipientBundle.ikDhPub);
+    const matchesDev = pinnedPeer.deviceId === recipientBundle.deviceId;
+    if (!matchesSig || !matchesDh || !matchesDev) {
+      throw new OrbitCryptoError("KEY_CHANGED", "Recipient identity key does not match pinned contact");
+    }
+  }
+
+  const pqPub = recipientBundle.pqOt ? recipientBundle.pqOt.pub : recipientBundle.pqLrPub;
+  const pqKeyId = recipientBundle.pqOt ? recipientBundle.pqOt.id : recipientBundle.pqLrId;
+  const pqIsOneTime = recipientBundle.pqOt !== undefined;
+
+  // Fail-closed ML-KEM-768 encapsulation
+  const { cipherText: ctKem, sharedSecret: ssKem } = mlKem768Encapsulate(pqPub);
+
+  const ekA = generateRandomX25519KeyPair();
+  const dh1 = x25519SharedSecret(senderIdentity.ikDhPriv, recipientBundle.spkPub);
+  const dh2 = x25519SharedSecret(ekA.priv, recipientBundle.ikDhPub);
+  const dh3 = x25519SharedSecret(ekA.priv, recipientBundle.spkPub);
+  const dh4 = recipientBundle.opk ? x25519SharedSecret(ekA.priv, recipientBundle.opk.pub) : null;
+
+  const header: PQXDHHeader = {
+    protocolVersion: PROTOCOL_VERSION,
+    suiteId: SUITE_ID,
+    spkId: recipientBundle.spkId,
+    hasOpk: recipientBundle.opk !== undefined,
+    opkId: recipientBundle.opk?.id,
+    pqIsOneTime,
+    pqKeyId,
+    ekAPub: ekA.pub,
+    ctKem,
+  };
+
+  const recipientPub: PublicIdentityTuple = {
+    ikSigPub: recipientBundle.ikSigPub,
+    ikDhPub: recipientBundle.ikDhPub,
+    deviceId: recipientBundle.deviceId,
+  };
+
+  const transcriptHash = buildTranscriptHash(senderIdentity, recipientPub, header);
+  const sessionKey = derivePQXDHKey(dh1, dh2, dh3, dh4, ssKem, transcriptHash, SUITE_ID);
+  const ad = buildAssociatedData(senderIdentity, recipientPub);
+
+  zeroize(ekA.priv, dh1, dh2, dh3, dh4, ssKem);
+
+  return { sessionKey, ad, header, transcriptHash };
+}
+
+export interface RespondOptions {
+  readonly recipientIdentity: LongTermIdentity;
+  readonly bundleSecrets: BundleSecrets;
+  readonly senderIdentityPub: PublicIdentityTuple;
+  readonly header: PQXDHHeader;
+  readonly replayCache: PartitionedReplayCache;
+  readonly nowMs?: number | undefined;
+}
+
+/**
+ * Responder side of fail-closed PQXDH handshake.
+ * Note: caller MUST commit replayCache.commit(header.spkId, resp.initTag) and delete
+ * used one-time prekeys only after inner Double Ratchet AEAD decrypt succeeds.
+ */
+export function pqxdhRespond(options: RespondOptions): PQXDHRespondResult {
+  const { recipientIdentity, bundleSecrets, senderIdentityPub, header, replayCache } = options;
+  const nowMs = options.nowMs ?? Date.now();
+
+  if (header.protocolVersion !== PROTOCOL_VERSION) {
+    throw new OrbitCryptoError("UNSUPPORTED_VERSION", `Unsupported version ${String(header.protocolVersion)}`);
+  }
+  if (header.suiteId !== SUITE_ID) {
+    throw new OrbitCryptoError("UNSUPPORTED_SUITE", `Unsupported suite ${String(header.suiteId)}`);
+  }
+
+  const initTag = computeInitialReplayTag(senderIdentityPub.ikDhPub, header.ekAPub, header.ctKem);
+  replayCache.checkWritable(header.spkId, initTag);
+
+  // Lookup active or retained SPK
+  let spkPriv: Uint8Array;
+  let spkPub: Uint8Array;
+  if (header.spkId === bundleSecrets.spkId && nowMs <= bundleSecrets.expiresAtMs + 7 * 24 * 60 * 60 * 1000) {
+    spkPriv = bundleSecrets.spkPriv;
+    spkPub = bundleSecrets.spkPub;
+  } else if (
+    bundleSecrets.previousSpk &&
+    header.spkId === bundleSecrets.previousSpk.spkId &&
+    nowMs <= bundleSecrets.previousSpk.retainUntilMs
+  ) {
+    spkPriv = bundleSecrets.previousSpk.spkPriv;
+    spkPub = bundleSecrets.previousSpk.spkPub;
+  } else {
+    throw new OrbitCryptoError("INVALID_PREKEY_ID", `Unknown or expired spkId ${String(header.spkId)}`);
+  }
+
+  // Lookup active or retained ML-KEM secret key
+  let pqSk: Uint8Array | undefined;
+  if (header.pqIsOneTime) {
+    pqSk = bundleSecrets.pqOts.get(header.pqKeyId)?.priv;
+  } else if (header.pqKeyId === bundleSecrets.pqLrId) {
+    pqSk = bundleSecrets.pqLrPriv;
+  } else if (
+    bundleSecrets.previousPqLr &&
+    header.pqKeyId === bundleSecrets.previousPqLr.pqLrId &&
+    nowMs <= bundleSecrets.previousPqLr.retainUntilMs
+  ) {
+    pqSk = bundleSecrets.previousPqLr.pqLrPriv;
+  }
+  if (!pqSk) {
+    throw new OrbitCryptoError("MLKEM_FAILURE", `Missing ML-KEM secret key ${String(header.pqKeyId)}`);
+  }
+
+  const ssKem = mlKem768Decapsulate(header.ctKem, pqSk);
+
+  let dh4: Uint8Array | null = null;
+  if (header.hasOpk) {
+    const opkKp = bundleSecrets.opks.get(header.opkId ?? -1);
+    if (!opkKp) {
+      zeroize(ssKem);
+      throw new OrbitCryptoError("INVALID_PREKEY_ID", `Missing or already consumed opkId ${String(header.opkId)}`);
+    }
+    dh4 = x25519SharedSecret(opkKp.priv, header.ekAPub);
+  }
+
+  const dh1 = x25519SharedSecret(spkPriv, senderIdentityPub.ikDhPub);
+  const dh2 = x25519SharedSecret(recipientIdentity.ikDhPriv, header.ekAPub);
+  const dh3 = x25519SharedSecret(spkPriv, header.ekAPub);
+
+  const transcriptHash = buildTranscriptHash(senderIdentityPub, recipientIdentity, header);
+  const sessionKey = derivePQXDHKey(dh1, dh2, dh3, dh4, ssKem, transcriptHash, SUITE_ID);
+  const ad = buildAssociatedData(senderIdentityPub, recipientIdentity);
+
+  zeroize(dh1, dh2, dh3, dh4, ssKem);
+
+  return {
+    sessionKey,
+    ad,
+    initTag,
+    transcriptHash,
+    usedSpkPriv: spkPriv,
+    usedSpkPub: spkPub,
+  };
+}
+

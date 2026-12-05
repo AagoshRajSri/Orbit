@@ -1,4 +1,4 @@
-import { CORE_SCAFFOLD_STAGE } from "@orbit/core";
+import { PROTOCOL_VERSION } from "@orbit/core";
 import { RELAY_PROTOCOL_SCAFFOLD_STAGE } from "@orbit/relay-protocol";
 
 /**
@@ -7,7 +7,7 @@ import { RELAY_PROTOCOL_SCAFFOLD_STAGE } from "@orbit/relay-protocol";
  */
 export const CLIENT_SDK_SCAFFOLD = {
   stage: "p0-scaffold",
-  core: CORE_SCAFFOLD_STAGE,
+  coreProtocolVersion: PROTOCOL_VERSION,
   relayProtocol: RELAY_PROTOCOL_SCAFFOLD_STAGE,
 } as const;
 

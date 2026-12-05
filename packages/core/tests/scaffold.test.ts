@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { CORE_SCAFFOLD_STAGE } from "../src/index.js";
+import { PROTOCOL_VERSION, SUITE_ID } from "../src/index.js";
 
-describe("@orbit/core scaffold", () => {
-  it("exports P0 scaffold marker", () => {
-    expect(CORE_SCAFFOLD_STAGE).toBe("p0-scaffold");
+describe("@orbit/core module baseline", () => {
+  it("exports protocol version and suite id", () => {
+    expect(PROTOCOL_VERSION).toBe(1);
+    expect(SUITE_ID).toBe(1);
   });
 });
 

@@ -1,0 +1,107 @@
+import { describe, expect, it } from "vitest";
+import vectors from "./vectors/orbit_v1_vectors.json" with { type: "json" };
+import * as core from "../src/index.js";
+
+describe("@orbit/core Known-Answer Test Vectors (orbit_v1_vectors.json)", () => {
+  it("matches every committed KAT vector byte-for-byte", () => {
+    const aliceSeed = core.hexToBytes(vectors.identity.aliceSeedHex);
+    const bobSeed = core.hexToBytes(vectors.identity.bobSeedHex);
+    const alice0 = core.deriveLongTermIdentity(aliceSeed, { inboxEpoch: 0 });
+    const alice1 = core.deriveLongTermIdentity(aliceSeed, { inboxEpoch: 1 });
+    const bob0 = core.deriveLongTermIdentity(bobSeed, { inboxEpoch: 0 });
+
+    expect(core.bytesToHex(alice0.ikSigPub)).toBe(vectors.identity.aliceEpoch0.ikSigPubHex);
+    expect(core.bytesToHex(alice0.ikDhPub)).toBe(vectors.identity.aliceEpoch0.ikDhPubHex);
+    expect(core.bytesToHex(alice0.idBindingSig)).toBe(vectors.identity.aliceEpoch0.idBindingSigHex);
+    expect(core.bytesToHex(alice0.inboxId)).toBe(vectors.identity.aliceEpoch0.inboxIdHex);
+    expect(core.bytesToHex(alice0.receiveSecret)).toBe(vectors.identity.aliceEpoch0.receiveSecretHex);
+    expect(core.bytesToHex(alice1.inboxId)).toBe(vectors.identity.aliceEpoch1.inboxIdHex);
+    expect(core.bytesToHex(alice1.receiveSecret)).toBe(vectors.identity.aliceEpoch1.receiveSecretHex);
+
+    const spk = core.x25519FromSeed(core.hexToBytes(vectors.bundle.spkSeedHex));
+    const epk = core.x25519FromSeed(core.hexToBytes(vectors.bundle.epkSeedHex));
+    const opk = core.x25519FromSeed(core.hexToBytes(vectors.bundle.opkSeedHex));
+    const pqLr = core.mlKem768KeygenFromSeed(core.hexToBytes(vectors.bundle.pqSeed64Hex));
+    const ekA = core.x25519FromSeed(core.hexToBytes(vectors.pqxdh.ekASeedHex));
+
+    expect(core.bytesToHex(spk.pub)).toBe(vectors.bundle.spkPubHex);
+    expect(core.bytesToHex(epk.pub)).toBe(vectors.bundle.epkPubHex);
+    expect(core.bytesToHex(opk.pub)).toBe(vectors.bundle.opkPubHex);
+    expect(core.bytesToHex(pqLr.pub)).toBe(vectors.bundle.pqLrPubHex);
+
+    const authBytes = core.encodeBundleAuthBytes({
+      protocolVersion: core.PROTOCOL_VERSION,
+      suiteId: core.SUITE_ID,
+      deviceId: bob0.deviceId,
+      ikSigPub: bob0.ikSigPub,
+      ikDhPub: bob0.ikDhPub,
+      idBindingSig: bob0.idBindingSig,
+      spkId: vectors.bundle.spkId,
+      spkPub: spk.pub,
+      epkId: vectors.bundle.epkId,
+      epkEnvPub: epk.pub,
+      pqLrId: vectors.bundle.pqLrId,
+      pqLrPub: pqLr.pub,
+      issuedAtMs: vectors.bundle.issuedAtMs,
+      expiresAtMs: vectors.bundle.expiresAtMs,
+    });
+    expect(core.bytesToHex(authBytes)).toBe(vectors.bundle.bundleAuthBytesHex);
+    expect(
+      core.ed25519Verify(core.hexToBytes(vectors.bundle.bundleSigHex), authBytes, bob0.ikSigPub)
+    ).toBe(true);
+
+    const kem = core.mlKem768Encapsulate(pqLr.pub, core.hexToBytes(vectors.pqxdh.mlkemEncapSeed32Hex));
+    expect(core.bytesToHex(kem.cipherText)).toBe(vectors.pqxdh.ctKemHex);
+    expect(core.bytesToHex(kem.sharedSecret)).toBe(vectors.pqxdh.ssKemHex);
+    expect(
+      core.bytesToHex(core.mlKem768Decapsulate(kem.cipherText, pqLr.priv))
+    ).toBe(vectors.pqxdh.ssKemHex);
+
+    const header = {
+      protocolVersion: core.PROTOCOL_VERSION,
+      suiteId: core.SUITE_ID,
+      spkId: vectors.bundle.spkId,
+      hasOpk: true,
+      opkId: vectors.bundle.opkId,
+      pqIsOneTime: false,
+      pqKeyId: vectors.bundle.pqLrId,
+      ekAPub: ekA.pub,
+      ctKem: kem.cipherText,
+    };
+    expect(core.bytesToHex(core.encodePQXDHHeader(header))).toBe(vectors.pqxdh.headerBytesHex);
+
+    const tHash = core.buildTranscriptHash(alice0, bob0, header);
+    expect(core.bytesToHex(tHash)).toBe(vectors.pqxdh.transcriptHashHex);
+
+    const dh1 = core.x25519SharedSecret(alice0.ikDhPriv, spk.pub);
+    const dh2 = core.x25519SharedSecret(ekA.priv, bob0.ikDhPub);
+    const dh3 = core.x25519SharedSecret(ekA.priv, spk.pub);
+    const dh4 = core.x25519SharedSecret(ekA.priv, opk.pub);
+    const sk = core.derivePQXDHKey(dh1, dh2, dh3, dh4, kem.sharedSecret, tHash, core.SUITE_ID);
+    expect(core.bytesToHex(sk)).toBe(vectors.pqxdh.sessionKeyHex);
+    expect(core.bytesToHex(core.buildAssociatedData(alice0, bob0))).toBe(vectors.pqxdh.adHex);
+
+    const dhsA = core.x25519FromSeed(core.hexToBytes(vectors.ratchet.dhsASeedHex));
+    const dhStep = core.x25519SharedSecret(dhsA.priv, spk.pub);
+    const { newRK, ck } = core.kdfRK(sk, dhStep);
+    expect(core.bytesToHex(newRK)).toBe(vectors.ratchet.newRKHex);
+    expect(core.bytesToHex(ck)).toBe(vectors.ratchet.cksHex);
+
+    const { newCK, mk } = core.kdfCK(ck);
+    expect(core.bytesToHex(newCK)).toBe(vectors.ratchet.nextCksHex);
+    expect(core.bytesToHex(mk)).toBe(vectors.ratchet.mkHex);
+
+    const aad = core.buildRatchetAAD(core.hexToBytes(vectors.pqxdh.adHex), { dhPub: dhsA.pub, pn: 0, n: 0 });
+    expect(core.bytesToHex(aad)).toBe(vectors.ratchet.ratchetAadHex);
+
+    const ct = core.aeadSeal(
+      mk,
+      core.hexToBytes(vectors.ratchet.nonce24Hex),
+      core.hexToBytes(vectors.ratchet.paddedPlaintextHex),
+      aad
+    );
+    expect(core.bytesToHex(ct)).toBe(vectors.ratchet.ciphertextHex);
+    expect(core.computeSafetyNumber(alice0, bob0)).toBe(vectors.safetyNumber.digits60);
+  });
+});
+

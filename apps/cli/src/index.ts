@@ -1,4 +1,4 @@
-import { CORE_SCAFFOLD_STAGE } from "@orbit/core";
+import { PROTOCOL_VERSION } from "@orbit/core";
 import { CLIENT_SDK_SCAFFOLD } from "@orbit/client-sdk";
 
 /**
@@ -7,7 +7,7 @@ import { CLIENT_SDK_SCAFFOLD } from "@orbit/client-sdk";
  */
 export const CLI_APP_SCAFFOLD = {
   stage: "p0-scaffold",
-  core: CORE_SCAFFOLD_STAGE,
+  coreProtocolVersion: PROTOCOL_VERSION,
   clientSdk: CLIENT_SDK_SCAFFOLD.stage,
 } as const;
 
