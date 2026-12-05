@@ -1,0 +1,167 @@
+(* ============================================================================
+ * Orbit Protocol Symbolic Formal Model Skeleton (ProVerif)
+ * Phase P1 Deliverable — Verification target in Phase P2
+ *
+ * Models:
+ *   - Long-term identity binding: IK_sig (Ed25519) + IK_dh (X25519)
+ *   - Signed Prekey (SPK), One-Time Prekey (OPK), and Hybrid ML-KEM-768 (last-resort/OT)
+ *   - Fail-closed PQXDH root derivation with transcript binding & AD
+ *   - Two-turn Double Ratchet with header-bound AEAD (XChaCha20-Poly1305)
+ *   - Sealed Sender outer box (ephemeral X25519 with recipient IK_dh + inner Ed25519 sig)
+ *   - Phase-based compromise for FS, PCS, KCI, and ADR 0002 outer-layer exposure
+ * ============================================================================ *)
+
+free c: channel.                (* Public untrusted network / relay *)
+
+(* ── Abstract Cryptographic Types ───────────────────────────────────────── *)
+type sk.                        (* Diffie-Hellman scalar *)
+type pk.                        (* Diffie-Hellman public point *)
+type ssk.                       (* Ed25519 signing key *)
+type spk.                       (* Ed25519 verifying key *)
+type kem_sk.                    (* ML-KEM-768 decapsulation key *)
+type kem_pk.                    (* ML-KEM-768 encapsulation key *)
+type key.                       (* 256-bit symmetric key *)
+type seed.
+type inbox_id.
+
+(* ── Equational Theories & Primitives ───────────────────────────────────── *)
+const G: pk.
+fun dh_pub(sk): pk.
+fun dh(sk, pk): key.
+equation forall x: sk, y: sk; dh(x, dh_pub(y)) = dh(y, dh_pub(x)).
+
+fun vk(ssk): spk.
+fun sign(bitstring, ssk): bitstring.
+reduc forall m: bitstring, k: ssk; checksign(sign(m, k), vk(k)) = m.
+
+(* ML-KEM-768 abstraction: randomized encap binds secret + ciphertext *)
+fun kem_pub(kem_sk): kem_pk.
+fun kem_encap_ct(kem_pk, seed): bitstring.
+fun kem_encap_ss(kem_pk, seed): key.
+reduc forall sk_pq: kem_sk, r: seed;
+  kem_decap(kem_encap_ct(kem_pub(sk_pq), r), sk_pq) = kem_encap_ss(kem_pub(sk_pq), r).
+
+(* HKDF & Dual-Secret KDFs *)
+fun kdf_pqxdh(key, key, key, key, key, bitstring): key.
+fun kdf_rk_root(key, key): key.
+fun kdf_rk_chain(key, key): key.
+fun kdf_ck_next(key): key.
+fun kdf_ck_mk(key): key.
+fun kdf_ss(key, inbox_id, pk): key.
+
+(* AEAD (XChaCha20-Poly1305) with explicit Associated Data *)
+fun aead_enc(key, bitstring, bitstring): bitstring.
+reduc forall k: key, m: bitstring, ad: bitstring;
+  aead_dec(aead_enc(k, m, ad), k, ad) = m.
+
+(* ── Events (Properties & Correspondence) ───────────────────────────────── *)
+event SendMsg1(spk, spk, bitstring).
+event RecvMsg1(spk, spk, bitstring).
+event SendRatchetTurn2(spk, spk, bitstring).
+event RecvRatchetTurn2(spk, spk, bitstring).
+event CompromiseLongTerm(spk).
+event CompromiseRatchetState(spk).
+
+(* ── Target Security Queries (To Prove & Verify in P2) ──────────────────── *)
+
+(* 1. Secrecy of initial message payload m1 and post-turn payload m2 *)
+free secret_m1: bitstring [private].
+free secret_m2: bitstring [private].
+query attacker(secret_m1).
+query attacker(secret_m2).
+
+(* 2. Mutual Entity & Message Authentication (Injective — Replay & UKS resistance) *)
+query a: spk, b: spk, m: bitstring;
+  inj-event(RecvMsg1(a, b, m)) ==> inj-event(SendMsg1(a, b, m)).
+
+query a: spk, b: spk, m: bitstring;
+  inj-event(RecvRatchetTurn2(b, a, m)) ==> inj-event(SendRatchetTurn2(b, a, m)).
+
+(* 3. Forward Secrecy (FS): If long-term identity keys leak in later phase,
+ *    prior secret_m1 remains unknown to attacker.
+ *    Modeled cleanly by splitting phases:
+ *      phase 0: handshake + msg1 + ratchet turn 2
+ *      phase 1: out(c, IK_A_sig); out(c, IK_A_dh); out(c, IK_B_sig); out(c, IK_B_dh)
+ *)
+
+(* 4. Post-Compromise Security (PCS):
+ *    Reveal Alice/Bob session state after msg1, then Bob sends msg2 with a fresh DH ratchet key
+ *    not compromised -> query attacker(secret_m2) remains false. *)
+
+(* 5. Key-Compromise Impersonation (KCI):
+ *    Reveal Bob's long-term keys (IK_B_sig, IK_B_dh, SPK_B) in phase 0 while Alice is honest;
+ *    attacker must NOT forge RecvMsg1(Alice, Bob, m) unless Alice actually sent m. *)
+
+(* 6. ADR 0002 Sealed-Sender Tradeoff Sanity Check:
+ *    Before phase 1, attacker on channel c cannot recover sender spk from sealed envelope;
+ *    After leaking IK_B_dh in phase 1, attacker CAN open outer sealed layer (expected!). *)
+
+(* ── Skeleton Initiator / Responder Processes (Expanded & Automated in P2) ─ *)
+let Initiator(
+  idA_inbox: inbox_id, ikA_sig: ssk, ikA_dh: sk,
+  idB_inbox: inbox_id, ikB_sig_pub: spk, ikB_dh_pub: pk,
+  spkB_pub: pk, opkB_pub: pk, pqB_pub: kem_pk
+) =
+  new ekA: sk;
+  new r_pq: seed;
+  let dh1 = dh(ikA_dh, spkB_pub) in
+  let dh2 = dh(ekA, ikB_dh_pub) in
+  let dh3 = dh(ekA, spkB_pub) in
+  let dh4 = dh(ekA, opkB_pub) in
+  let ct_kem = kem_encap_ct(pqB_pub, r_pq) in
+  let ss_kem = kem_encap_ss(pqB_pub, r_pq) in
+  let transcript = (vk(ikA_sig), dh_pub(ikA_dh), ikB_sig_pub, ikB_dh_pub, spkB_pub, opkB_pub, pqB_pub, dh_pub(ekA), ct_kem) in
+  let sk_root = kdf_pqxdh(dh1, dh2, dh3, dh4, ss_kem, transcript) in
+  let ad = (vk(ikA_sig), dh_pub(ikA_dh), ikB_sig_pub, ikB_dh_pub) in
+
+  (* First ratchet sending chain step *)
+  new dhsA: sk;
+  let dhsA_pub = dh_pub(dhsA) in
+  let rk1 = kdf_rk_root(sk_root, dh(dhsA, spkB_pub)) in
+  let cks1 = kdf_rk_chain(sk_root, dh(dhsA, spkB_pub)) in
+  let mk1 = kdf_ck_mk(cks1) in
+  event SendMsg1(vk(ikA_sig), ikB_sig_pub, secret_m1);
+  let inner1 = aead_enc(mk1, secret_m1, (ad, dhsA_pub)) in
+
+  (* Sealed Sender outer wrapper *)
+  new ek_ss: sk;
+  let k_ss = kdf_ss(dh(ek_ss, ikB_dh_pub), idB_inbox, dh_pub(ek_ss)) in
+  let ss_sig = sign((idB_inbox, dh_pub(ek_ss), inner1), ikA_sig) in
+  let sealed_ct = aead_enc(k_ss, (idA_inbox, vk(ikA_sig), dh_pub(ikA_dh), ss_sig, dh_pub(ekA), ct_kem, dhsA_pub, inner1), (idB_inbox, dh_pub(ek_ss))) in
+  out(c, (idB_inbox, dh_pub(ek_ss), sealed_ct)).
+
+let Responder(
+  idB_inbox: inbox_id, ikB_sig: ssk, ikB_dh: sk,
+  spkB: sk, opkB: sk, pqB: kem_sk
+) =
+  in(c, (=idB_inbox, ek_ss_pub: pk, sealed_ct: bitstring));
+  let k_ss = kdf_ss(dh(ikB_dh, ek_ss_pub), idB_inbox, ek_ss_pub) in
+  let (idA_inbox: inbox_id, ikA_sig_pub: spk, ikA_dh_pub: pk, ss_sig: bitstring, ekA_pub: pk, ct_kem: bitstring, dhsA_pub: pk, inner1: bitstring) =
+    aead_dec(sealed_ct, k_ss, (idB_inbox, ek_ss_pub)) in
+  let (=idB_inbox, =ek_ss_pub, =inner1) = checksign(ss_sig, ikA_sig_pub) in
+
+  let dh1 = dh(spkB, ikA_dh_pub) in
+  let dh2 = dh(ikB_dh, ekA_pub) in
+  let dh3 = dh(spkB, ekA_pub) in
+  let dh4 = dh(opkB, ekA_pub) in
+  let ss_kem = kem_decap(ct_kem, pqB) in
+  let transcript = (ikA_sig_pub, ikA_dh_pub, vk(ikB_sig), dh_pub(ikB_dh), dh_pub(spkB), dh_pub(opkB), kem_pub(pqB), ekA_pub, ct_kem) in
+  let sk_root = kdf_pqxdh(dh1, dh2, dh3, dh4, ss_kem, transcript) in
+  let ad = (ikA_sig_pub, ikA_dh_pub, vk(ikB_sig), dh_pub(ikB_dh)) in
+
+  let ckr1 = kdf_rk_chain(sk_root, dh(spkB, dhsA_pub)) in
+  let mk1 = kdf_ck_mk(ckr1) in
+  let m1 = aead_dec(inner1, mk1, (ad, dhsA_pub)) in
+  event RecvMsg1(ikA_sig_pub, vk(ikB_sig), m1).
+
+(* Top-level skeleton instantiation (extended with full bundle directory,
+ * replay table, turn-2 PCS ratchet step, and compromise phase in Phase P2) *)
+process
+  new idA: inbox_id; new ikA_sig: ssk; new ikA_dh: sk;
+  new idB: inbox_id; new ikB_sig: ssk; new ikB_dh: sk;
+  new spkB: sk; new opkB: sk; new pqB: kem_sk;
+  out(c, (idA, vk(ikA_sig), dh_pub(ikA_dh), idB, vk(ikB_sig), dh_pub(ikB_dh), dh_pub(spkB), dh_pub(opkB), kem_pub(pqB)));
+  (
+    !Initiator(idA, ikA_sig, ikA_dh, idB, vk(ikB_sig), dh_pub(ikB_dh), dh_pub(spkB), dh_pub(opkB), kem_pub(pqB))
+  | !Responder(idB, ikB_sig, ikB_dh, spkB, opkB, pqB)
+  )
