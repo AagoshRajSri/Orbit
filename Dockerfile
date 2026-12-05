@@ -2,16 +2,16 @@ FROM node:20-alpine AS base
 WORKDIR /app
 
 FROM base AS backend-deps
-WORKDIR /app/backend
-COPY backend/package*.json ./
+WORKDIR /app/legacy/backend-v1
+COPY legacy/backend-v1/package*.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 
 FROM base AS production
 WORKDIR /app
 
-COPY --from=backend-deps /app/backend/node_modules ./node_modules
-COPY backend/src ./src
-COPY backend/package*.json ./
+COPY --from=backend-deps /app/legacy/backend-v1/node_modules ./node_modules
+COPY legacy/backend-v1/src ./src
+COPY legacy/backend-v1/package*.json ./
 
 ENV NODE_ENV=production
 ENV PORT=3000
