@@ -1,0 +1,37 @@
+name: Orbit Monorepo CI
+
+on:
+  push:
+    branches: [ "main", "strip/blind-relay" ]
+  pull_request:
+    branches: [ "main", "strip/blind-relay" ]
+
+jobs:
+  verify:
+    name: Build, Typecheck, Lint & Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - uses: pnpm/action-setup@a7487c4e89a18469cb1004199fc9eef394ef7d59 # v4.0.0
+
+      - uses: actions/setup-node@1d0ff469b7ec7b3cb9d3903f02189efaf593 # v4.2.0
+        with:
+          node-version: "22"
+          cache: "pnpm"
+
+      - name: Install workspace dependencies (scripts disabled via .npmrc)
+        run: pnpm install --frozen-lockfile
+
+      - name: Strict TypeScript build & project references
+        run: pnpm build
+
+      - name: ESLint security & strict TS rules
+        run: pnpm lint
+
+      - name: Unit & property test suite
+        run: pnpm test
+
+      - name: Legacy backend env-config check
+        run: cd legacy/backend-v1 && npm ci --ignore-scripts && node --check src/index.js && node scripts/test-env-config.js
+
