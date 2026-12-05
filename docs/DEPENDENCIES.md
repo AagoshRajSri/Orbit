@@ -1,40 +1,52 @@
 # Orbit Dependency Ledger
 
-> **Policy (Master Prompt V2 Section 11):** Minimize dependencies, commit `pnpm-lock.yaml`, pin exact versions for cryptographic libraries when added in Phase P2+, enforce `ignore-scripts=true` via `.npmrc`, fail CI on GPL/AGPL/LGPL/unknown licenses (`pnpm check:licenses`), and verify audit status per package before use.  
+> **Policy (Master Prompt V2 Section 11):** Minimize dependencies, commit `pnpm-lock.yaml`, pin exact versions for cryptographic libraries when added in Phase P2+, enforce `ignore-scripts=true` via `.npmrc`, fail CI on GPL/AGPL/LGPL/unknown licenses (`pnpm check:licenses`), pin GitHub Actions by full 40-char commit SHA, and verify audit status per package before use.  
 > **Verification Date:** 2026-12-05
 
 ---
 
-## 1. Active Workspace Dependencies (Phase P0)
+## 1. Active Workspace Dependencies (Phase P0–P1)
 
-Zero production runtime dependencies are installed in `packages/*` or `apps/*` during Phase P0 (scaffold only).
+Zero production runtime dependencies are installed in `packages/*` or `apps/*` during P0–P1 (spec/model phase).
 
 | Package | Version | Scope | License | Justification | Maintenance & Audit Notes |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `typescript` | `^5.9.3` (resolved `5.9.3`) | Dev (`root`) | Apache-2.0 | Strict TypeScript compiler (`strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`) | Actively maintained (Microsoft) |
-| `eslint` + `@eslint/js` | `^9.39.1` (resolved `9.39.5`) | Dev (`root`) | MIT | Static analysis & lint gate across `packages/` and `apps/` | ESLint 9 LTS line (consider v10 migration later when `eslint-plugin-security` supports it cleanly) |
+| `eslint` + `@eslint/js` | `^9.39.1` (resolved `9.39.5`) | Dev (`root`) | MIT | Static analysis & lint gate across `packages/` and `apps/` | ESLint 9 LTS line (evaluate ESLint 10 later when `eslint-plugin-security` supports it cleanly) |
 | `typescript-eslint` | `^8.46.3` (resolved `8.74.0`) | Dev (`root`) | MIT | Type-checked TypeScript lint rules (`strictTypeChecked`, forbid `any`) | Actively maintained |
-| `eslint-plugin-security` | `^3.0.1` | Dev (`root`) | Apache-2.0 | Security lint checks in JS/TS workspace | Stable; evaluated alongside strict TS rules |
+| `eslint-plugin-security` | `^3.0.1` | Dev (`root`) | Apache-2.0 | Security lint checks in JS/TS workspace | Stable |
 | `vitest` | `^3.2.4` (resolved `3.2.7`) | Dev (`root`) | MIT | Unit, integration, and regression test runner | Actively maintained |
 | `fast-check` | `^3.23.2` | Dev (`root`) | MIT | Property-based testing for ratchet, codecs, and state transitions (P2+) | Actively maintained |
-| `@types/node` | `^22.15.3` (resolved `22.20.7`) | Dev (`root`) | MIT | Node 22 standard library types for CLI/relay/build scripts | Actively maintained |
+| `@types/node` | `^22.15.3` (resolved `22.20.7`) | Dev (`root`) | MIT | Node 22 standard library types | Actively maintained |
 
 ---
 
-## 2. Planned Production Cryptographic Dependencies (Locked by ADR 0001 — Installed in P2/P4)
+## 2. Planned Production Cryptographic & Transport Dependencies (Locked / Gated)
 
-These packages are locked by [ADR 0001](adr/0001-cryptographic-primitives-and-protocol.md) and **not yet installed** in P0. Exact pinned versions will be committed in P2 (`packages/core`).
-
-| Package | Target Phase | Planned Exact Version Check | License | Purpose | Verified Audit Status |
+| Package | Target Phase | Planned Exact Version Check | License | Purpose | Verified Audit & License Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `@noble/curves` | P2 (`@orbit/core`) | Latest verified `2.4.0` | MIT | `X25519` ECDH + `Ed25519` signatures | Audited by Cure53 (`ed25519` Feb 2022; full curves `v1.6.0` Sept 2024, OpenSats) & Trail of Bits (Feb 2023). Changelog from `1.6.0` -> `2.4.0` must be reviewed before pin. |
+| `@noble/curves` | P2 (`@orbit/core`) | Latest verified `2.4.0` | MIT | `X25519` ECDH + `Ed25519` signatures | Audited by Cure53 (`ed25519` Feb 2022; full curves `v1.6.0` Sept 2024, OpenSats) & Trail of Bits (Feb 2023). Inspect `1.6.0 -> 2.4.0` diff before P2 pin. |
 | `@noble/hashes` | P2 (`@orbit/core`), P4 (`client-sdk`) | Latest verified `2.4.0` | MIT | `SHA-256`, `HKDF-SHA-256`, `Argon2id` | Core stack audited by Cure53 (Dec 2021–Jan 2022). **FLAG:** Confirm independent audit coverage of `argon2id` (`@noble/hashes/argon2.js`) in `v2.4.0` before shipping P4 VaultStore (`UNVERIFIED` separately). |
-| `@noble/ciphers` | P2 (`@orbit/core`) | Latest verified `2.4.0` | MIT | `XChaCha20-Poly1305` AEAD (message & vault encryption) | Audited by Cure53 (`v1.0.0`, Sept 2024, OpenSats). Avoids T-table AES timing trade-off by using XChaCha20-Poly1305. |
-| `@noble/post-quantum` | P2 (`@orbit/core`) | Latest verified `0.7.1` | MIT | `ML-KEM-768` (FIPS 203) hybrid PQ KEM | **UNAUDITED independently** (self-audited `v0.6.1` April 2026 + NIST ACVP vectors). Used strictly fail-closed in hybrid composition with X25519; include in P9 external audit scope. |
+| `@noble/ciphers` | P2 (`@orbit/core`) | Latest verified `2.4.0` | MIT | `XChaCha20-Poly1305` AEAD | Audited by Cure53 (`v1.0.0`, Sept 2024, OpenSats). Avoids T-table AES timing trade-off by using XChaCha20-Poly1305. |
+| `@noble/post-quantum` | P2 (`@orbit/core`) | Latest verified `0.7.1` | MIT | `ML-KEM-768` (FIPS 203) hybrid PQ KEM | **NOT independently audited** (self-audited `v0.6.1` April 2026 + NIST ACVP vectors). Used fail-closed in hybrid composition with X25519; must undergo external audit in P9. |
+| `ws` | P3 (`@orbit/relay`) | Verify at P3 | MIT | Default WebSocket transport for relay | Pure JS RFC 6455; benchmarked first in P3 before considering alternatives. |
+| `uWebSockets.js` *(conditional fallback only)* | P3 *(only if `ws` misses targets)* | `UNVERIFIED` | **`UNVERIFIED`** *(secondary summaries describe mixed Apache-2.0 / all-rights-reserved repo terms — DO NOT USE until primary `github.com/uNetworking/uWebSockets.js` license & binary provenance are directly read and approved)* | High-throughput native WS | **Blocked** unless `ws` benchmarks fail targets **AND** primary-source license/distribution audit passes. |
 
 ---
 
-## 3. Frozen Legacy Reference (`legacy/backend-v1`)
+## 3. GitHub Actions SHA Pinning Verification Log
 
-`legacy/backend-v1` retains its existing `package-lock.json` (`express`, `mongoose`, `socket.io`, `ioredis`, `bcryptjs`, `jsonwebtoken`, `zod`, `helmet`, etc.) isolated outside the `pnpm-workspace.yaml` graph strictly as a frozen Phase 1 reference. Do **not** deploy `legacy/backend-v1` or reuse its dependencies without independent review in P3.
+Verified on **2026-12-05** against GitHub release index sources for [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) and [`.github/workflows/security.yml`](../.github/workflows/security.yml):
 
+| Action | Pinned Commit SHA (40 hex) | Release Tag | Status / Action Taken |
+| :--- | :--- | :--- | :--- |
+| `actions/checkout` | `11bd71901bbe5b1630ceea73d27597364c9af683` | `v4.2.2` | **Verified** on `github.com/actions/checkout/releases/tag/v4.2.2` (`40` chars, valid). |
+| `pnpm/action-setup` | `41ff72655975bd51cab0327fa583b6e92b6d3061` | `v4.2.0` | **Updated in P1:** previous `a7487c4...` (`v4.0.0`) lacked direct GitHub release confirmation; replaced with verified `v4.2.0` SHA `41ff72655975bd51cab0327fa583b6e92b6d3061`. |
+| `actions/setup-node` | `49933ea5288caeca8642d1e84afbd3f7d6820020` | `v4.4.0` | **Fixed mismatch in P1:** previous `1d0ff469b7ec7b3cb9d3903f02189efaf593` was truncated (`36` chars!); replaced with verified `40`-char `v4.4.0` SHA. |
+| `gitleaks/gitleaks-action` | `e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e` | `v3.0.0` | **Verified** on `github.com/gitleaks/gitleaks-action` (`v3.0.0` Node 24 compatible, `40` chars, valid). |
+
+---
+
+## 4. Frozen Legacy Reference (`legacy/backend-v1`)
+
+`legacy/backend-v1` retains its existing `package-lock.json` isolated outside `pnpm-workspace.yaml` strictly as a frozen Phase 1 reference (non-deployable).

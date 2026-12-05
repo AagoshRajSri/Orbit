@@ -46,7 +46,7 @@
 - [ ] **Clean-Room Rule:** Do not copy code from Signal, Shhh, Session, SimpleX, or other messaging apps; rely only on standard libraries and public specifications, credited in `NOTICE`.
 - [ ] **Dependency License Audit:** Run automated license checker in CI (`npm audit` + license check). **Block GPL/AGPL dependencies** (including `libsignal` AGPL bindings) unless explicitly approved by owner.
 - [ ] **Asset Provenance:** Remove all fonts, sounds, images, and ML models with unclear licenses; document every retained asset's permissive license in `NOTICE`.
-- [ ] **Trademark Clearance:** Research trademark conflicts for `"Orbit"` across target jurisdictions/app stores before public branding; keep internal codename separate from final public brand name.
+- [ ] **Pre-Beta Name & Trademark Gate (`BLOCKING PRE-BETA`):** Keep `"Orbit"` strictly as an internal codename; **choose a final public project name and complete a trademark clearance search** across target jurisdictions and app stores before invite-only adult beta or any public release.
 - [ ] **Secret Hygiene & Clean Git History Before Open-Sourcing:**
   - Rotate/invalidate all previously committed fallback/admin credentials and exposed Atlas cluster topology references.
   - Publish a clean-history repository (fresh orphan/squashed history or verified `git filter-repo` rewrite) and verify with `gitleaks` before making the repo public.
@@ -70,7 +70,7 @@
 
 1. **Private Development Repo** — Strip, migrate to TypeScript strict, implement blind relay + audited crypto + benchmarks.
 2. **Clean History + `SECURITY.md`** — Clean git history, `gitleaks` zero findings, coordinated vulnerability disclosure policy published.
-3. **Open-Source Repo (Honest README)** — Public source inspection (pre-audit clearly stated).
+3. **Pre-Beta Name + Trademark Gate + Open-Source Repo (Honest README)** — Final public name chosen & trademark search completed; clean source published with explicit pre-audit warning.
 4. **Invite-Only Adult Beta (18+)** — Limited adult testing cohort.
 5. **External Security Audit + Legal Counsel Sign-Off** *(MANDATORY GATE)* — Resolve audit findings and complete Section 5 legal review.
 6. **Public Launch.**

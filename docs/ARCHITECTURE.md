@@ -46,9 +46,15 @@ Orbit/
    - **Zero** emails, phone numbers, public usernames, IP logs, contact lists, or message bodies.
 2. **RAM-Only Relay (`apps/relay` — P3):**
    - **Fail-closed startup check:** Verifies Redis persistence (`save` snapshots & `appendonly` AOF) is **disabled**; refuses to boot otherwise.
+   - **Queue TTL & Caps (Configurable):** Default **`72h` TTL**, **`1,000` messages** and **`16 MiB`** max per inbox. When full, `SEND` returns `QUEUE_FULL`. On relay/Redis restart or TTL expiry, un-delivered envelopes are **permanently lost** by design (graceful shutdown drains active sockets first).
+   - **Transport (`ws` first):** Starts with MIT-licensed `ws`; benchmarked in P3. `uWebSockets.js` will be considered **only if** `ws` fails benchmark targets **and** its primary-source license/binary distribution terms (`UNVERIFIED`) are verified acceptable.
+   - **Hosting (Direct TLS 1.3 Origin):** No CDN/WAF proxy in v1/beta. Orbit logs no IPs, but the host provider sees ingress IPs (`THREAT_MODEL.md`, `PRIVACY_POLICY.md`).
    - **Authentication:** Challenge-response proof of `receive_secret` (`inbox_id` alone can never authenticate, drain, or ack).
-   - **Authorization check on send:** Valid per-contact `delivery_token` hash or request-mode `request_token` + PoW, served from bounded-staleness memory cache on the hot path (zero DB read/write per message).
-3. **Encrypted Media Blob Store (P8 — S3-compatible):**
+   - **Authorization check on send:** Valid per-contact `delivery_token` hash or request-mode `request_token` + adaptive light PoW, served from bounded-staleness memory cache on the hot path (zero DB read/write per message).
+3. **Recovery & Storage Model (v1):**
+   - **Zero server-side backups in v1.** Identity is seed-derived (`ORBIT_PROTOCOL.md`, pending final derivation approval) and shown once as a recovery phrase, plus an optional local encrypted export of contacts/history (`VaultStore`).
+   - **No Ratchet Header Encryption in v1:** Relies on Sealed Sender (`ADR 0002`).
+4. **Encrypted Media Blob Store (P8 — S3-compatible):**
    - Upload-then-send chunked `XChaCha20-Poly1305` ciphertext blobs with random per-file keys (inside the E2EE payload only), mandatory TTL, and optional 1:1 `burn`.
 
 ---
@@ -74,8 +80,8 @@ Relay ---> Recipient (active authenticated connection for dest_inbox_id):
 
 ---
 
-## 5. Pending Benchmark & Owner Decisions (Section 4 "ASK ME")
+## 5. Benchmark Targets Before Any Transport Re-Evaluation (P3)
 
-Before finalizing `apps/relay` queue/transport internals in P3, benchmark harnesses will measure:
-1. **Redis primitive:** Lists (`LMOVE` + processing list + Lua) vs Streams (`XADD`/`XREADGROUP`/`XACK`+`XDEL` Lua) under memory reclamation & crash tests.
-2. **Transport:** `ws` vs `uWebSockets.js` (checking its mixed Apache-2.0 / proprietary repo notice carefully) vs `Socket.IO` vs `WebTransport` across `p50`/`p95`/`p99` end-to-end latency, throughput, connections/GB RAM, and firewall compatibility.
+`apps/relay` starts with **`ws`** (pure JS, MIT) and binary framing (`@orbit/relay-protocol`). Benchmark harnesses in `docs/benchmarks/` will measure:
+1. **Redis primitive:** Lists (`LMOVE` + processing list + Lua) vs Streams (`XADD`/`XREADGROUP`/`XACK`+`XDEL` Lua) under memory reclamation (`72h` TTL / `1,000` msgs / `16 MiB` caps) & crash tests.
+2. **Transport (`ws` baseline):** `p50`/`p95`/`p99` end-to-end send-to-decrypt latency, sustained msgs/sec, RAM/conn, and reconnect drain speed (`uWebSockets.js` evaluated only if `ws` misses numeric targets AND license verification passes).
