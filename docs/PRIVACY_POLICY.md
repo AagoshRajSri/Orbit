@@ -48,6 +48,7 @@ If you choose to report an abusive message, your client voluntarily decrypts and
 
 ## 4. Client Storage & Tiers
 
-- **Default Mode (`MemoryStore`):** Messages and keys stay in volatile memory and clear when closed/locked.
-- **Opt-In Local Vault / Export:** Stored encrypted locally on your own device (`Argon2id` + `XChaCha20-Poly1305`).
+- **Tier 1 — Keys & Contacts (Encrypted at Rest by Default):** Long-term keys, session ratchets, and your local contact list are stored encrypted locally (OS keystore in native builds; IndexedDB wrapped by a non-extractable browser key, subject to same-origin XSS limits).
+- **Tier 2 — Message History (Not Stored by Default):** Plaintext conversation history is kept in memory only unless you opt into a local encrypted vault/export (`Argon2id` + `XChaCha20-Poly1305`).
+- **Tier 3 — Optional Ephemeral Mode:** Nothing is persisted on device; you restore your identity via your 24-word recovery phrase each launch.
 - **Browser ("Convenience Tier") vs. Native ("Strong Tier"):** Browser sessions execute JavaScript served by the web server; native Tauri builds (planned) ship signed local binaries using OS keystores.

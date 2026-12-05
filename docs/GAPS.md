@@ -16,8 +16,13 @@
 - **Header Encryption:** Closed for v1 — deferred per [ADR 0002](adr/0002-no-header-encryption-rely-on-sealed-sender.md) (rely on Sealed Sender; long-term `IK_dh` compromise tradeoff explicitly documented).
 - **Action SHAs:** Audited & fixed in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml), [`security.yml`](../.github/workflows/security.yml), and logged in [`DEPENDENCIES.md`](DEPENDENCIES.md) §3 (`actions/setup-node` had truncated 36-char SHA; `pnpm/action-setup` updated to verified `v4.2.0`).
 
-### Remaining Owner Gate Decision at P1
-- **Seed Derivation Option (`ORBIT_PROTOCOL.md` §2.2):** Choose between Option A (24-word 256-bit BIP-39 -> direct HKDF) vs Option B (with optional 25th Argon2id passphrase) AND confirm Option C1 (derive `inbox_id` + `receive_secret` from seed so restored identities remain reachable at the same inbox).
+### Resolved at P1 -> Finalized in Spec
+- **Seed Derivation:** Locked Option A (24-word 256-bit recovery phrase, no extra passphrase in v1, `seed_version = 0x01`) + C1 (`inbox_id` + `receive_secret` derived with `inbox_epoch`); strictly long-term identity material only ([`ORBIT_PROTOCOL.md` §2.2](spec/ORBIT_PROTOCOL.md#22-locked-seed-derivation-specification-option-a--c1)).
+- **3-Tier Storage Model:** Corrected per owner decision — Tier 1 encrypted keys/contacts by default; Tier 2 message history NOT stored by default (opt-in vault); Tier 3 optional ephemeral mode.
+- **Sealed Sender Outer Key:** Revised [ADR 0002](adr/0002-no-header-encryption-rely-on-sealed-sender.md) to use rotating signed `EPK_env` (`7d` active + `7d` grace) rather than long-term `IK_dh`.
+- **Action SHAs:** Verified directly via `git ls-remote <repo> "refs/tags/<tag>*"` and recorded verbatim in [`DEPENDENCIES.md`](DEPENDENCIES.md) §3 (`actions/checkout`, dereferenced `pnpm/action-setup^{}`, `actions/setup-node`, `gitleaks/gitleaks-action`).
+
+*(Open P2 Gaps carried forward cleanly: `G-01..G-11` — note `proverif` is not installed locally (`PROVERIF_MISSING`), tracked under `G-06`.)*
 
 ---
 

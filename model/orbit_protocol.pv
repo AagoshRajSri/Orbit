@@ -100,7 +100,7 @@ query a: spk, b: spk, m: bitstring;
 let Initiator(
   idA_inbox: inbox_id, ikA_sig: ssk, ikA_dh: sk,
   idB_inbox: inbox_id, ikB_sig_pub: spk, ikB_dh_pub: pk,
-  spkB_pub: pk, opkB_pub: pk, pqB_pub: kem_pk
+  spkB_pub: pk, epkEnvB_pub: pk, opkB_pub: pk, pqB_pub: kem_pk
 ) =
   new ekA: sk;
   new r_pq: seed;
@@ -110,7 +110,7 @@ let Initiator(
   let dh4 = dh(ekA, opkB_pub) in
   let ct_kem = kem_encap_ct(pqB_pub, r_pq) in
   let ss_kem = kem_encap_ss(pqB_pub, r_pq) in
-  let transcript = (vk(ikA_sig), dh_pub(ikA_dh), ikB_sig_pub, ikB_dh_pub, spkB_pub, opkB_pub, pqB_pub, dh_pub(ekA), ct_kem) in
+  let transcript = (vk(ikA_sig), dh_pub(ikA_dh), ikB_sig_pub, ikB_dh_pub, spkB_pub, epkEnvB_pub, opkB_pub, pqB_pub, dh_pub(ekA), ct_kem) in
   let sk_root = kdf_pqxdh(dh1, dh2, dh3, dh4, ss_kem, transcript) in
   let ad = (vk(ikA_sig), dh_pub(ikA_dh), ikB_sig_pub, ikB_dh_pub) in
 
@@ -123,19 +123,19 @@ let Initiator(
   event SendMsg1(vk(ikA_sig), ikB_sig_pub, secret_m1);
   let inner1 = aead_enc(mk1, secret_m1, (ad, dhsA_pub)) in
 
-  (* Sealed Sender outer wrapper *)
+  (* Sealed Sender outer wrapper: uses rotating EPK_env (NOT long-term IK_dh) *)
   new ek_ss: sk;
-  let k_ss = kdf_ss(dh(ek_ss, ikB_dh_pub), idB_inbox, dh_pub(ek_ss)) in
+  let k_ss = kdf_ss(dh(ek_ss, epkEnvB_pub), idB_inbox, dh_pub(ek_ss)) in
   let ss_sig = sign((idB_inbox, dh_pub(ek_ss), inner1), ikA_sig) in
   let sealed_ct = aead_enc(k_ss, (idA_inbox, vk(ikA_sig), dh_pub(ikA_dh), ss_sig, dh_pub(ekA), ct_kem, dhsA_pub, inner1), (idB_inbox, dh_pub(ek_ss))) in
   out(c, (idB_inbox, dh_pub(ek_ss), sealed_ct)).
 
 let Responder(
   idB_inbox: inbox_id, ikB_sig: ssk, ikB_dh: sk,
-  spkB: sk, opkB: sk, pqB: kem_sk
+  spkB: sk, epkEnvB: sk, opkB: sk, pqB: kem_sk
 ) =
   in(c, (=idB_inbox, ek_ss_pub: pk, sealed_ct: bitstring));
-  let k_ss = kdf_ss(dh(ikB_dh, ek_ss_pub), idB_inbox, ek_ss_pub) in
+  let k_ss = kdf_ss(dh(epkEnvB, ek_ss_pub), idB_inbox, ek_ss_pub) in
   let (idA_inbox: inbox_id, ikA_sig_pub: spk, ikA_dh_pub: pk, ss_sig: bitstring, ekA_pub: pk, ct_kem: bitstring, dhsA_pub: pk, inner1: bitstring) =
     aead_dec(sealed_ct, k_ss, (idB_inbox, ek_ss_pub)) in
   let (=idB_inbox, =ek_ss_pub, =inner1) = checksign(ss_sig, ikA_sig_pub) in
@@ -145,7 +145,7 @@ let Responder(
   let dh3 = dh(spkB, ekA_pub) in
   let dh4 = dh(opkB, ekA_pub) in
   let ss_kem = kem_decap(ct_kem, pqB) in
-  let transcript = (ikA_sig_pub, ikA_dh_pub, vk(ikB_sig), dh_pub(ikB_dh), dh_pub(spkB), dh_pub(opkB), kem_pub(pqB), ekA_pub, ct_kem) in
+  let transcript = (ikA_sig_pub, ikA_dh_pub, vk(ikB_sig), dh_pub(ikB_dh), dh_pub(spkB), dh_pub(epkEnvB), dh_pub(opkB), kem_pub(pqB), ekA_pub, ct_kem) in
   let sk_root = kdf_pqxdh(dh1, dh2, dh3, dh4, ss_kem, transcript) in
   let ad = (ikA_sig_pub, ikA_dh_pub, vk(ikB_sig), dh_pub(ikB_dh)) in
 
@@ -159,9 +159,9 @@ let Responder(
 process
   new idA: inbox_id; new ikA_sig: ssk; new ikA_dh: sk;
   new idB: inbox_id; new ikB_sig: ssk; new ikB_dh: sk;
-  new spkB: sk; new opkB: sk; new pqB: kem_sk;
-  out(c, (idA, vk(ikA_sig), dh_pub(ikA_dh), idB, vk(ikB_sig), dh_pub(ikB_dh), dh_pub(spkB), dh_pub(opkB), kem_pub(pqB)));
+  new spkB: sk; new epkEnvB: sk; new opkB: sk; new pqB: kem_sk;
+  out(c, (idA, vk(ikA_sig), dh_pub(ikA_dh), idB, vk(ikB_sig), dh_pub(ikB_dh), dh_pub(spkB), dh_pub(epkEnvB), dh_pub(opkB), kem_pub(pqB)));
   (
-    !Initiator(idA, ikA_sig, ikA_dh, idB, vk(ikB_sig), dh_pub(ikB_dh), dh_pub(spkB), dh_pub(opkB), kem_pub(pqB))
-  | !Responder(idB, ikB_sig, ikB_dh, spkB, opkB, pqB)
+    !Initiator(idA, ikA_sig, ikA_dh, idB, vk(ikB_sig), dh_pub(ikB_dh), dh_pub(spkB), dh_pub(epkEnvB), dh_pub(opkB), kem_pub(pqB))
+  | !Responder(idB, ikB_sig, ikB_dh, spkB, epkEnvB, opkB, pqB)
   )

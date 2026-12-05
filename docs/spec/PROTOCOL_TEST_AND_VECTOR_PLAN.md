@@ -46,10 +46,11 @@
      - Explicit typed failure returned
      - Persisted session state checksum unchanged before/after every malformed input.
 
-5. **End-to-End Receipts, Sender Outbox, TTL & Graceful Restart Tests (`P2–P5`):**
-   - **State machine (`client-sdk` P4):** Verify transitions `Sending` (local outbox retry on dropped socket) -> `Sent` (only on `RELAY_ACCEPT_ACK(envelope_id)`) -> `Delivered` (only on E2E decrypted `DELIVERY_RECEIPT(target_envelope_id)`); tampered receipt AEAD does not advance state; closing app wipes memory-only outbox cleanly.
-   - **Queue TTL & caps (`apps/relay` P3):** Verify `72h` expiry (using test-injected TTL/clock config), `1,000` message count cap, and `16 MiB` byte cap reject excess sends with uniform `QUEUE_FULL` without losing already-queued messages.
-   - **Graceful shutdown & restart (`apps/relay` P3 chaos tests):**
-     - `SIGTERM` stops accepting new `SEND`s, drains connected sockets (`DELIVER` -> `DELIVER_ACK`), and exits cleanly.
-     - Hard Redis/relay restart with persistence OFF wipes un-delivered RAM queue cleanly; verify client UI displays accurate `Sent -> not yet delivered (72h/restart expiry)` status when receipt never arrives.
-   - **Verification UI (`apps/web` P5):** Playwright E2E test confirming unverified badge -> QR/60-digit verification -> hard block on `KEY_CHANGED`.
+5. **Seed Derivation, Replay Partitioning, `SESSION_BREAK` & Receipt Tests (`P2–P5`):**
+   - **Seed separation & rotation (`P2`):** Verify 24-word BIP-39 phrase determinism across `seed_version` / `inbox_epoch`; assert `@orbit/core` exposes **zero** derivation path from `master_seed` for `SPK`, `OPK`, `EPK_env`, `PQ_PK_*`, `EK_*`, or ratchet keys (forward secrecy invariant).
+   - **Partitioned `seen_init_cache` flood tests (`P2`):** Verify `init_tag` entries partition by `spk_id`, expire/drop cleanly when an `SPK` expires, and **reject** new entries (`INIT_CACHE_FULL`) without evicting previously recorded tags when a partition reaches `25,000`.
+   - **`SESSION_BREAK` & automatic re-handshake (`P2` / `P4`):** Simulate counter gap `> MAX_SKIP_PER_CALL (100)` (e.g., after queue TTL expiry or overflow) -> assert explicit `SESSION_BREAK` event, stale ratchet teardown, automatic fresh PQXDH handshake under unchanged pinned identity, and clean subsequent decryption.
+   - **Rotating `EPK_env` Sealed Sender (`P2`):** Verify sealing against `EPK_env` + `epk_id`, decryption across active + 7d grace `EPK_env`, rejection after expiry/zeroing, and that compromising `IK_dh` alone fails to unwrap expired `EPK_env` boxes.
+   - **Delivery receipts setting & outbox decoupling (`P2`–`P5`):** Verify transitions `Sending -> Sent` (only on `RELAY_ACCEPT_ACK`, stopping outbox retry even when peer receipts are OFF) -> `Delivered` (only when peer enables `sendDeliveryReceipts` and `0x02` `DELIVERY_RECEIPT` passes AEAD); receipt envelopes never trigger receipt loops.
+   - **Queue TTL, caps & graceful restart (`P3`–`P5`):** `72h` expiry, `1,000` msgs / `16 MiB` `QUEUE_FULL`, `SIGTERM` drain (`DELIVER` -> `DELIVER_ACK`), Redis restart loss + UI wording (`Sent -> not yet delivered` explanation).
+   - **Verification UI (`P5`):** Playwright E2E test confirming 3-word recovery check, unverified badge -> QR/60-digit verification, 3-tier storage modes, and `KEY_CHANGED` send block.

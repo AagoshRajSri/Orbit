@@ -34,16 +34,24 @@ Zero production runtime dependencies are installed in `packages/*` or `apps/*` d
 
 ---
 
-## 3. GitHub Actions SHA Pinning Verification Log
+## 3. GitHub Actions SHA Pinning Verification Log (`git ls-remote`)
 
-Verified on **2026-12-05** against GitHub release index sources for [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) and [`.github/workflows/security.yml`](../.github/workflows/security.yml):
+Verified directly against GitHub via `git ls-remote <repo> "refs/tags/<tag>*"` on **2026-12-05** for [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) and [`.github/workflows/security.yml`](../.github/workflows/security.yml):
+
+```text
+11bd71901bbe5b1630ceea73d27597364c9af683	refs/tags/v4.2.2       (actions/checkout)
+9fd676a19091d4595eefd76e4bd31c97133911f1	refs/tags/v4.2.0       (pnpm/action-setup annotated tag object)
+41ff72655975bd51cab0327fa583b6e92b6d3061	refs/tags/v4.2.0^{}    (pnpm/action-setup dereferenced commit SHA)
+49933ea5288caeca8642d1e84afbd3f7d6820020	refs/tags/v4.4.0       (actions/setup-node)
+e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e	refs/tags/v3.0.0       (gitleaks/gitleaks-action)
+```
 
 | Action | Pinned Commit SHA (40 hex) | Release Tag | Status / Action Taken |
 | :--- | :--- | :--- | :--- |
-| `actions/checkout` | `11bd71901bbe5b1630ceea73d27597364c9af683` | `v4.2.2` | **Verified** on `github.com/actions/checkout/releases/tag/v4.2.2` (`40` chars, valid). |
-| `pnpm/action-setup` | `41ff72655975bd51cab0327fa583b6e92b6d3061` | `v4.2.0` | **Updated in P1:** previous `a7487c4...` (`v4.0.0`) lacked direct GitHub release confirmation; replaced with verified `v4.2.0` SHA `41ff72655975bd51cab0327fa583b6e92b6d3061`. |
-| `actions/setup-node` | `49933ea5288caeca8642d1e84afbd3f7d6820020` | `v4.4.0` | **Fixed mismatch in P1:** previous `1d0ff469b7ec7b3cb9d3903f02189efaf593` was truncated (`36` chars!); replaced with verified `40`-char `v4.4.0` SHA. |
-| `gitleaks/gitleaks-action` | `e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e` | `v3.0.0` | **Verified** on `github.com/gitleaks/gitleaks-action` (`v3.0.0` Node 24 compatible, `40` chars, valid). |
+| `actions/checkout` | `11bd71901bbe5b1630ceea73d27597364c9af683` | `v4.2.2` | **Verified** lightweight tag -> commit SHA matches exactly. |
+| `pnpm/action-setup` | `41ff72655975bd51cab0327fa583b6e92b6d3061` | `v4.2.0^{}` | **Verified** dereferenced annotated tag (`^{}`) commit SHA matches exactly. |
+| `actions/setup-node` | `49933ea5288caeca8642d1e84afbd3f7d6820020` | `v4.4.0` | **Fixed mismatch & verified:** replaced truncated 36-char SHA with verified 40-char commit SHA. |
+| `gitleaks/gitleaks-action` | `e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e` | `v3.0.0` | **Verified** lightweight tag -> commit SHA matches exactly. |
 
 ---
 
