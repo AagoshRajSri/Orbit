@@ -24,11 +24,13 @@
     "@stryker-mutator/core": "^9.6.1",
     "@stryker-mutator/vitest-runner": "^9.6.1",
     "@types/node": "^22.15.3",
+    "@types/ws": "^8.18.2",
     "eslint": "^9.39.1",
     "eslint-plugin-security": "^3.0.1",
     "fast-check": "^3.23.2",
     "typescript": "^5.8.3",
     "typescript-eslint": "^8.46.3",
-    "vitest": "^3.2.4"
+    "vitest": "^3.2.4",
+    "ws": "^8.23.1"
   }
 }
