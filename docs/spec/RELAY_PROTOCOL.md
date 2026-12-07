@@ -62,11 +62,12 @@ Single source of truth: `@orbit/core`'s `SealedEnvelope` does **not** carry `tok
    `relay_origin_len (u16) || relay_origin (utf8) || nonce (32 B) || server_pow_nonce (16 B) || server_ts_ms (u64) || default_pow_difficulty (u8)`
 2. **`0x02` `AUTH_RESPONSE` (Client -> Relay):**
    `inbox_id (16 B) || device_id (u32) || client_ts_ms (u64) || has_tls_exporter (u8) || tls_exporter (32 B, zeros if has_tls_exporter=0) || auth_pub (32 B) || auth_sig (64 B)`
-   - **Required Origin Binding:** The client MUST verify `challenge.relay_origin === dialed_origin` (aborting immediately if they differ) and MUST sign the **`dialed_origin`** it actually connected to (never the untrusted challenge field).
-   - **Optional Native Channel Binding (RFC 9266 `tls-exporter`):** Native Node/Tauri clients (`TLSSocket.prototype.exportKeyingMaterial(32, "EXPORTER-Channel-Binding", Buffer.alloc(0))` verified available on Node `v22.13.1`) set `has_tls_exporter = 1` and supply the 32-byte RFC 9266 `tls-exporter` value. **Web browser clients cannot access `tls-exporter` via browser WebSocket APIs** and set `has_tls_exporter = 0` + `0^32` (relying on required `dialed_origin` binding + TLS 1.3 WebPKI).
+   - **Required Origin Binding & Canonical Origin Format:** Both client and relay MUST canonicalize origin strings to `scheme://punycode_host:explicit_port` with lowercase scheme/host, explicit port (including `:443`), and **no trailing slash** (e.g. `wss://relay.example.com:443`). The client MUST verify `challenge.relay_origin === dialed_origin` (aborting immediately if they differ) and MUST sign the **`dialed_origin`** it actually connected to (never the untrusted challenge field).
+   - **Optional Native Channel Binding (RFC 9266 `tls-exporter` — Direct TLS Only):** `has_tls_exporter = 1` is supported **only when the relay terminates TLS 1.3 directly** on the Node `TLSSocket` (`TLSSocket.prototype.exportKeyingMaterial(32, "EXPORTER-Channel-Binding", Buffer.alloc(0))` verified on Node `v22.13.1`). If direct TLS termination is disabled (unsupported proxy mode), the relay MUST disable `tls-exporter` and reject `has_tls_exporter = 1` with `ERROR(BAD_FRAME)`. **Web browser clients cannot access `tls-exporter` via browser WebSocket APIs** and set `has_tls_exporter = 0` + `0^32` (relying on required canonical `dialed_origin` binding + TLS 1.3 WebPKI).
    - `auth_sig = Ed25519_Sign(auth_priv, lp("Orbit-Relay-AuthSig-v1") || lp(dialed_origin) || has_tls_exporter || tls_exporter || inbox_id || device_id || nonce || server_ts_ms || client_ts_ms)`.
    - Relay verifies `SHA-256(auth_pub) == auth_pub_hash`, `|server_ts_ms - client_ts_ms| <= 300_000 ms`, `tls_exporter` match whenever `has_tls_exporter == 1`, and `Ed25519_Verify(auth_pub, ..., auth_sig)` against its own canonical `relay_origin`. **A challenge forwarded from another relay fails origin verification.**
 3. **`0x03` `AUTH_OK` (Relay -> Client):** `session_ttl_ms (u32) || active_queue_count (u32) || active_queue_bytes (u64)`
+   - **`OWNER` Multi-Session Rule (Single Device):** For any `(inbox_id, device_id)`, **newest authenticated `OWNER` connection wins** — upon `AUTH_OK`, the relay immediately closes any prior active `OWNER` WebSocket for that `(inbox_id, device_id)` with WebSocket close code `4001` (`SUPERSEDED_BY_NEW_SESSION`).
 
 ### 3.2 `ANONYMOUS SEND` Challenge & Envelope Routing (`0x04`, `0x10` – `0x13`)
 
@@ -77,7 +78,8 @@ Single source of truth: `@orbit/core`'s `SealedEnvelope` does **not** carry `tok
    - `auth_mode = 0x01` (`DELIVERY_TOKEN`): `delivery_token (32 B)`
    - `auth_mode = 0x02` (`REQUEST_TOKEN_AND_POW`): `request_token (32 B) || pow_epoch_bucket (u64) || pow_nonce (u64)`
    - `sealed_len <= MAX_SEALED_PAYLOAD_BYTES` (`70,656 B`).
-   - **Per-Inbox `envelope_id` Deduplication:** Relay maintains a bounded per-`dest_inbox_id` `envelope_id` dedup set (`72h` TTL, capped at `2,000` IDs); duplicate `envelope_id`s return `RELAY_ACCEPT_ACK` idempotently without re-enqueueing.
+   - **Per-Inbox `envelope_id` Deduplication (Reject-When-Full):** Relay maintains a bounded per-`dest_inbox_id` `envelope_id` dedup set (`72h` TTL, capped at `2,000` IDs, tied to active queue retention); duplicate `envelope_id`s return `RELAY_ACCEPT_ACK` idempotently without re-enqueueing. **When the dedup set reaches `2,000` IDs, new non-duplicate `SEND`s MUST BE REJECTED with `ERROR(QUEUE_FULL)`** rather than evicting older `envelope_id`s.
+   - **Token-Cache Revocation Staleness Bound:** Relay nodes cache token validity for at most **`5,000 ms` (`5 s`)** and subscribe to immediate Redis `PUB/SUB` revocation (`orbit:token:revoke`) on `DELETE /v1/directory/tokens/:tokenHash`. A revoked token MUST fail with `ERROR(INVALID_TOKEN)` within **`<= 5,000 ms`** worst-case (typically `< 1 s`).
 3. **`0x11` `RELAY_ACCEPT_ACK` (Relay -> Client):** `envelope_id (16 B) || status (u8 = 0x00)`
 4. **`0x12` `DELIVER` (`OWNER` Session Only):** `delivery_id (16 B) || relay_ts_bucket (u64) || crypto_version (u8) || sealed_len (u32) || sealed_payload`
 5. **`0x13` `DELIVER_ACK` (`OWNER` Session Only):** `delivery_id (16 B)`
@@ -93,7 +95,10 @@ Single source of truth: `@orbit/core`'s `SealedEnvelope` does **not** carry `tok
 
 1. **Fail-Closed Startup Verification:** Verify `CONFIG GET save == ""`, `appendonly == "no"`, `maxmemory > 0`, `maxmemory-policy == "noeviction"` (or fail unless `ORBIT_ALLOW_MANAGED_REDIS_CONFIG_SKIP=1` on managed Redis with `CONFIG` disabled).
 2. **Global Memory Budget with Rejection (Not Eviction):** `RELAY_GLOBAL_MAX_MEMORY_BYTES` (`75%` of Redis `maxmemory`); exceeding rejects new `SEND`s with `ERROR(RETRY_LATER)`.
-3. **Per-Inbox Defaults:** `72h` TTL, `1,000` msgs, `16 MiB`; exceeding returns `ERROR(QUEUE_FULL)`.
+3. **Per-Inbox Partitioned Quotas (`72h` TTL, `1,000` msgs / `16 MiB` Total):**
+   - **Delivery-Token Reserved Partition:** `950` msgs / `15.75 MiB` reserved exclusively for `auth_mode = 0x01` (`DELIVERY_TOKEN`). `request_token` traffic can **never** consume this reserved capacity.
+   - **Request-Token Sub-Quota:** `50` msgs / `256 KiB` (`262,144 B`) maximum across all `auth_mode = 0x02` (`REQUEST_TOKEN_AND_POW`) senders; exceeding rejects request-mode `SEND`s with `ERROR(QUEUE_FULL)` while `delivery_token` senders continue unaffected.
+   - **Per-Token Rate Quotas & Owner Revocation:** Each individual token enforces a Redis RAM sliding-window quota (`120 msgs/min` per `delivery_token`, `20 msgs/min` per `request_token`, `ERROR(RATE_LIMITED)`). Inbox owners can revoke any flooding token immediately via `DELETE /v1/directory/tokens/:tokenHash`.
 4. **Crashed-Instance Orphan Reaper ([ADR 0006](../adr/0006-ram-only-redis-queue-and-adaptive-pow.md) — `PROVISIONAL`):** Each relay instance registers a heartbeat key (`TTL = 10s`) and records `claim_deadline_ms` in a Redis ZSET for in-flight deliveries. A background reaper (running on live relay instances) scans expired deadlines (`now > claim_deadline_ms`) and dead-instance processing lists, atomically reclaiming orphaned envelopes back to the head of the pending inbox list via Lua.
 
 ---
@@ -108,9 +113,21 @@ Single source of truth: `@orbit/core`'s `SealedEnvelope` does **not** carry `tok
 
 ---
 
-## 6. Minimal Key Directory Contract (Token-Only Fetch)
+## 6. Key Directory HTTP API Contract & Client Rules
 
-- `GET /v1/directory/bundle/:inboxId` is **token-only** (`Authorization` / `X-Orbit-Token` carrying a valid `delivery_token` or `request_token` hash for `:inboxId` — **no caller identity authentication**, preserving sender anonymity). Missing/invalid token returns `401` without consuming any OPK (`G-02` / §6.8 #11).
+1. **Public Token-Only Fetch (`GET /v1/directory/bundle/:inboxId`):**
+   - **No Caller Identity Authentication:** Preserves sender anonymity; missing/invalid `Authorization` / `X-Orbit-Token` returns `401` without consuming any OTK (`G-02` / §6.8 #11).
+   - **`request_token` Callers:** Receive **only** the signed last-resort bundle (`SPK`, `EPK_env`, `PQ_PK_lr` — `opk` and `pqOt` are omitted) and **must** present a valid `X-Orbit-PoW` header (`Orbit-PoW-v1`).
+   - **`delivery_token` Callers:** Atomically pop at most one `opk` and one `pqOt` (`DELETE ... FOR UPDATE SKIP LOCKED RETURNING ...`).
+   - **Burned-Key-on-Lost-Response Tradeoff:** If PostgreSQL pops an `opk`/`pqOt` and the HTTP response is lost before reaching the caller, that OTK is **permanently burned** (never re-issued). The caller retries and either pops the next OTK or falls back to `(SPK, PQ_PK_lr)`.
+2. **Owner-Authenticated & Registration Endpoints:**
+   - `POST /v1/directory/register`: Register inbox (`inbox_id`, `device_id`, `auth_pub_hash`, signed `PublicPrekeyBundle`, initial `opk`/`pqOt` batches); **requires `Orbit-PoW-v1`** to deter sybil registration.
+   - `PUT /v1/directory/bundle`: Upload rotated signed `PublicPrekeyBundle` (owner Ed25519 signature; enforces strictly monotonic `bundle_seq > current_seq`).
+   - `POST /v1/directory/prekeys`: Replenish `opk` / `pqOt` pools (owner-authenticated; on bundle rotation, OTKs MUST be **re-signed** under the new `expires_at_ms`).
+   - `POST /v1/directory/tokens` & `DELETE /v1/directory/tokens/:tokenHash`: Issue or revoke `delivery_token` / `request_token` (owner-authenticated; revocation publishes `orbit:token:revoke`).
+   - `DELETE /v1/directory/inbox`: Delete inbox, cascade tokens/OTKs, and purge Redis queue (owner-authenticated).
+   - `POST /v1/directory/rotate-inbox`: Increment `inbox_epoch` and migrate to a new `inbox_id` (owner-authenticated).
+3. **Client Invite Fingerprint Rule:** Contact invites carry the contact's identity fingerprint (`PublicIdentityTuple` hash); if a fetched bundle's authenticated identity does not match the invite fingerprint, the client MUST abort with **`KEY_CHANGED`**.
 
 ---
 
@@ -120,15 +137,18 @@ Single source of truth: `@orbit/core`'s `SealedEnvelope` does **not** carry `tok
 2. `relay_send_session_cannot_read_or_ack_any_queue_and_leaks_no_sender_inbox`.
 3. `relay_owner_auth_rejects_forwarded_challenge_with_mismatched_dialed_origin_or_tls_exporter`.
 4. `relay_owner_auth_allows_web_client_without_tls_exporter_when_dialed_origin_matches`.
-5. `relay_rejects_nonzero_reserved_byte_or_unknown_flags_with_BAD_FRAME`.
-6. `relay_frame_accepts_max_padded_69745_byte_sealed_envelope_end_to_end`.
-7. `relay_deduplicates_duplicate_envelope_id_per_inbox_within_ttl`.
-8. `relay_pow_rejects_stale_bucket_wrong_dest_inbox_or_wrong_server_nonce`.
-9. `relay_queue_enforces_1000_msgs_16mib_cap_and_returns_QUEUE_FULL_without_eviction`.
-10. `relay_global_memory_budget_rejects_new_sends_with_RETRY_LATER_instead_of_evicting`.
-11. `relay_reclaims_unacked_in_flight_envelope_on_disconnect_and_deletes_on_DELIVER_ACK`.
-12. `relay_multi_instance_chaos_reaper_reclaims_orphans_after_worker_crash`.
-13. `relay_sigterm_rejects_new_sends_with_RETRY_LATER_and_drains_live_sockets_within_15s`.
-14. `directory_denies_missing_or_invalid_token_prekey_fetch_without_caller_identity_and_rate_limits_opks`.
-15. `directory_enforces_monotonic_bundle_seq_and_atomic_single_opk_pop_under_concurrency`.
-16. `relay_rate_limiter_never_logs_or_persists_client_ips`.
+5. `relay_rejects_tls_exporter_when_direct_tls_disabled_and_canonicalizes_origin_equivalence` (lowercase, punycode, explicit port, no trailing slash).
+6. `relay_owner_newest_connection_wins_and_closes_prior_session_with_4001`.
+7. `relay_rejects_nonzero_reserved_byte_or_unknown_flags_with_BAD_FRAME`.
+8. `relay_frame_accepts_max_padded_69745_byte_sealed_envelope_end_to_end`.
+9. `relay_deduplicates_duplicate_envelope_id_and_rejects_when_dedupe_set_full`.
+10. `relay_pow_rejects_stale_bucket_wrong_dest_inbox_or_wrong_server_nonce`.
+11. `relay_request_token_flood_cannot_block_delivery_token_sender_and_revoked_token_fails_within_5s`.
+12. `relay_global_memory_budget_rejects_new_sends_with_RETRY_LATER_instead_of_evicting`.
+13. `relay_reclaims_unacked_in_flight_envelope_on_disconnect_and_deletes_on_DELIVER_ACK`.
+14. `relay_multi_instance_chaos_reaper_reclaims_orphans_after_worker_crash`.
+15. `relay_sigterm_rejects_new_sends_with_RETRY_LATER_and_drains_live_sockets_within_15s`.
+16. `directory_request_token_returns_last_resort_only_with_pow_and_delivery_token_pops_atomic_otk` (incl. burned-key-on-lost-response & `401` on invalid token).
+17. `directory_register_pow_bundle_seq_resigned_otk_token_revoke_delete_and_epoch_rotation`.
+18. `client_rejects_fetched_bundle_mismatched_invite_fingerprint_with_KEY_CHANGED`.
+19. `relay_rate_limiter_never_logs_or_persists_client_ips`.
