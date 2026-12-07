@@ -1,6 +1,6 @@
 # ADR 0006: RAM-Only Redis Queue Architecture & Adaptive Proof-of-Work
 
-- **Status:** Accepted (P3a Draft Architecture — subject to P3a Gate approval)
+- **Status:** Accepted (Backed by [`P3A_REDIS_QUEUE_BENCH.md`](../benchmarks/P3A_REDIS_QUEUE_BENCH.md) on Redis `v7.0.15`)
 - **Date:** 2026-12-06
 - **Related:** [`ARCHITECTURE.md`](../ARCHITECTURE.md) §3–§5, [`ORBIT_PROTOCOL.md`](../spec/ORBIT_PROTOCOL.md) §8.3, [`RELAY_PROTOCOL.md`](../spec/RELAY_PROTOCOL.md) §4–§6, [`GAPS.md`](../GAPS.md) `G-05`, `G-09`
 

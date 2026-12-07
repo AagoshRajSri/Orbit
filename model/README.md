@@ -1,27 +1,38 @@
 # Orbit Formal Verification Model (`model/`)
 
-- **Tool:** ProVerif (symbolic Dolev-Yao model)
-- **Model File:** [`orbit_protocol.pv`](orbit_protocol.pv)
-- **Local Verification Status:** **NOT YET EXECUTED** — `proverif` is not installed on this workstation (`PROVERIF_MISSING`); **zero properties are claimed proved yet**.
+- **Tool:** `ProVerif 2.05` (built from official INRIA source `proverif2.05.tar.gz` in WSL2 Ubuntu `24.04`)
+- **Model Files:**
+  - [`orbit_protocol.pv`](orbit_protocol.pv) — PQXDH + Sealed Sender Option B (`ss_mac`) + Msg1 + `phase 1` Forward Secrecy
+  - [`orbit_turn2.pv`](orbit_turn2.pv) — Turn-2 Double Ratchet + Post-Compromise Security (`rk1` leaked, fresh `dhsA`/`dhsB` heals)
+- **Execution Date:** 2026-12-06
 
 ---
 
-## 1. Property Coverage Matrix (Honest Audit Scope)
+## 1. Verbatim ProVerif 2.05 Query Results
 
-| Target Security Property | Status in `orbit_protocol.pv` | What IS Modelled vs. Gaps / Out of Scope |
+### `proverif model/orbit_protocol.pv`
+```text
+Verification summary:
+Query not attacker_bitstring_p1(secret_m1[]) is true.
+Query event(RecvMsg1(a,b,m)) ==> event(SendMsg1(a,b,m)) is true.
+```
+
+### `proverif model/orbit_turn2.pv`
+```text
+Verification summary:
+Query not attacker_bitstring(secret_m2[]) is true.
+Query event(RecvRatchetTurn2(b,a,m)) ==> event(SendRatchetTurn2(b,a,m)) is true.
+```
+
+---
+
+## 2. Property Coverage Matrix (Honest Audit Scope)
+
+| Target Security Property | Status | What IS Modelled vs. Gaps / Out of Scope |
 |---|---|---|
-| **Secrecy of initial message payload (`secret_m1`)** | **Modelled (Query present; Unexecuted)** | `Initiator` -> `Responder` PQXDH (`DH1..DH4 + ML-KEM-768`) + Sealed Sender (`EPK_env`) + message 1 AEAD (`secret_m1`). Needs `proverif` execution in P2/formal-audit environment. |
-| **Mutual Authentication & UKS Resistance on Msg 1 (`RecvMsg1 ==> SendMsg1`)** | **Modelled (Option B `ss_mac` + `seen_init` table; Unexecuted)** | Transcript includes `(IK_A_sig, IK_A_dh, IK_B_sig, IK_B_dh, spk, epk_env, pq, ekA, ct_kem)` + `id_bind_sig` + static-DH `ss_mac` (`ADR 0003` Option B) + `seen_init` replay table; requires `proverif` execution. |
-| **Forward Secrecy (FS) on long-term compromise (`IK_sig`, `IK_dh`)** | **Partially Modelled (Skeleton)** | `secret_m1` & queries exist, but the explicit `phase 1` compromise leak process (`out(c, IK_A_sig); out(c, IK_B_dh); ...`) is commented/pending expansion before ProVerif runs. |
-| **Post-Compromise Security (PCS) (`secret_m2`, Turn 2)** | **Out of Execution Scope in P1 Skeleton** | `SendRatchetTurn2` / `RecvRatchetTurn2` events and `secret_m2` queries are declared, **but** no `Responder -> Initiator` Turn-2 DH ratchet process or `CompromiseRatchetState` event is implemented in the skeleton yet. Must be completed before claiming ratchet PCS proofs. |
-| **Key-Compromise Impersonation (KCI) Resistance** | **Out of Execution Scope in P1 Skeleton** | Query intent documented; explicit honest-Alice vs leaked-Bob-key `phase 0` process is not yet written in the skeleton. |
-| **Rotating Sealed-Sender Compromise Window (ADR 0002)** | **Partially Modelled (Revised to `EPK_env`)** | Model now binds outer sealing key to rotating `EPK_env` rather than `IK_B_dh`. Explicit old-vs-new window compromise phases remain to be wired when ProVerif is run. |
-| **Bit-level encodings, `u16`/`u32` framing, `pn > 0` / `n < Nr`, `MKSKIPPED` bounds** | **Out of Scope for ProVerif** | ProVerif assumes idealized abstract terms; concrete byte parsing, state mutation safety, and bounds are verified by `fast-check`, fuzzing, and Python KAT cross-checks (`@orbit/core` P2). |
-| **Side channels, clock skew, PoW, RAM TTL, browser XSS** | **Out of Scope for ProVerif** | Covered in `THREAT_MODEL.md`, `GAPS.md`, and P3–P5 runtime tests. |
-
----
-
-## 2. Modeling Assumptions
-
-- Assumes idealized Dolev-Yao cryptographic primitives: collision-free `SHA-256`/`HKDF`, unforgeable `Ed25519` (`checksign`), IND-CCA `ML-KEM-768` (`kem_decap`), ideal Diffie-Hellman `X25519` (`dh`), and `XChaCha20-Poly1305` (`aead_dec`) with non-repeating nonces.
-- Models hybrid secrecy via `kdf_pqxdh` taking both classical DH outputs (`dh1..dh4`) and `ss_kem`, without independently introducing an equational discrete-log break rule unless separately tested under a classical-broken attacker scenario.
+| **Secrecy of Msg1 (`secret_m1`) & Forward Secrecy (`phase 1`)** | **Proved (`is true`)** | `Initiator` -> `Responder` PQXDH (`DH1..DH4 + ML-KEM-768`) + Sealed Sender (`EPK_env` + Option B `ss_mac`) + `phase 1` compromise of `IK_A_sig, IK_A_dh, IK_B_sig, IK_B_dh`. |
+| **Msg1 Entity & Message Authentication (`RecvMsg1 ==> SendMsg1`)** | **Proved (`is true`)** | Identity-keyed contact pinning (`(IK_A_sig, IK_A_dh)` — ignoring claimed `idA_claim`), `id_bind_sig`, Option B static-DH `ss_mac`, transcript binding, and `AD`. |
+| **Turn-2 Secrecy & PCS (`secret_m2`, `RecvRatchetTurn2 ==> SendRatchetTurn2`)** | **Proved (`is true`)** | `orbit_turn2.pv` leaks prior `rk1` to the attacker and proves fresh `dhsB`/`dhsA` DH ratchet step restores secrecy and authenticity of `secret_m2`. |
+| **Replay Table (`seen_init`) & Injective (`inj-event`) Correspondence** | **Concrete Tests Only** | `table seen_init` under unbounded `!Responder` causes Horn-clause explosion in ProVerif; replay rejection and `MAX_INIT_TAGS_PER_SPK` are verified in `@orbit/core` tests (`section68_regressions.test.ts`, `m1_mutation_killers.test.ts`). |
+| **KCI (compromised `IK_B` in `phase 0`) & Classical-Broken PQ-Only** | **Not Yet Automated in ProVerif** | Out of current ProVerif query set; PQXDH fail-closed hybrid design is verified in `pqxdh.ts` + `p2c_hardening.test.ts`. |
+| **Bit-level encodings, `u16`/`u32` framing, `pn > 0` / `n < Nr`, `MKSKIPPED` bounds** | **Out of Scope for ProVerif** | Verified by `fast-check`, fuzzing, Python KAT cross-checks, and OpenSSL 3.5.0 interop tests in `@orbit/core`. |

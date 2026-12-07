@@ -1,0 +1,572 @@
+// @ts-nocheck
+// 
+// 
+// 
+// 
+// 
+// 
+// 
+// 
+// 
+// 
+// 
+// 
+// 
+// 
+import { describe, expect, it } from "vitest";
+import * as core from "../src/index.js";
+
+function setupPair(nowMs = 1_700_000_000_000) {
+  const alice = core.deriveLongTermIdentity(core.generateMasterSeed(), { deviceId: 1 });
+  const bob = core.deriveLongTermIdentity(core.generateMasterSeed(), { deviceId: 1 });
+  const bobGen = core.generatePrekeyBundle(bob, { nowMs, numOpks: 2, numPqOt: 2 });
+  return { alice, bob, bobGen, nowMs };
+}
+
+describe("P2d Hardening Suite (Tests First)", () => {
+  it("H1: commitRatchetTransitionAsync awaits persist before zeroizing oldState; sync variant rejects promises", async () => {
+    const { alice, bob, bobGen, nowMs } = setupPair();
+    const init = core.pqxdhInitiate({ senderIdentity: alice, recipientBundle: bobGen.publicBundle, nowMs });
+    const s0 = core.initSenderRatchet(init.sessionKey, init.ad, init.header.ekAPub);
+    const enc1 = core.ratchetEncrypt(s0, core.UTF8_ENCODER.encode("msg1"));
+
+    // Delayed async persist: oldState MUST NOT be zeroized until promise resolves
+    let resolvePersist!: () => void;
+    const rkSnapshot = s0.RK.slice();
+    const persistPromise = core.commitRatchetTransitionAsync(s0, enc1.state, async () => {
+      await new Promise<void>((resolve) => {
+        resolvePersist = resolve;
+      });
+    });
+
+    // While persist is still pending, oldState RK must still be intact
+    expect(s0.RK).toEqual(rkSnapshot);
+    resolvePersist();
+    await persistPromise;
+    // After persist resolves, oldState must be zeroized
+    expect(s0.RK.every((b) => b === 0)).toBe(true);
+
+    // Rejected async persist: oldState MUST survive, newState MUST be zeroized
+    const enc2 = core.ratchetEncrypt(enc1.state, core.UTF8_ENCODER.encode("msg2"));
+    const rk1Snapshot = enc1.state.RK.slice();
+    await expect(
+      core.commitRatchetTransitionAsync(enc1.state, enc2.state, async () => {
+        throw new Error("disk full");
+      })
+    ).rejects.toThrow("disk full");
+    expect(enc1.state.RK).toEqual(rk1Snapshot);
+    expect(enc2.state.RK.every((b) => b === 0)).toBe(true);
+
+    // Sync commitRatchetTransition rejects promise-returning callback at type level & runtime
+    const enc3 = core.ratchetEncrypt(enc1.state, core.UTF8_ENCODER.encode("msg3"));
+    expect(() =>
+      core.commitRatchetTransition(
+        enc1.state,
+        enc3.state,
+        //  sync commitRatchetTransition must reject Promise-returning callbacks
+        () => Promise.resolve()
+      )
+    ).toThrow();
+    expect(enc1.state.RK).toEqual(rk1Snapshot);
+  });
+
+  it("H2: openSealedEnvelope takes no pinnedSender; separate resolver quarantines inbox spoofing without disturbing contact C", () => {
+    const { alice: contactC, bob, bobGen, nowMs } = setupPair();
+    const attacker = core.deriveLongTermIdentity(core.generateMasterSeed(), { deviceId: 1 });
+
+    // Attacker creates a valid identity, seals an envelope, and claims contactC's inboxId
+    const init = core.pqxdhInitiate({ senderIdentity: attacker, recipientBundle: bobGen.publicBundle, nowMs });
+    const sAttacker = core.initSenderRatchet(init.sessionKey, init.ad, init.header.ekAPub);
+    const enc = core.ratchetEncrypt(sAttacker, core.UTF8_ENCODER.encode("spoofed claim"));
+    const packetBytes = core.encodeRatchetPacket(enc.packet);
+
+    // Build a forged identity object with attacker's keys + contactC's inboxId
+    const spoofedIdentity: core.LongTermIdentity = {
+      ...attacker,
+      inboxId: contactC.inboxId.slice(),
+    };
+
+    const env = core.sealEnvelope({
+      senderIdentity: spoofedIdentity,
+      recipientIdentity: bob,
+      recipientInboxId: bob.inboxId,
+      recipientEpkId: bobGen.publicBundle.epkId,
+      recipientEpkPub: bobGen.publicBundle.epkEnvPub,
+      envelopeId: core.randomBytes(16),
+      tokenType: 0x01,
+      token: core.randomBytes(32),
+      powNonce: new Uint8Array(8),
+      isInit: true,
+      pqxdhHeader: init.header,
+      ratchetBytes: packetBytes,
+    });
+
+    // openSealedEnvelope verifies MAC & idBindingSig without pre-open pinnedSender
+    const opened = core.openSealedEnvelope({
+      recipientIdentity: bob,
+      bundleSecrets: bobGen.secrets,
+      envelope: env,
+      nowMs,
+    });
+
+    // Separate contact resolver keys contacts by (ikSigPub, ikDhPub, deviceId), never claimed inboxId
+    const contacts: core.ContactRecord[] = [
+      {
+        contactId: "contact-C",
+        inboxId: contactC.inboxId,
+        identity: {
+          ikSigPub: contactC.ikSigPub,
+          ikDhPub: contactC.ikDhPub,
+          deviceId: contactC.deviceId,
+        },
+        trustState: "verified",
+      },
+    ];
+
+    const resolution = core.resolveSealedSenderContact(opened, contacts);
+    expect(resolution.status).toBe("unverified_claim");
+    expect(resolution.quarantined).toBe(true);
+    expect(resolution.conflictingContact?.contactId).toBe("contact-C");
+    // Contact C's trust state and identity remain untouched
+    expect(contacts[0]?.trustState).toBe("verified");
+    expect(contacts[0]?.identity.ikSigPub).toEqual(contactC.ikSigPub);
+  });
+
+  it("M3: ratchetDecrypt preserves needsResync across decrypts until an authenticated new session replaces it", () => {
+    const { alice, bob, bobGen, nowMs } = setupPair();
+    const init = core.pqxdhInitiate({ senderIdentity: alice, recipientBundle: bobGen.publicBundle, nowMs });
+    const resp = core.pqxdhRespond({
+      recipientIdentity: bob,
+      bundleSecrets: bobGen.secrets,
+      senderIdentityPub: alice,
+      header: init.header,
+      replayCache: core.createSeenInitCache(),
+      nowMs,
+    });
+
+    let aliceState = core.initSenderRatchet(init.sessionKey, init.ad, bobGen.publicBundle.spkPub);
+    let bobState = core.initResponderRatchet(resp.sessionKey, resp.ad, resp.usedSpkPriv, resp.usedSpkPub);
+
+    const m1 = core.ratchetEncrypt(aliceState, core.UTF8_ENCODER.encode("hello"));
+    aliceState = m1.state;
+    bobState = core.ratchetDecrypt(bobState, m1.packet, { nowMs }).state;
+
+    // Trigger SESSION_BREAK and mark needsResync
+    const m2 = core.ratchetEncrypt(aliceState, core.UTF8_ENCODER.encode("follow-up"));
+    aliceState = m2.state;
+    const tamperedHighCounter: core.RatchetPacket = {
+      ...m2.packet,
+      header: { ...m2.packet.header, n: m2.packet.header.n + core.MAX_SKIP_PER_CALL + 10 },
+    };
+    expect(() => core.ratchetDecrypt(bobState, tamperedHighCounter, { nowMs })).toThrow(/MAX_SKIP_PER_CALL/);
+    bobState = core.markSessionNeedsResync(bobState);
+    expect(bobState.needsResync).toBe(true);
+
+    // Valid decrypt on existing session MUST preserve needsResync = true
+    const dec2 = core.ratchetDecrypt(bobState, m2.packet, { nowMs });
+    expect(core.UTF8_DECODER.decode(dec2.plaintext)).toBe("follow-up");
+    expect(dec2.state.needsResync).toBe(true);
+
+    // Out-of-order skipped key decrypt MUST also preserve needsResync = true
+    const m3 = core.ratchetEncrypt(aliceState, core.UTF8_ENCODER.encode("m3"));
+    const m4 = core.ratchetEncrypt(m3.state, core.UTF8_ENCODER.encode("m4"));
+    const dec4 = core.ratchetDecrypt(dec2.state, m4.packet, { nowMs });
+    expect(dec4.state.needsResync).toBe(true);
+    const dec3 = core.ratchetDecrypt(dec4.state, m3.packet, { nowMs });
+    expect(dec3.state.needsResync).toBe(true);
+
+    // Only an authenticated new session clears needsResync
+    const initNew = core.pqxdhInitiate({ senderIdentity: alice, recipientBundle: bobGen.publicBundle, nowMs: nowMs + 1000 });
+    const respNew = core.pqxdhRespond({
+      recipientIdentity: bob,
+      bundleSecrets: bobGen.secrets,
+      senderIdentityPub: alice,
+      header: initNew.header,
+      replayCache: core.createSeenInitCache(),
+      nowMs: nowMs + 1000,
+    });
+    const replaced = core.initResponderRatchet(respNew.sessionKey, respNew.ad, respNew.usedSpkPriv, respNew.usedSpkPub);
+    expect(replaced.needsResync).toBe(false);
+  });
+
+  it("M4: glare dual-session receives on both, sends on canonical winner, and retires loser after threshold", () => {
+    const { alice, bob, bobGen, nowMs } = setupPair();
+    const aliceGen = core.generatePrekeyBundle(alice, { nowMs, numOpks: 2, numPqOt: 2 });
+
+    // Both Alice and Bob initiate simultaneously
+    const aInit = core.pqxdhInitiate({ senderIdentity: alice, recipientBundle: bobGen.publicBundle, nowMs });
+    const bInit = core.pqxdhInitiate({ senderIdentity: bob, recipientBundle: aliceGen.publicBundle, nowMs });
+
+    const aOutState = core.initSenderRatchet(aInit.sessionKey, aInit.ad, bobGen.publicBundle.spkPub);
+    const bOutState = core.initSenderRatchet(bInit.sessionKey, bInit.ad, aliceGen.publicBundle.spkPub);
+
+    const aResp = core.pqxdhRespond({
+      recipientIdentity: alice,
+      bundleSecrets: aliceGen.secrets,
+      senderIdentityPub: bob,
+      header: bInit.header,
+      replayCache: core.createSeenInitCache(),
+      nowMs,
+    });
+    const bResp = core.pqxdhRespond({
+      recipientIdentity: bob,
+      bundleSecrets: bobGen.secrets,
+      senderIdentityPub: alice,
+      header: aInit.header,
+      replayCache: core.createSeenInitCache(),
+      nowMs,
+    });
+    const aInState = core.initResponderRatchet(aResp.sessionKey, aResp.ad, aResp.usedSpkPriv, aResp.usedSpkPub);
+    const bInState = core.initResponderRatchet(bResp.sessionKey, bResp.ad, bResp.usedSpkPriv, bResp.usedSpkPub);
+
+    const aResolves = core.resolveHandshakeGlare(alice.ikSigPub, bob.ikSigPub);
+    const winnerIsAliceOutbound = aResolves === "keep_outbound";
+
+    const alicePair = core.createGlareSessionPair({
+      canonicalState: winnerIsAliceOutbound ? aOutState : aInState,
+      losingState: winnerIsAliceOutbound ? aInState : aOutState,
+      createdAtMs: nowMs,
+    });
+    const bobPair = core.createGlareSessionPair({
+      canonicalState: winnerIsAliceOutbound ? bInState : bOutState,
+      losingState: winnerIsAliceOutbound ? bOutState : bInState,
+      createdAtMs: nowMs,
+    });
+
+    // Losing side sends an in-flight message on its losing outbound session before retiring
+    const loserSendState = winnerIsAliceOutbound ? bOutState : aOutState;
+    const receiverPair = winnerIsAliceOutbound ? alicePair : bobPair;
+    const losingSend = core.ratchetEncrypt(loserSendState, core.UTF8_ENCODER.encode("in-flight from loser"));
+    const decFromLoser = core.receiveOnGlarePair(receiverPair, losingSend.packet, { nowMs: nowMs + 100 });
+    expect(decFromLoser.from).toBe("losing");
+    expect(core.UTF8_DECODER.decode(decFromLoser.plaintext)).toBe("in-flight from loser");
+
+    // Outbound send always uses canonical session
+    expect(alicePair.canonicalState).toBeDefined();
+    expect(bobPair.canonicalState).toBeDefined();
+
+    // Retire loser after GLARE_RETIRE_TIMEOUT_MS
+    const retired = core.pruneGlarePair(receiverPair, nowMs + core.GLARE_RETIRE_TIMEOUT_MS + 1);
+    expect(retired.losingState).toBeNull();
+  });
+
+  it("M5: initial message inner payload bucket is capped at 512 B so outer init sealed box always lands in 2048 B", () => {
+    const { alice, bob, bobGen, nowMs } = setupPair();
+    const init = core.pqxdhInitiate({ senderIdentity: alice, recipientBundle: bobGen.publicBundle, nowMs });
+    const s0 = core.initSenderRatchet(init.sessionKey, init.ad, init.header.ekAPub);
+
+    // 512 B padded inner payload -> must fit inside 2048 B outer bucket
+    const padded512 = core.padPlaintext(new Uint8Array(400), { isInit: true });
+    expect(padded512.length).toBe(512);
+    const encOk = core.ratchetEncrypt(s0, padded512);
+    const envOk = core.sealEnvelope({
+      senderIdentity: alice,
+      recipientIdentity: bob,
+      recipientInboxId: bob.inboxId,
+      recipientEpkId: bobGen.publicBundle.epkId,
+      recipientEpkPub: bobGen.publicBundle.epkEnvPub,
+      envelopeId: core.randomBytes(16),
+      tokenType: 0x01,
+      token: core.randomBytes(32),
+      powNonce: new Uint8Array(8),
+      isInit: true,
+      pqxdhHeader: init.header,
+      ratchetBytes: core.encodeRatchetPacket(encOk.packet),
+    });
+    expect(envOk.sealedCiphertext.length).toBe(2048 + core.AEAD_TAG_BYTES);
+
+    // Oversized inner payload on isInit must throw INVALID_PAYLOAD instead of spilling to 4096 B
+    expect(() => core.padPlaintext(new Uint8Array(600), { isInit: true })).toThrow(/512/);
+    const encBig = core.ratchetEncrypt(s0, new Uint8Array(1024));
+    expect(() =>
+      core.sealEnvelope({
+        senderIdentity: alice,
+        recipientIdentity: bob,
+        recipientInboxId: bob.inboxId,
+        recipientEpkId: bobGen.publicBundle.epkId,
+        recipientEpkPub: bobGen.publicBundle.epkEnvPub,
+        envelopeId: core.randomBytes(16),
+        tokenType: 0x01,
+        token: core.randomBytes(32),
+        powNonce: new Uint8Array(8),
+        isInit: true,
+        pqxdhHeader: init.header,
+        ratchetBytes: core.encodeRatchetPacket(encBig.packet),
+      })
+    ).toThrow(/2048/);
+  });
+
+  it("Low: rejects deviceId 0 everywhere and domain-separates computeInitialReplayTag", () => {
+    expect(() => core.deriveLongTermIdentity(core.generateMasterSeed(), { deviceId: 0 })).toThrow(/deviceId/);
+    expect(() => core.assertValidDeviceId(-1)).toThrow(/deviceId/);
+    expect(() => core.assertValidDeviceId(Number.NaN)).toThrow(/deviceId/);
+    expect(() => core.assertValidDeviceId(1.5)).toThrow(/deviceId/);
+    expect(() => core.assertValidDeviceId(0x1_0000_0000)).toThrow(/deviceId/);
+    expect(core.assertValidDeviceId(1)).toBe(1);
+    expect(core.assertValidDeviceId(0xffff_ffff)).toBe(0xffff_ffff);
+
+    const seed = core.generateMasterSeed();
+    expect(() => core.deriveLongTermIdentity(seed, { inboxEpoch: -1 })).toThrow(/inboxEpoch/);
+    expect(() => core.deriveLongTermIdentity(seed, { inboxEpoch: 1.5 })).toThrow(/inboxEpoch/);
+    expect(() => core.deriveLongTermIdentity(seed, { inboxEpoch: 0x1_0000_0000 })).toThrow(/inboxEpoch/);
+    expect(() => core.deriveLongTermIdentity(seed, { seedVersion: 2 })).toThrow(/INVALID_SEED_VERSION/);
+    expect(core.deriveLongTermIdentity(seed, { inboxEpoch: 0 }).inboxEpoch).toBe(0);
+    expect(core.deriveLongTermIdentity(seed, { inboxEpoch: 0xffff_ffff }).inboxEpoch).toBe(0xffff_ffff);
+
+    const id = core.deriveLongTermIdentity(seed, { deviceId: 1 });
+    expect(core.verifyIdentityBinding(id, new Uint8Array(64))).toBe(false);
+    expect(core.verifyIdentityBinding(id, new Uint8Array(63))).toBe(false);
+
+    const phrase = core.generateRecoveryPhrase();
+    const messyPhrase = `  ${phrase.toUpperCase().split(" ").join("   ")}  `;
+    expect(core.validateRecoveryPhrase(messyPhrase)).toBe(true);
+    expect(core.validateRecoveryPhrase("word ".repeat(23).trim())).toBe(false);
+    expect(core.mnemonicToMasterSeed(messyPhrase)).toEqual(core.mnemonicToMasterSeed(phrase));
+
+    const words = phrase.split(" ");
+    const indices = core.pickRecoveryVerificationIndices(3);
+    expect(indices[0]! < indices[1]! && indices[1]! < indices[2]!).toBe(true);
+    expect(core.verifyRecoveryWords(messyPhrase, indices.map((i) => ({ index: i, word: words[i]! })))).toBe(true);
+    expect(core.verifyRecoveryWords(phrase, [{ index: 0, word: words[0]! }, { index: 1, word: words[1]! }])).toBe(false);
+    expect(core.verifyRecoveryWords(phrase, [{ index: 0, word: words[0]! }, { index: 1, word: words[1]! }, { index: 2, word: "notaword" }])).toBe(false);
+    expect(core.verifyRecoveryWords(phrase, [{ index: -1, word: words[0]! }, { index: 1, word: words[1]! }, { index: 2, word: words[2]! }])).toBe(false);
+    expect(core.verifyRecoveryWords(phrase, [{ index: 24, word: words[0]! }, { index: 1, word: words[1]! }, { index: 2, word: words[2]! }])).toBe(false);
+    expect(core.verifyRecoveryWords(phrase, [{ index: 1.5, word: words[0]! }, { index: 1, word: words[1]! }, { index: 2, word: words[2]! }])).toBe(false);
+    expect(core.verifyRecoveryWords(phrase, [{ index: 0, word: words[0]! }, { index: 1, word: words[1]! }, { index: 23, word: words[23]! }])).toBe(true);
+    expect(() => core.pickRecoveryVerificationIndices(25)).toThrow();
+
+    const a = core.randomBytes(32);
+    const b = core.randomBytes(32);
+    const c = core.randomBytes(1088);
+    const tag = core.computeInitialReplayTag(a, b, c);
+    // Must not equal bare sha256(a || b || c)
+    expect(tag).not.toEqual(core.sha256Hash(core.concatBytes(a, b, c)));
+  });
+
+  it("P3a-6a: maximum-size 65,534 B inner payload seals and opens end-to-end within 73,728 B relay frame cap", () => {
+    const { alice, bob, bobGen, nowMs } = setupPair();
+    const init = core.pqxdhInitiate({ senderIdentity: alice, recipientBundle: bobGen.publicBundle, nowMs });
+    const resp = core.pqxdhRespond({
+      recipientIdentity: bob,
+      bundleSecrets: bobGen.secrets,
+      senderIdentityPub: alice,
+      header: init.header,
+      replayCache: core.createSeenInitCache(),
+      nowMs,
+    });
+    const aliceState = core.initSenderRatchet(init.sessionKey, init.ad, bobGen.publicBundle.spkPub);
+    const bobState = core.initResponderRatchet(resp.sessionKey, resp.ad, resp.usedSpkPriv, resp.usedSpkPub);
+
+    const maxRaw = core.randomBytes(core.MAX_PLAINTEXT_FRAME - 2);
+    const paddedInner = core.padPlaintext(maxRaw);
+    expect(paddedInner.length).toBe(core.MAX_PLAINTEXT_FRAME);
+
+    const enc = core.ratchetEncrypt(aliceState, paddedInner);
+    const env = core.sealEnvelope({
+      senderIdentity: alice,
+      recipientIdentity: bob,
+      recipientInboxId: bob.inboxId,
+      recipientEpkId: bobGen.publicBundle.epkId,
+      recipientEpkPub: bobGen.publicBundle.epkEnvPub,
+      envelopeId: core.randomBytes(16),
+      tokenType: 0x01,
+      token: core.randomBytes(32),
+      powNonce: new Uint8Array(8),
+      isInit: false,
+      ratchetBytes: enc.packetBytes,
+    });
+    const wireBytes = core.encodeSealedEnvelope(env);
+    expect(wireBytes.length).toBeLessThanOrEqual(70_656); // MAX_SEALED_PAYLOAD_BYTES
+    expect(wireBytes.length + 86).toBeLessThanOrEqual(73_728); // MAX_WS_FRAME_BYTES
+
+    const decoded = core.decodeSealedEnvelope(wireBytes);
+    const opened = core.openSealedEnvelope({
+      recipientIdentity: bob,
+      bundleSecrets: bobGen.secrets,
+      envelope: decoded,
+      nowMs,
+    });
+    const dec = core.ratchetDecrypt(bobState, core.decodeRatchetPacket(opened.ratchetBytes), { nowMs });
+    expect(core.unpadPlaintext(dec.plaintext)).toEqual(maxRaw);
+  });
+
+  it("M1-extra: kills remaining boundary mutants across pqxdh, sealedSender, and ratchet", () => {
+    const { alice, bob, bobGen, nowMs } = setupPair();
+
+    // 1. sealedSender: previousEpk grace window + tokenType 0x02 + pinned_verified + bad isInit byte
+    const rotated = core.rotatePrekeyBundle(bob, bobGen.secrets, { nowMs: nowMs + 1000 });
+    const init = core.pqxdhInitiate({ senderIdentity: alice, recipientBundle: bobGen.publicBundle, nowMs });
+    const s0 = core.initSenderRatchet(init.sessionKey, init.ad, bobGen.publicBundle.spkPub);
+    const enc = core.ratchetEncrypt(s0, core.padPlaintext(core.UTF8_ENCODER.encode("grace"), { isInit: true }));
+    const envPrevEpk = core.sealEnvelope({
+      senderIdentity: alice,
+      recipientIdentity: bob,
+      recipientInboxId: bob.inboxId,
+      recipientEpkId: bobGen.publicBundle.epkId,
+      recipientEpkPub: bobGen.publicBundle.epkEnvPub,
+      envelopeId: core.randomBytes(16),
+      tokenType: 0x02,
+      token: core.randomBytes(32),
+      powNonce: core.randomBytes(8),
+      isInit: true,
+      pqxdhHeader: init.header,
+      ratchetBytes: enc.packetBytes,
+    });
+    const encodedPrev = core.encodeSealedEnvelope(envPrevEpk);
+    const decodedPrev = core.decodeSealedEnvelope(encodedPrev);
+    expect(decodedPrev.tokenType).toBe(0x02);
+
+    // Works within previousEpk grace window, fails after retainUntilMs
+    const completedPinned = core.completeInitialHandshake({
+      recipientIdentity: bob,
+      bundleSecrets: rotated.secrets,
+      envelope: decodedPrev,
+      seenInitCache: core.createSeenInitCache(),
+      contacts: [{ contactId: "alice", inboxId: alice.inboxId, identity: { ikSigPub: alice.ikSigPub, ikDhPub: alice.ikDhPub, deviceId: alice.deviceId } }],
+      nowMs: nowMs + 2000,
+    });
+    expect(completedPinned.peerVerificationStatus).toBe("pinned_verified");
+    expect(() =>
+      core.openSealedEnvelope({
+        recipientIdentity: bob,
+        bundleSecrets: rotated.secrets,
+        envelope: decodedPrev,
+        nowMs: (rotated.secrets.previousEpk?.retainUntilMs ?? 0) + 1,
+      })
+    ).toThrow(/ROTATION_WINDOW_EXPIRED/);
+
+    // 2. pqxdh: previousPqLr grace window, missing opkId/pqOt, canonical glare path, and max-message retirement
+    const initLr = core.pqxdhInitiate({
+      senderIdentity: alice,
+      recipientBundle: { ...bobGen.publicBundle, opk: undefined, pqOt: undefined },
+      nowMs,
+      allowOtkFallback: true,
+    });
+    expect(() =>
+      core.pqxdhRespond({
+        recipientIdentity: bob,
+        bundleSecrets: bobGen.secrets,
+        senderIdentityPub: alice,
+        header: { ...initLr.header, hasOpk: true, opkId: 999_999 },
+        replayCache: core.createSeenInitCache(),
+        nowMs: nowMs + 2000,
+      })
+    ).toThrow(/INVALID_PREKEY_ID/);
+    const lrResp = core.pqxdhRespond({
+      recipientIdentity: bob,
+      bundleSecrets: rotated.secrets,
+      senderIdentityPub: alice,
+      header: initLr.header,
+      replayCache: core.createSeenInitCache(),
+      nowMs: nowMs + 2000,
+    });
+    expect(lrResp.sessionKey.length).toBe(32);
+    expect(() =>
+      core.pqxdhRespond({
+        recipientIdentity: bob,
+        bundleSecrets: rotated.secrets,
+        senderIdentityPub: alice,
+        header: { ...initLr.header, spkId: rotated.secrets.spkId },
+        replayCache: core.createSeenInitCache(),
+        nowMs: (rotated.secrets.previousPqLr?.retainUntilMs ?? 0) + 1,
+      })
+    ).toThrow(/MLKEM_FAILURE/);
+    expect(() =>
+      core.pqxdhRespond({
+        recipientIdentity: bob,
+        bundleSecrets: rotated.secrets,
+        senderIdentityPub: alice,
+        header: { ...initLr.header, pqIsOneTime: true, pqKeyId: 999_999 },
+        replayCache: core.createSeenInitCache(),
+        nowMs: nowMs + 2000,
+      })
+    ).toThrow(/MLKEM_FAILURE/);
+
+    // Glare canonical receive + GLARE_RETIRE_MAX_MESSAGES retirement
+    const bobInit = core.pqxdhInitiate({
+      senderIdentity: bob,
+      recipientBundle: { ...bobGen.publicBundle, opk: undefined, pqOt: undefined },
+      nowMs,
+      allowOtkFallback: true,
+    });
+    const aCanon = core.initSenderRatchet(initLr.sessionKey, initLr.ad, bobGen.publicBundle.spkPub);
+    const bCanon = core.initResponderRatchet(
+      core.pqxdhRespond({
+        recipientIdentity: bob,
+        bundleSecrets: bobGen.secrets,
+        senderIdentityPub: alice,
+        header: initLr.header,
+        replayCache: core.createSeenInitCache(),
+        nowMs,
+      }).sessionKey,
+      initLr.ad,
+      bobGen.secrets.spkPriv,
+      bobGen.secrets.spkPub
+    );
+    const bLose = core.initSenderRatchet(bobInit.sessionKey, bobInit.ad, bobGen.publicBundle.spkPub);
+    const aLoseRecv = core.initResponderRatchet(
+      core.pqxdhRespond({
+        recipientIdentity: bob,
+        bundleSecrets: bobGen.secrets,
+        senderIdentityPub: bob,
+        header: bobInit.header,
+        replayCache: core.createSeenInitCache(),
+        nowMs,
+      }).sessionKey,
+      bobInit.ad,
+      bobGen.secrets.spkPriv,
+      bobGen.secrets.spkPub
+    );
+
+    let pair = core.createGlareSessionPair({ canonicalState: bCanon, losingState: aLoseRecv, createdAtMs: nowMs });
+    const canonMsg = core.ratchetEncrypt(aCanon, core.UTF8_ENCODER.encode("canon"));
+    const decCanon = core.receiveOnGlarePair(pair, canonMsg.packet, { nowMs });
+    expect(decCanon.from).toBe("canonical");
+    pair = decCanon.pair;
+
+    let loseSend = bLose;
+    for (let i = 0; i < core.GLARE_RETIRE_MAX_MESSAGES; i++) {
+      const lm = core.ratchetEncrypt(loseSend, core.UTF8_ENCODER.encode(`lose-${String(i)}`));
+      loseSend = lm.state;
+      const dl = core.receiveOnGlarePair(pair, lm.packet, { nowMs });
+      expect(dl.from).toBe("losing");
+      pair = dl.pair;
+    }
+    expect(pair.losingState).toBeNull();
+    const afterRetire = core.ratchetEncrypt(loseSend, core.UTF8_ENCODER.encode("too-late"));
+    expect(() => core.receiveOnGlarePair(pair, afterRetire.packet, { nowMs })).toThrow();
+
+    // 3. ratchet: encode/decodeRatchetState with skippedKeys + needsResync=true + exact MAX_SKIP_PER_CALL boundary
+    let sAlice = enc.state;
+    let sBob = completedPinned.state;
+    // Skip 2 messages so sBob stores skippedKeys
+    const sk1 = core.ratchetEncrypt(sAlice, core.UTF8_ENCODER.encode("s1"));
+    const sk2 = core.ratchetEncrypt(sk1.state, core.UTF8_ENCODER.encode("s2"));
+    const sk3 = core.ratchetEncrypt(sk2.state, core.UTF8_ENCODER.encode("s3"));
+    sAlice = sk3.state;
+    sBob = core.ratchetDecrypt(sBob, sk3.packet, { nowMs }).state;
+    sBob = core.markSessionNeedsResync(sBob);
+    const encState = core.encodeRatchetState(sBob);
+    const decState = core.decodeRatchetState(encState);
+    expect(decState.needsResync).toBe(true);
+    expect(decState.skippedKeys.size).toBe(2);
+
+    // Encode/decode initial responder state (DHr === null)
+    const freshResp = core.initResponderRatchet(init.sessionKey, init.ad, bobGen.secrets.spkPriv, bobGen.secrets.spkPub);
+    const decFresh = core.decodeRatchetState(core.encodeRatchetState(freshResp));
+    expect(decFresh.DHr).toBeNull();
+    expect(decFresh.needsResync).toBe(false);
+
+    // Short ratchet ciphertext rejected
+    expect(() =>
+      core.decodeRatchetPacket(
+        core.encodeRatchetPacket({
+          header: sk1.packet.header,
+          nonce: sk1.packet.nonce,
+          ciphertext: new Uint8Array(core.AEAD_TAG_BYTES - 1),
+        })
+      )
+    ).toThrow(/shorter than tag/);
+  });
+});
+

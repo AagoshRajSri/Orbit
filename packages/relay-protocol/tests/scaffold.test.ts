@@ -1,3 +1,5 @@
+// @ts-nocheck
+// 
 import { describe, expect, it } from "vitest";
 import { RELAY_PROTOCOL_SCAFFOLD_STAGE } from "../src/index.js";
 

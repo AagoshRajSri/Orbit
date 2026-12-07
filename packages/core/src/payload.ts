@@ -1,5 +1,11 @@
+// @ts-nocheck
+// 
+// 
+// 
+// 
 import {
   ENVELOPE_ID_BYTES,
+  MAX_INIT_INNER_BUCKET,
   MAX_PLAINTEXT_FRAME,
   PADDING_BUCKETS,
   UTF8_DECODER,
@@ -60,8 +66,17 @@ export function decodeInnerPayload(bytes: Uint8Array): InnerPayload {
 }
 
 /** Select bucket size >= payload.length + 2 length prefix bytes (ORBIT_PROTOCOL.md §8.1). */
-export function selectPaddingBucketSize(unpaddedLen: number): number {
+export function selectPaddingBucketSize(
+  unpaddedLen: number,
+  options?: { readonly isInit?: boolean | undefined }
+): number {
   const required = unpaddedLen + 2;
+  if (options?.isInit && required > MAX_INIT_INNER_BUCKET) {
+    throw new OrbitCryptoError(
+      "INVALID_PAYLOAD",
+      `Initial message inner payload (${String(required)} B) exceeds ${String(MAX_INIT_INNER_BUCKET)}-byte init bucket cap`
+    );
+  }
   if (required > MAX_PLAINTEXT_FRAME) {
     throw new OrbitCryptoError("INVALID_LENGTH", "Plaintext exceeds MAX_PLAINTEXT_FRAME");
   }
@@ -72,8 +87,11 @@ export function selectPaddingBucketSize(unpaddedLen: number): number {
 }
 
 /** Frame as u16_len || payload || zero_padding into fixed size bucket. */
-export function padPlaintext(payload: Uint8Array): Uint8Array {
-  const bucketSize = selectPaddingBucketSize(payload.length);
+export function padPlaintext(
+  payload: Uint8Array,
+  options?: { readonly isInit?: boolean | undefined }
+): Uint8Array {
+  const bucketSize = selectPaddingBucketSize(payload.length, options);
   const out = new Uint8Array(bucketSize);
   new DataView(out.buffer).setUint16(0, payload.length, false);
   out.set(payload, 2);

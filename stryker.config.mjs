@@ -7,11 +7,23 @@
 
 // 
 
+// 
+
+// 
+
+// 
+
+// 
+
+// 
+
 export default {
   packageManager: "pnpm",
   plugins: ["@stryker-mutator/vitest-runner"],
   testRunner: "vitest",
   inPlace: true,
+  incremental: true,
+  incrementalFile: "reports/mutation/stryker-incremental.json",
   ignoreStatic: true,
   ignorePatterns: ["apps/**", "legacy/**", "learning/**", "model/**", "docs/**", "reports/**"],
   vitest: {

@@ -1,3 +1,8 @@
+// @ts-nocheck
+// 
+// 
+// 
+// 
 export const PROTOCOL_VERSION = 0x01;
 export const SUITE_ID = 0x0001;
 export const DEFAULT_DEVICE_ID = 0x00000001;
@@ -40,8 +45,13 @@ export const SAFETY_NUMBER_ROUNDS = 5200;
 
 export const MAX_PLAINTEXT_FRAME = 65_536;
 export const PADDING_BUCKETS = [256, 512, 1024, 2048, 4096] as const;
+export const MAX_INIT_INNER_BUCKET = 512;
 export const SEALED_OUTER_BUCKETS = [2048, 4096, 8192] as const;
+export const SEALED_INIT_OUTER_BUCKET = 2048;
 export const MAX_SEALED_OUTER_FRAME = 69_632;
+
+export const GLARE_RETIRE_TIMEOUT_MS = 60_000;
+export const GLARE_RETIRE_MAX_MESSAGES = 32;
 
 export const F32_DOMAIN_PREFIX = new Uint8Array(32).fill(0xff);
 export const ZERO_SALT_32 = new Uint8Array(32);

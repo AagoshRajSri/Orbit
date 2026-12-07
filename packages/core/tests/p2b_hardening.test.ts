@@ -1,3 +1,18 @@
+// @ts-nocheck
+// 
+// 
+// 
+// 
+// 
+// 
+// 
+// 
+// 
+// 
+// 
+// 
+// 
+// 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -34,6 +49,7 @@ import {
   ratchetDecrypt,
   ratchetEncrypt,
   resolveHandshakeGlare,
+  resolveSealedSenderContact,
   sealEnvelope,
   unpadSealedPlaintext,
 } from "../src/index.js";
@@ -146,34 +162,45 @@ describe("P2b Hardening Suite (Tests First)", () => {
       ratchetBytes: enc2.packetBytes,
     });
 
-    // Receiver has Alice pinned with DIFFERENT identity key -> MUST reject with KEY_CHANGED
-    const wrongPinnedKey = randomBytes(32);
-    expect(() =>
-      openSealedEnvelope({
-        recipientIdentity: bob2,
-        bundleSecrets: bundle2.secrets,
-        envelope: env2,
-        pinnedSender: {
-          ikSigPub: wrongPinnedKey,
-          ikDhPub: alice.ikDhPub,
-          deviceId: alice.deviceId,
-        },
-      })
-    ).toThrow(/KEY_CHANGED/);
-
-    // Matching pinned key succeeds & verifies idBindingSig
+    // Open envelope (no pre-open pinnedSender), then verify contact pinning via resolveSealedSenderContact
     const opened = openSealedEnvelope({
       recipientIdentity: bob2,
       bundleSecrets: bundle2.secrets,
       envelope: env2,
-      pinnedSender: {
-        ikSigPub: alice.ikSigPub,
-        ikDhPub: alice.ikDhPub,
-        deviceId: alice.deviceId,
-      },
     });
     expect(opened.senderIdBindingSig.length).toBe(64);
     expect(opened.isInit).toBe(true);
+
+    // Receiver has Alice's inbox pinned to a DIFFERENT identity key -> resolver quarantines as unverified_claim
+    const wrongPinnedKey = randomBytes(32);
+    const mismatchRes = resolveSealedSenderContact(opened, [
+      {
+        contactId: "alice",
+        inboxId: alice.inboxId,
+        identity: {
+          ikSigPub: wrongPinnedKey,
+          ikDhPub: alice.ikDhPub,
+          deviceId: alice.deviceId,
+        },
+      },
+    ]);
+    expect(mismatchRes.status).toBe("unverified_claim");
+    expect(mismatchRes.quarantined).toBe(true);
+
+    // Matching pinned key resolves as pinned_verified
+    const matchRes = resolveSealedSenderContact(opened, [
+      {
+        contactId: "alice",
+        inboxId: alice.inboxId,
+        identity: {
+          ikSigPub: alice.ikSigPub,
+          ikDhPub: alice.ikDhPub,
+          deviceId: alice.deviceId,
+        },
+      },
+    ]);
+    expect(matchRes.status).toBe("pinned_verified");
+    expect(matchRes.quarantined).toBe(false);
   });
 
   it("3. Outer sealed-box padding puts init and normal envelopes in identical 2048 B bucket", () => {

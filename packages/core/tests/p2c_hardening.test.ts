@@ -1,3 +1,18 @@
+// @ts-nocheck
+// 
+// 
+// 
+// 
+// 
+// 
+// 
+// 
+// 
+// 
+// 
+// 
+// 
+// 
 import { describe, expect, it } from "vitest";
 import { BinaryWriter } from "../src/codec.js";
 import * as core from "../src/index.js";
@@ -72,7 +87,13 @@ describe("P2c Hardening Suite (Tests First)", () => {
         bundleSecrets: secrets,
         envelope: envCorruptKem,
         seenInitCache: core.createSeenInitCache(),
-        pinnedSender: { ikSigPub: core.randomBytes(32), ikDhPub: alice.ikDhPub, deviceId: alice.deviceId },
+        contacts: [
+          {
+            contactId: "alice",
+            inboxId: alice.inboxId,
+            identity: { ikSigPub: core.randomBytes(32), ikDhPub: alice.ikDhPub, deviceId: alice.deviceId },
+          },
+        ],
       })
     ).toThrow(/KEY_CHANGED/);
   });

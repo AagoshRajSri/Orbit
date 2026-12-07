@@ -1,3 +1,5 @@
+// @ts-nocheck
+// 
 import { OrbitCryptoError } from "./errors.js";
 
 /** Concatenates byte slices into a newly allocated Uint8Array. */

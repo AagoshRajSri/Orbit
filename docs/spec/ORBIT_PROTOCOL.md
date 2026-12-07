@@ -146,23 +146,23 @@ Every Ed25519 signature in Orbit v1 uses a distinct ASCII domain-separation pref
 1. **Initial Header:** `PQXDHHeader = protocol_version || suite_id || spk_id || opk_flag || [opk_id] || pq_onetime_flag || pq_key_id || EK_A_pub (32 B) || ct_kem (1088 B)`.
 2. **Active-SPK Acceptance Window:** Responder accepts `spk_id` matching the current active `SPK` while `now_ms <= spk_expires_at_ms + 5 min` (bounded clock-skew tolerance), OR matching the retained previous `SPK` within its `7d` grace window after rotation (`now_ms <= prev_spk_retired_at_ms + 7d`). `pqxdhRespond` MUST return fresh copies (`slice()`) of `usedSpkPriv` / `usedSpkPub`, never references to stored `bundleSecrets`.
 3. **`seen_init_cache` (Partitioned by `spk_id`, Reject-When-Full):**
-   - Replay tag `init_tag (32 B) = SHA-256(IK_A_dh || EK_A_pub || ct_kem)`.
+   - Replay tag `init_tag (32 B) = SHA-256(lp("Orbit-InitReplayTag-v1") || IK_A_dh || EK_A_pub || ct_kem)`.
    - `seen_init_cache` is **partitioned strictly by `spk_id`** (`Map<spk_id, Set<init_tag>>`), holding active `SPK` + previous retained `SPK` partitions.
    - **Expiry:** When an expired `SPK` is dropped (end of 7d grace window), **its entire partition is dropped immediately**.
    - **Cap & Overflow Rule (No FIFO Eviction):** Each `spk_id` partition enforces a hard cap `MAX_INIT_TAGS_PER_SPK = 25,000`. **When a partition is full, new `init_tag` entries MUST BE REJECTED (`INIT_CACHE_FULL`) instead of evicting older entries**, preventing replay attacks via cache-flooding!
 4. **Atomic Responder Completion & Receiver Identity Pinning (`KEY_CHANGED`):**
    - Responder MUST expose and use a single atomic completion sequence:
-     1. Verify `id_binding_sig` carried inside the Sealed Sender init plaintext (`sender_IK_sig`, `sender_IK_dh`, `sender_device_id`).
-     2. Check receiver-side contact pinning: if `sender_IK_sig` / `sender_IK_dh` is pinned and mismatches, **HARD BLOCK (`KEY_CHANGED`)** before mutating any state or replay cache; if unpinned (Requests mode), mark unverified TOFU.
+     1. Open sealed box (`openSealedEnvelope`, taking NO pre-open `pinnedSender`), verify `id_binding_sig` and `ss_mac`, and return claimed identity.
+     2. Resolve contact strictly by authenticated `(sender_IK_sig, sender_IK_dh, sender_device_id)` — **never** by unauthenticated `sender_inbox_id` (`resolveSealedSenderContact`). If an envelope claims a known contact's `inbox_id` with a different identity, quarantine it as `"unverified_claim"` (`KEY_CHANGED`) without disturbing the existing contact's session or trust state, before any expensive `ML-KEM-768` decapsulation or state mutation.
      3. Check `seen_init_cache` (reject replay / full cache).
      4. Derive `SK`, `AD`, `init_tag` via `pqxdhRespond` (using key copies) and initialize responder Double Ratchet + decrypt initial packet AEAD.
-     5. **ONLY AFTER AEAD verification succeeds:** commit `init_tag` into `seen_init_cache`, delete consumed one-time `OPK` / `PQ_PK_ot` private keys, persist the new session, and return `{ session, plaintext, peerVerificationStatus }`. If any step fails, zeroize derived secrets and leave `seen_init_cache`, one-time prekeys, and any existing session **completely untouched**.
+     5. **ONLY AFTER AEAD verification succeeds:** commit `init_tag` into `seen_init_cache`, delete consumed one-time `OPK` / `PQ_PK_ot` private keys, persist the new session, and return `{ session, plaintext, peerVerificationStatus }`. Note: `completeInitialHandshake` mutates caller `seenInitCache`, `opks`, and `pqOts` maps in place; `@orbit/client-sdk` MUST persist replay-cache + prekey deletion + session atomically. If any step fails, zeroize derived secrets and leave `seen_init_cache`, one-time prekeys, and any existing session **completely untouched**.
 
 ### 4.3 Glare (Simultaneous Initial Handshake) Rule
 If Alice and Bob simultaneously send `is_init = true` handshakes to each other before either completes:
 - Compare canonical `IK_sig_pub` bytes lexicographically (`lexCompare(IK_A_sig_pub, IK_B_sig_pub)`).
 - **The peer with the lexicographically smaller `IK_sig_pub` is the canonical initiator.**
-- The peer with the larger `IK_sig_pub` adopts the incoming authenticated initial session from the smaller `IK_sig_pub` peer as the active session (discarding its own unacknowledged outbound init session once persisted), while the smaller `IK_sig_pub` peer keeps its outbound init session and marks/ignores the concurrent inbound init from the larger `IK_sig_pub` peer as superseded (after verifying AEAD & committing `init_tag` to `seen_init_cache` so the one-time prekey/tag cannot be replayed).
+- **Dual-Session Retirement Rule:** Both peers **receive** on both the canonical session and the losing concurrent session (so in-flight messages sent on the losing session before convergence still decrypt), **send** outbound messages exclusively on the canonical session, and retire + zeroize the losing session after `GLARE_RETIRE_TIMEOUT_MS = 60,000 ms` or `GLARE_RETIRE_MAX_MESSAGES = 32` received on the losing session (`createGlareSessionPair`, `receiveOnGlarePair`, `pruneGlarePair`).
 
 ---
 
@@ -182,11 +182,11 @@ If Alice and Bob simultaneously send `is_init = true` handshakes to each other b
    - **Gap Exceeding Skip Limits -> Explicit `SESSION_BREAK` + `needsResync` (Never Destroy Healthy State on Unauthenticated Input):**
      If an incoming message's gap `n - Nr > MAX_SKIP_PER_CALL (100)` or `pn - Nr > MAX_SKIP_PER_CALL`:
      - **An unauthenticated counter gap MUST NEVER destroy or overwrite the active ratchet session!** (Protects against forged-header DoS).
-     - Keep all existing ratchet keys (`RK`, `DHs`, `DHr`, `CKs`, `CKr`, `MKSKIPPED`) intact; set **`needsResync = true`** on the session metadata and throw/emit **`SESSION_BREAK`** containing context metadata (`expectedNr`, `receivedN`, `receivedPn`).
+     - Keep all existing ratchet keys (`RK`, `DHs`, `DHr`, `CKs`, `CKr`, `MKSKIPPED`) intact; set **`needsResync = true`** on the session metadata and throw/emit **`SESSION_BREAK`** containing context metadata (`expectedNr`, `receivedN`, `receivedPn`). `ratchetDecrypt` MUST preserve `needsResync = true` across subsequent decrypts on that session; `needsResync` is cleared **only** when an authenticated new PQXDH session replaces the state.
      - UI surfaces a visible system notice (*"Some earlier messages could not be recovered (exceeded skip window or expired on relay). Re-establishing encrypted session..."*) and initiates a fresh PQXDH re-handshake; the old session is replaced **only** once an authenticated new PQXDH session completes AEAD verification.
    - **Transactional State Lifecycle Contract (`persist -> send -> zeroizeOld`, required for `@orbit/client-sdk`):**
      1. Compute `nextState` via copy-on-encrypt / copy-on-decrypt without mutating `currentState`.
-     2. **Persist `nextState`** to durable encrypted storage **before** transmitting the wire packet (for send) or returning decrypted plaintext (for receive). If persistence throws or the process crashes before persistence commits, `currentState` remains intact and `nextState` is zeroized/discarded.
+     2. **Persist `nextState`** to durable encrypted storage **before** transmitting the wire packet (for send) or returning decrypted plaintext (for receive). Use `commitRatchetTransition` for synchronous persistence (rejects Promise-returning callbacks at compile-time and runtime) and `commitRatchetTransitionAsync` to `await` async persistence. If persistence rejects/throws or crashes before persistence commits, `currentState` remains intact and `nextState` is zeroized/discarded.
      3. **Zeroize** superseded secret buffers in `currentState` **only after** `persist(nextState)` succeeds.
    - **Caller Nonce & State Validation:** Public `ratchetEncrypt` / `sealEnvelope` APIs MUST NOT accept caller-supplied nonces (CSPRNG only; deterministic test RNG lives in `@orbit/core/testing`). `decodeRatchetState` MUST verify `X25519.getPublicKey(DHsPriv) == DHsPub` and reject mismatches.
    - **Canonical Binary State Serialization:** Versioned magic (`"ORBS" || u8 version`), length-prefixed encoding, `needs_resync (u8)` flag, strict parser checks, best-effort `.fill(0)` key scrubbing.
@@ -195,6 +195,7 @@ If Alice and Bob simultaneously send `is_init = true` handshakes to each other b
 
 ## 6. Safety Numbers & TOFU Pinning
 
+- Contacts are keyed strictly by their authenticated `(IK_sig || IK_dh || device_id)` tuple, never by claimed `sender_inbox_id` (`resolveSealedSenderContact`).
 - Sort `(IK_sig || IK_dh || device_id)` tuples lexicographically so both peers get identical ordering.
 - Iterate `SHA-512` **`5,200` times**: `h_0 = SHA-512("Orbit-SafetyNum-v1" || suite_id || tuple1 || tuple2)`, `h_i = SHA-512(h_{i-1} || tuple1 || tuple2)` (`i = 1..5199`).
 - Format first `60` bytes of `h_5199` as `12` groups of `5` decimal digits (`mod 100000`, zero-padded). QR encodes binary `protocol_version || suite_id || self_tuple || self_inbox_id || peer_tuple || peer_inbox_id`.
@@ -211,13 +212,13 @@ If Alice and Bob simultaneously send `is_init = true` handshakes to each other b
   2. Derive `k_ss = HKDF-SHA-256(salt=0^32, ikm=X25519(EK_ss_priv, EPK_env_B_pub), info=lp("Orbit-SealedSender-v1") || suite_id || dest_inbox_id || epk_id (4 B) || EK_ss_pub)` using recipient's **rotating `EPK_env`**, NOT long-term `IK_B_dh`.
   3. Compute static-DH MAC key and tag ([ADR 0003](../adr/0003-sealed-sender-sig-vs-static-dh-mac.md) Option B):
      - `k_static = X25519(IK_A_dh_priv, IK_B_dh_pub)` (reject all-zero).
-     - `k_mac = HKDF-SHA-256(salt = k_static, ikm = EK_ss_pub, info = lp("Orbit-SS-MAC-v1") || protocol_version (1B) || suite_id (2B) || IK_A_sig (32B) || IK_A_dh (32B) || device_id_A (4B) || IK_B_sig (32B) || IK_B_dh (32B) || device_id_B (4B))`.
+     - `k_mac = HKDF-SHA-256(salt = k_static, ikm = EK_ss_pub, info = lp("Orbit-SS-MAC-v1") || protocol_version (1B) || suite_id (2B) || IK_A_sig (32B) || IK_A_dh (32B) || device_id_A (4B) || IK_B_sig (32B) || IK_B_dh (32B) || device_id_B (4B))` (note: static DH `k_static` is passed as the HKDF **salt**, with ephemeral `EK_ss_pub` as **ikm**).
      - `ss_mac (32 B) = HMAC-SHA-256(k_mac, lp("Orbit-SS-MacTag-v1") || dest_inbox_id || envelope_id || epk_id || EK_ss_pub || sender_inbox_id || sender_IK_sig || sender_IK_dh || sender_device_id || sender_id_binding_sig || is_init || [PQXDHHeader] || inner_ratchet_packet)`.
   4. Build `RawSealedPlaintext = sender_inbox_id (16 B) || sender_IK_sig (32 B) || sender_IK_dh (32 B) || sender_device_id (4 B) || sender_id_binding_sig (64 B) || ss_mac (32 B) || is_init (u8) || [PQXDHHeader] || inner_ratchet_packet`.
-     - Recipient MUST verify `sender_id_binding_sig`, check receiver-side pinning (`KEY_CHANGED`), and verify `ss_mac` **before** running any expensive `ML-KEM-768` decapsulation or Double Ratchet operations.
-     - **Tradeoff ([ADR 0003](../adr/0003-sealed-sender-sig-vs-static-dh-mac.md)):** Provides full protocol deniability; however, compromise of the recipient's `IK_dh` private key enables forging the Sealed Sender MAC *toward that recipient* (though NOT forging the PQXDH handshake or Double Ratchet).
-  5. **Outer Sealed-Box Padding (Hides `is_init` vs Normal Size Difference):** Frame `u32_len (4 B) || RawSealedPlaintext || 0x00*` into fixed outer plaintext buckets: **`2048 B`, `4096 B`, `8192 B`, and multiples of `4096 B` (`<= 69632 B`)**. Because a normal `256 B` / `512 B` / `1024 B` message and an initial handshake (`PQXDHHeader` `~1165 B` + `256 B` inner `~1518 B`) both fit inside the **`2048 B` outer bucket**, the relay **cannot** distinguish `is_init = true` from normal messages by packet length.
-     - **Residual Size Leaks Documented:** Messages whose inner plaintext pushes `RawSealedPlaintext` past `2044 B` spill into `4096 B` (or higher `4096 B` multiples); `epk_id` still leaks the 7-day key epoch; and traffic burst timing is unpadded unless opt-in jitter is enabled.
+     - Recipient opens the sealed box, verifies `sender_id_binding_sig` and `ss_mac`, and then resolves contact pinning via `resolveSealedSenderContact` (quarantining claimed-inbox spoofing as `"unverified_claim"`) **before** running any expensive `ML-KEM-768` decapsulation or Double Ratchet operations.
+     - **Tradeoff ([ADR 0003](../adr/0003-sealed-sender-sig-vs-static-dh-mac.md)):** The sealed layer creates no third-party-verifiable proof of authorship; however, compromise of the recipient's `IK_dh` private key enables forging the Sealed Sender MAC *toward that recipient* (though NOT forging the PQXDH handshake or Double Ratchet).
+  5. **Outer Sealed-Box Padding (Hides `is_init` vs Normal Size Difference):** Frame `u32_len (4 B) || RawSealedPlaintext || 0x00*` into fixed outer plaintext buckets: **`2048 B`, `4096 B`, `8192 B`, and multiples of `4096 B` (`<= 69632 B`)**. To prevent `is_init = true` envelopes from ever spilling past `2048 B`, the initial message's inner plaintext bucket is capped at **`512 B`** (`MAX_INIT_INNER_BUCKET = 512`), ensuring `RawSealedPlaintext` (`<= 1,924 B`) always lands in the **`2048 B` outer bucket**. Messages whose first payload exceeds `512 B` padded must be sent as a `<= 512 B` init envelope plus follow-up normal ratchet message(s).
+     - **Residual Size Leaks Documented:** Normal messages exceeding `2044 B` `RawSealedPlaintext` spill into `4096 B` (or higher `4096 B` multiples); splitting an oversized initial message leaks a 2-packet burst; `epk_id` still leaks the 7-day key epoch; and traffic burst timing is unpadded unless opt-in jitter is enabled.
   6. Encrypt the padded outer plaintext with `XChaCha20-Poly1305` (`24 B` CSPRNG nonce, `AAD = protocol_version || dest_inbox_id || epk_id || EK_ss_pub`).
   7. Wire `sealed_box_bytes = EK_ss_pub (32 B) || nonce (24 B) || sealed_ciphertext`.
 - **Windowed Exposure & Cost ([ADR 0002](../adr/0002-no-header-encryption-rely-on-sealed-sender.md)):** Once an `EPK_env` expires (`7d` active + `7d` grace) and its private key is zeroed, captured outer envelopes from that window remain un-decryptable even if long-term `IK_dh` / seed is later compromised. Cost: `epk_id` reveals the 7-day key epoch in relay wire headers, clients must refresh bundles every `<= 7d`, and an envelope delayed offline >`14d` beyond the grace period fails outer decryption cleanly (caught as expired/unrecoverable).
@@ -227,7 +228,7 @@ If Alice and Bob simultaneously send `is_init = true` handshakes to each other b
 ## 8. Padding, E2E Delivery Receipts (User Setting), Sender Outbox & Restart Semantics
 
 ### 8.1 Padding
-Inner Double Ratchet plaintext is framed `u16_len || inner_payload || 0x00*` into fixed buckets: `256 B`, `512 B`, `1024 B`, `2048 B`, `4096 B`, and multiples of `4096 B` (`<= 65536 B`). Optional send jitter (`flags` bit 0) is opt-in only.
+Inner Double Ratchet plaintext is framed `u16_len || inner_payload || 0x00*` into fixed buckets: `256 B`, `512 B`, `1024 B`, `2048 B`, `4096 B`, and multiples of `4096 B` (`<= 65536 B`). Initial messages (`is_init = true`) are capped at the `512 B` inner bucket (`MAX_INIT_INNER_BUCKET = 512`) so the outer sealed box never exceeds `2048 B`. Optional send jitter (`flags` bit 0) is opt-in only.
 
 ### 8.2 Inner Payload Types & Optional Delivery Receipts
 `inner_payload` starts with `payload_type (u8) || sent_ts_ms (u64)`:

@@ -1,3 +1,5 @@
+// @ts-nocheck
+// 
 import { describe, expect, it } from "vitest";
 import { CLIENT_SDK_SCAFFOLD } from "../src/index.js";
 

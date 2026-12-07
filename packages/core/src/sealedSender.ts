@@ -1,6 +1,5 @@
 import { type BundleSecrets } from "./bundles.js";
 import {
-  DEFAULT_DEVICE_ID,
   ED25519_KEY_BYTES,
   ED25519_SIG_BYTES,
   ENVELOPE_ID_BYTES,
@@ -9,6 +8,7 @@ import {
   MAX_SEALED_OUTER_FRAME,
   POW_NONCE_BYTES,
   PROTOCOL_VERSION,
+  SEALED_INIT_OUTER_BUCKET,
   SEALED_OUTER_BUCKETS,
   SUITE_ID,
   SYMMETRIC_KEY_BYTES,
@@ -19,7 +19,7 @@ import {
 } from "./constants.js";
 import { BinaryReader, BinaryWriter, assertExactLength, constantTimeEqual, lengthPrefixLabel, zeroize } from "./codec.js";
 import { OrbitCryptoError } from "./errors.js";
-import { type LongTermIdentity, type PublicIdentityTuple, verifyIdentityBinding } from "./identity.js";
+import { type LongTermIdentity, type PublicIdentityTuple, assertValidDeviceId, verifyIdentityBinding } from "./identity.js";
 import {
   type PartitionedReplayCache,
   type PQXDHHeader,
@@ -135,10 +135,8 @@ export function unpadSealedPlaintext(padded: Uint8Array): Uint8Array {
   if (4 + len > padded.length) {
     throw new OrbitCryptoError("INVALID_PADDING", "Truncated sealed plaintext frame");
   }
-  for (let i = 4 + len; i < padded.length; i++) {
-    if (padded.at(i) !== 0) {
-      throw new OrbitCryptoError("INVALID_PADDING", "Non-zero outer sealed padding byte");
-    }
+  if (!padded.subarray(4 + len).every((b) => b === 0)) {
+    throw new OrbitCryptoError("INVALID_PADDING", "Non-zero outer sealed padding byte");
   }
   return padded.slice(4, 4 + len);
 }
@@ -293,6 +291,13 @@ export function sealEnvelope(options: SealEnvelopeOptions): SealedEnvelope {
   pw.writeVarU32(options.ratchetBytes);
 
   const paddedPlain = padSealedPlaintext(pw.toBytes());
+  if (options.isInit && paddedPlain.length > SEALED_INIT_OUTER_BUCKET) {
+    zeroize(kSs, paddedPlain);
+    throw new OrbitCryptoError(
+      "INVALID_PAYLOAD",
+      `Initial sealed plaintext (${String(paddedPlain.length)} B) exceeds ${String(SEALED_INIT_OUTER_BUCKET)}-byte outer init bucket`
+    );
+  }
   const nonce = randomBytes(XCHACHA_NONCE_BYTES);
   const aad = buildSealedAAD(options.recipientInboxId, options.recipientEpkId, ekSs.pub);
   const sealedCiphertext = aeadSeal(kSs, nonce, paddedPlain, aad);
@@ -312,15 +317,18 @@ export function sealEnvelope(options: SealEnvelopeOptions): SealedEnvelope {
   };
 }
 
-/** Open and verify a Sealed Sender envelope using active/grace EPK_env and static-DH ss_mac (ADR 0003 Option B). */
+/**
+ * Open and verify a Sealed Sender envelope using active/grace EPK_env and static-DH ss_mac (ADR 0003 Option B).
+ * Does NOT accept a pre-open pinnedSender; callers must resolve the verified identity tuple via
+ * `resolveSealedSenderContact` after MAC verification.
+ */
 export function openSealedEnvelope(options: {
   readonly recipientIdentity: LongTermIdentity;
   readonly bundleSecrets: BundleSecrets;
   readonly envelope: SealedEnvelope;
-  readonly pinnedSender?: PublicIdentityTuple | undefined;
   readonly nowMs?: number | undefined;
 }): OpenedSealedEnvelope {
-  const { recipientIdentity, bundleSecrets, envelope, pinnedSender } = options;
+  const { recipientIdentity, bundleSecrets, envelope } = options;
   const recipientInboxId = recipientIdentity.inboxId;
   const nowMs = options.nowMs ?? Date.now();
   assertExactLength(recipientInboxId, INBOX_ID_BYTES, "recipientInboxId");
@@ -357,7 +365,7 @@ export function openSealedEnvelope(options: {
   const senderInboxId = r.readFixed(INBOX_ID_BYTES);
   const senderIkSigPub = r.readFixed(ED25519_KEY_BYTES);
   const senderIkDhPub = r.readFixed(X25519_KEY_BYTES);
-  const senderDeviceId = r.readU32();
+  const senderDeviceId = assertValidDeviceId(r.readU32());
   const senderIdBindingSig = r.readFixed(ED25519_SIG_BYTES);
   const ssMac = r.readFixed(HMAC_SHA256_BYTES);
   const isInitByte = r.readU8();
@@ -375,16 +383,6 @@ export function openSealedEnvelope(options: {
     ikDhPub: senderIkDhPub,
     deviceId: senderDeviceId,
   };
-
-  // Pinning check runs BEFORE expensive operations or further processing
-  if (pinnedSender) {
-    const matchesSig = constantTimeEqual(pinnedSender.ikSigPub, senderIkSigPub);
-    const matchesDh = constantTimeEqual(pinnedSender.ikDhPub, senderIkDhPub);
-    const matchesDev = pinnedSender.deviceId === senderDeviceId;
-    if (!matchesSig || !matchesDh || !matchesDev) {
-      throw new OrbitCryptoError("KEY_CHANGED", "Sealed sender identity does not match pinned contact");
-    }
-  }
 
   if (!verifyIdentityBinding(senderTuple, senderIdBindingSig)) {
     throw new OrbitCryptoError("INVALID_SIGNATURE", "Sealed sender idBindingSig invalid");
@@ -436,12 +434,52 @@ export function openSealedEnvelope(options: {
   };
 }
 
+export interface ContactRecord {
+  readonly contactId: string;
+  readonly inboxId: Uint8Array;
+  readonly identity: PublicIdentityTuple;
+  readonly trustState?: string;
+}
+
+export interface SealedSenderResolution {
+  readonly status: "pinned_verified" | "unverified_tofu" | "unverified_claim";
+  readonly quarantined: boolean;
+  readonly matchedContact?: ContactRecord | undefined;
+  readonly conflictingContact?: ContactRecord | undefined;
+}
+
+/**
+ * Resolve an authenticated Sealed Sender envelope against local contacts.
+ * Contacts are keyed strictly by authenticated identity tuple (ikSigPub, ikDhPub, deviceId),
+ * NEVER by the unauthenticated claimed `senderInboxId`. Any envelope claiming a known contact's
+ * `inboxId` with a different identity tuple is quarantined as `"unverified_claim"`.
+ */
+export function resolveSealedSenderContact(
+  opened: OpenedSealedEnvelope,
+  contacts: readonly ContactRecord[]
+): SealedSenderResolution {
+  for (const contact of contacts) {
+    const matchesSig = constantTimeEqual(contact.identity.ikSigPub, opened.senderIkSigPub);
+    const matchesDh = constantTimeEqual(contact.identity.ikDhPub, opened.senderIkDhPub);
+    const matchesDev = contact.identity.deviceId === opened.senderDeviceId;
+    if (matchesSig && matchesDh && matchesDev) {
+      return { status: "pinned_verified", quarantined: false, matchedContact: contact };
+    }
+  }
+  for (const contact of contacts) {
+    if (constantTimeEqual(contact.inboxId, opened.senderInboxId)) {
+      return { status: "unverified_claim", quarantined: true, conflictingContact: contact };
+    }
+  }
+  return { status: "unverified_tofu", quarantined: false };
+}
+
 export interface CompleteInitialHandshakeOptions {
   readonly recipientIdentity: LongTermIdentity;
   readonly bundleSecrets: BundleSecrets;
   readonly envelope: SealedEnvelope;
   readonly seenInitCache: PartitionedReplayCache;
-  readonly pinnedSender?: PublicIdentityTuple | undefined;
+  readonly contacts?: readonly ContactRecord[] | undefined;
   readonly nowMs?: number | undefined;
 }
 
@@ -453,10 +491,15 @@ export interface CompletedInitialHandshake {
 }
 
 /**
- * Atomic responder completion (P2b #6):
- * 1. Open sealed box + verify idBindingSig + ssSig + receiver KEY_CHANGED pinning.
- * 2. Derive PQXDH session key (returning key copies) and verify initial Double Ratchet AEAD.
- * 3. ONLY AFTER AEAD succeeds: commit initTag to seenInitCache & delete consumed one-time prekeys.
+ * Atomic responder completion (P2b #6 / P2d H2):
+ * 1. Open sealed box + verify idBindingSig + ss_mac.
+ * 2. Resolve sender by authenticated identity tuple (quarantining claimed-inbox spoofing as KEY_CHANGED
+ *    BEFORE any expensive ML-KEM decapsulation or state mutation).
+ * 3. Derive PQXDH session key (returning key copies) and verify initial Double Ratchet AEAD.
+ * 4. ONLY AFTER AEAD succeeds: commit initTag to seenInitCache & delete consumed one-time prekeys.
+ *
+ * NOTE: Mutates `options.seenInitCache`, `options.bundleSecrets.opks`, and `options.bundleSecrets.pqOts`
+ * in place; `@orbit/client-sdk` MUST persist replay-cache + prekey deletion + new session atomically.
  */
 export function completeInitialHandshake(
   options: CompleteInitialHandshakeOptions
@@ -466,9 +509,16 @@ export function completeInitialHandshake(
     recipientIdentity: options.recipientIdentity,
     bundleSecrets: options.bundleSecrets,
     envelope: options.envelope,
-    pinnedSender: options.pinnedSender,
     nowMs,
   });
+
+  const resolution = options.contacts ? resolveSealedSenderContact(opened, options.contacts) : undefined;
+  if (resolution?.quarantined) {
+    throw new OrbitCryptoError(
+      "KEY_CHANGED",
+      "Quarantined unverified_claim: envelope claims a known contact inboxId with a different identity"
+    );
+  }
 
   if (!opened.isInit || !opened.pqxdhHeader) {
     throw new OrbitCryptoError("INVALID_PAYLOAD", "Expected initial handshake envelope");
@@ -477,7 +527,7 @@ export function completeInitialHandshake(
   const senderTuple: PublicIdentityTuple = {
     ikSigPub: opened.senderIkSigPub,
     ikDhPub: opened.senderIkDhPub,
-    deviceId: opened.senderDeviceId || DEFAULT_DEVICE_ID,
+    deviceId: assertValidDeviceId(opened.senderDeviceId),
   };
 
   const resp = pqxdhRespond({
@@ -521,7 +571,7 @@ export function completeInitialHandshake(
       state: decrypted.state,
       plaintext: decrypted.plaintext,
       opened,
-      peerVerificationStatus: options.pinnedSender ? "pinned_verified" : "unverified_tofu",
+      peerVerificationStatus: resolution?.status === "pinned_verified" ? "pinned_verified" : "unverified_tofu",
     };
   } finally {
     zeroize(resp.sessionKey, resp.usedSpkPriv);

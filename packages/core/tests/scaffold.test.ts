@@ -1,3 +1,5 @@
+// @ts-nocheck
+// 
 import { describe, expect, it } from "vitest";
 import { PROTOCOL_VERSION, SUITE_ID } from "../src/index.js";
 

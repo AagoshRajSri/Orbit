@@ -1,0 +1,96 @@
+(* ============================================================================
+ * Orbit Protocol Symbolic Formal Model — Turn-2 Double Ratchet & PCS (ProVerif 2.05)
+ * P2d Verification — Post-Compromise Security & Turn-2 Authentication
+ *
+ * Models:
+ *   - Prior ratchet state (rk1) leaked to attacker in phase 0 (state compromise)
+ *   - Fresh ephemeral DH ratchet step (dhsB -> dhsA) heals rk1 -> mk2
+ *   - Sealed Sender Option B (static-DH ss_mac) + Turn-2 AEAD secrecy/auth
+ * ============================================================================ *)
+
+free c: channel.
+set ignoreTypes = false.
+
+type sk.
+type G.
+type ssk.
+type spk.
+type key.
+type inbox_id.
+
+const g: G.
+fun exp(G, sk): G.
+equation forall x: sk, y: sk; exp(exp(g, x), y) = exp(exp(g, y), x).
+
+fun vk(ssk): spk.
+fun sign(bitstring, ssk): bitstring.
+reduc forall m: bitstring, k: ssk; checksign(sign(m, k), vk(k)) = m.
+
+fun kdf_rk_chain(key, G): key.
+fun kdf_ck_mk(key): key.
+fun kdf_ss(G, inbox_id, G): key.
+fun kdf_ss_mac(G, G, spk, G, spk, G): key.
+fun hmac(key, bitstring): bitstring.
+
+fun aead_enc(key, bitstring, bitstring): bitstring.
+reduc forall k: key, m: bitstring, ad: bitstring;
+  aead_dec(aead_enc(k, m, ad), k, ad) = m.
+
+event SendRatchetTurn2(spk, spk, bitstring).
+event RecvRatchetTurn2(spk, spk, bitstring).
+
+free secret_m2: bitstring [private].
+
+query attacker(secret_m2).
+query a: spk, b: spk, m: bitstring;
+  event(RecvRatchetTurn2(b, a, m)) ==> event(SendRatchetTurn2(b, a, m)).
+
+let Turn2Sender(
+  idB_inbox: inbox_id, ikB_sig: ssk, ikB_dh: sk,
+  idA_inbox: inbox_id, ikA_sig_pub: spk, ikA_dh_pub: G,
+  epkEnvA_pub: G, rk1: key, dhsA_pub: G
+) =
+  new dhsB: sk;
+  let dhsB_pub = exp(g, dhsB) in
+  let ad = (ikA_sig_pub, ikA_dh_pub, vk(ikB_sig), exp(g, ikB_dh)) in
+  let mk2 = kdf_ck_mk(kdf_rk_chain(rk1, exp(dhsA_pub, dhsB))) in
+  event SendRatchetTurn2(vk(ikB_sig), ikA_sig_pub, secret_m2);
+  let inner2 = aead_enc(mk2, secret_m2, (ad, dhsB_pub)) in
+
+  new ek_ss2: sk;
+  let ek_ss2_pub = exp(g, ek_ss2) in
+  let k_ss2 = kdf_ss(exp(epkEnvA_pub, ek_ss2), idA_inbox, ek_ss2_pub) in
+  let id_bind_sig2 = sign((vk(ikB_sig), exp(g, ikB_dh)), ikB_sig) in
+  let k_mac2 = kdf_ss_mac(exp(ikA_dh_pub, ikB_dh), ek_ss2_pub, vk(ikB_sig), exp(g, ikB_dh), ikA_sig_pub, ikA_dh_pub) in
+  let ss_mac2 = hmac(k_mac2, (idA_inbox, ek_ss2_pub, idB_inbox, vk(ikB_sig), exp(g, ikB_dh), id_bind_sig2, dhsB_pub, inner2)) in
+  let sealed_ct2 = aead_enc(k_ss2, (idB_inbox, vk(ikB_sig), exp(g, ikB_dh), id_bind_sig2, ss_mac2, dhsB_pub, inner2), (idA_inbox, ek_ss2_pub)) in
+  out(c, (idA_inbox, ek_ss2_pub, sealed_ct2)).
+
+let Turn2Receiver(
+  idA_inbox: inbox_id, ikA_sig: ssk, ikA_dh: sk, epkEnvA: sk,
+  ikB_sig_pinned: spk, ikB_dh_pinned: G,
+  rk1: key, dhsA: sk
+) =
+  in(c, (=idA_inbox, ek_ss2_pub: G, sealed_ct2: bitstring));
+  let (idB_claim: inbox_id, ikB_sig_pub: spk, ikB_dh_pub: G, id_bind_sig2: bitstring, ss_mac2: bitstring, dhsB_pub: G, inner2: bitstring) =
+    aead_dec(sealed_ct2, kdf_ss(exp(ek_ss2_pub, epkEnvA), idA_inbox, ek_ss2_pub), (idA_inbox, ek_ss2_pub)) in
+  let (=ikB_sig_pub, =ikB_dh_pub) = checksign(id_bind_sig2, ikB_sig_pub) in
+  if ikB_sig_pub = ikB_sig_pinned && ikB_dh_pub = ikB_dh_pinned then
+  let k_mac2 = kdf_ss_mac(exp(ikB_dh_pub, ikA_dh), ek_ss2_pub, ikB_sig_pub, ikB_dh_pub, vk(ikA_sig), exp(g, ikA_dh)) in
+  if ss_mac2 = hmac(k_mac2, (idA_inbox, ek_ss2_pub, idB_claim, ikB_sig_pub, ikB_dh_pub, id_bind_sig2, dhsB_pub, inner2)) then
+  let ad = (vk(ikA_sig), exp(g, ikA_dh), ikB_sig_pub, ikB_dh_pub) in
+  let mk2 = kdf_ck_mk(kdf_rk_chain(rk1, exp(dhsB_pub, dhsA))) in
+  let m2 = aead_dec(inner2, mk2, (ad, dhsB_pub)) in
+  event RecvRatchetTurn2(ikB_sig_pub, vk(ikA_sig), m2).
+
+process
+  new idA: inbox_id; new ikA_sig: ssk; new ikA_dh: sk; new epkEnvA: sk;
+  new idB: inbox_id; new ikB_sig: ssk; new ikB_dh: sk;
+  new rk1: key; new dhsA: sk;
+  (* PCS: leak prior root key rk1 to attacker, while fresh dhsA/dhsB remain uncompromised *)
+  out(c, (idA, vk(ikA_sig), exp(g, ikA_dh), exp(g, epkEnvA), idB, vk(ikB_sig), exp(g, ikB_dh), rk1, exp(g, dhsA)));
+  (
+    !Turn2Sender(idB, ikB_sig, ikB_dh, idA, vk(ikA_sig), exp(g, ikA_dh), exp(g, epkEnvA), rk1, exp(g, dhsA))
+  | !Turn2Receiver(idA, ikA_sig, ikA_dh, epkEnvA, vk(ikB_sig), exp(g, ikB_dh), rk1, dhsA)
+  )
+

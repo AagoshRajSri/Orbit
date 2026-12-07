@@ -20,7 +20,7 @@ At the P2b gate, we evaluated keeping an Ed25519 signature (`ss_sig`, 64 B) vers
    - *Pros:* Non-repudiable against recipient `IK_B_dh` compromise; simpler signature-only model.
    - *Cons:* **Destroys cryptographic deniability** — any recipient or device leak yields a third-party verifiable signature binding Alice's `IK_A_sig` to the envelope. Larger wire size (`64 B`).
 2. **Option B: Replace `ss_sig` with Static-DH `HMAC-SHA-256` (`ss_mac`, 32 B) (Selected)**
-   - *Pros:* **Full protocol cryptographic deniability** (recipient Bob can compute the exact same static DH secret, so a leaked envelope never proves third-party authorship); saves `32 B` per envelope; binds the entire inner plaintext and outer routing context; blocks all third-party/relay spoofing and `SESSION_BREAK` DoS.
+   - *Pros:* **The sealed layer creates no third-party-verifiable proof of authorship** (recipient Bob can compute the exact same static DH secret, so a leaked envelope never proves third-party authorship); saves `32 B` per envelope; binds the entire inner plaintext and outer routing context; blocks all third-party/relay spoofing and `SESSION_BREAK` DoS.
    - *Cons / Tradeoff:* Compromise of the **recipient's `IK_dh` private key** (alongside an active `EPK_env` or forged outer box) enables forging the sealed sender layer *toward that recipient* — though it **cannot** forge or compromise the PQXDH handshake (which requires `SS_kem` + `EK_A` / `SPK` / `OPK`) or existing Double Ratchet sessions!
 
 ---
@@ -35,7 +35,7 @@ At the P2b gate, we evaluated keeping an Ed25519 signature (`ss_sig`, 64 B) vers
 2. **Full Inner + Outer Tag Coverage (`ss_mac`, 32 B):**
    - `ss_mac = HMAC-SHA-256(k_mac, lp("Orbit-SS-MacTag-v1") || dest_inbox_id || envelope_id || epk_id || EK_ss_pub || sender_inbox_id || sender_IK_sig || sender_IK_dh || sender_device_id || sender_id_binding_sig || is_init || [PQXDHHeader] || inner_ratchet_packet)`.
 3. **Early Pinning Check Before Expensive Operations:**
-   - Recipient verifies `sender_id_binding_sig` and checks receiver-side `pinnedSender` (`KEY_CHANGED`) and `ss_mac` **before** running any expensive `ML-KEM-768` decapsulation or Double Ratchet operations.
+   - Recipient opens the sealed box, verifies `sender_id_binding_sig` and `ss_mac`, and resolves contact pinning via `resolveSealedSenderContact` (`KEY_CHANGED` / `"unverified_claim"` quarantine) **before** running any expensive `ML-KEM-768` decapsulation or Double Ratchet operations.
 4. **Explicit Compromise Tradeoff:**
    - Compromising Bob's `IK_B_dh_priv` allows an attacker who can also craft outer boxes (to Bob's `EPK_env_pub`) to forge `ss_mac` *toward Bob*, whereas it **does not** break PQXDH or Double Ratchet confidentiality/authenticity of prior or future sessions (and Bob's own local keys are already compromised in that scenario).
 
