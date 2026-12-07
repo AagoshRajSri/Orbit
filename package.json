@@ -16,7 +16,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "check:licenses": "node scripts/check-licenses.mjs",
-    "check:secrets": "gitleaks dir packages --gitleaks-ignore-path .gitleaksignore && gitleaks dir apps && gitleaks dir docs && gitleaks dir scripts && gitleaks dir legacy",
+    "check:secrets": "gitleaks dir packages --config .gitleaks.toml && gitleaks dir apps --config .gitleaks.toml && gitleaks dir docs --config .gitleaks.toml && gitleaks dir scripts --config .gitleaks.toml && gitleaks dir legacy --config .gitleaks.toml",
     "clean": "tsc -b --clean"
   },
   "devDependencies": {

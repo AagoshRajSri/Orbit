@@ -1,0 +1,25 @@
+title = "Orbit Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Global allowlist for generated build artifacts"
+paths = [
+  '''(^|/)dist/''',
+]
+
+[[allowlists]]
+description = "Deterministic public KAT test vectors in packages/core/tests/vectors/orbit_v1_vectors.json"
+paths = [
+  '''^packages/core/tests/vectors/orbit_v1_vectors\.json$''',
+]
+
+[[allowlists]]
+description = "False positive on public-key length constant ternary in bundles.ts (X25519_KEY_BYTES : MLKEM768_PK_BYTES)"
+paths = [
+  '''^packages/core/src/bundles\.ts$''',
+]
+regexes = [
+  '''X25519_KEY_BYTES\s*:\s*MLKEM768_PK_BYTES''',
+]
