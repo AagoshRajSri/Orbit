@@ -290,7 +290,7 @@ export function commitRatchetTransition<T>(
   newState: RatchetState,
   persistFn: (next: RatchetState) => T extends PromiseLike<unknown> ? never : T
 ): T {
-  if (typeof persistFn !== "function" || persistFn.constructor?.name === "AsyncFunction") {
+  if (typeof persistFn !== "function" || persistFn.constructor.name === "AsyncFunction") {
     zeroizeRatchetState(newState);
     throw new OrbitCryptoError(
       "INVALID_STATE",

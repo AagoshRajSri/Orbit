@@ -438,6 +438,7 @@ describe("P2e #4: commitRatchetTransition sync enforcement", () => {
     expect(() =>
       // @ts-expect-error async callback is forbidden on synchronous commitRatchetTransition
       commitRatchetTransition(s0, s1, async () => {
+        await Promise.resolve();
         invoked = true;
       })
     ).toThrowError(/INVALID_STATE/);
