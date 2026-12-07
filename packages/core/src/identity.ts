@@ -1,6 +1,3 @@
-// @ts-nocheck
-// 
-// 
 import { entropyToMnemonic, generateMnemonic, mnemonicToEntropy, validateMnemonic } from "@scure/bip39";
 import { wordlist as englishWordlist } from "@scure/bip39/wordlists/english.js";
 import {

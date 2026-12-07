@@ -1,8 +1,3 @@
-// @ts-nocheck
-// 
-// 
-// 
-// 
 import {
   ENVELOPE_ID_BYTES,
   MAX_INIT_INNER_BUCKET,

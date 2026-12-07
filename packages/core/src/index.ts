@@ -1,5 +1,3 @@
-// @ts-nocheck
-// 
 export * from "./constants.js";
 export * from "./errors.js";
 export { concatBytes, constantTimeEqual, bytesToHex, hexToBytes, zeroize } from "./codec.js";

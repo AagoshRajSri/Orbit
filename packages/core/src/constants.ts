@@ -1,8 +1,3 @@
-// @ts-nocheck
-// 
-// 
-// 
-// 
 export const PROTOCOL_VERSION = 0x01;
 export const SUITE_ID = 0x0001;
 export const DEFAULT_DEVICE_ID = 0x00000001;

@@ -1,18 +1,3 @@
-// @ts-nocheck
-// 
-// 
-// 
-// 
-// 
-// 
-// 
-// 
-// 
-// 
-// 
-// 
-// 
-// 
 import { describe, expect, it } from "vitest";
 import * as core from "../src/index.js";
 
@@ -25,7 +10,7 @@ function setupPair(nowMs = 1_700_000_000_000) {
 
 describe("P2d Hardening Suite (Tests First)", () => {
   it("H1: commitRatchetTransitionAsync awaits persist before zeroizing oldState; sync variant rejects promises", async () => {
-    const { alice, bob, bobGen, nowMs } = setupPair();
+    const { alice, bobGen, nowMs } = setupPair();
     const init = core.pqxdhInitiate({ senderIdentity: alice, recipientBundle: bobGen.publicBundle, nowMs });
     const s0 = core.initSenderRatchet(init.sessionKey, init.ad, init.header.ekAPub);
     const enc1 = core.ratchetEncrypt(s0, core.UTF8_ENCODER.encode("msg1"));
@@ -50,9 +35,7 @@ describe("P2d Hardening Suite (Tests First)", () => {
     const enc2 = core.ratchetEncrypt(enc1.state, core.UTF8_ENCODER.encode("msg2"));
     const rk1Snapshot = enc1.state.RK.slice();
     await expect(
-      core.commitRatchetTransitionAsync(enc1.state, enc2.state, async () => {
-        throw new Error("disk full");
-      })
+      core.commitRatchetTransitionAsync(enc1.state, enc2.state, () => Promise.reject(new Error("disk full")))
     ).rejects.toThrow("disk full");
     expect(enc1.state.RK).toEqual(rk1Snapshot);
     expect(enc2.state.RK.every((b) => b === 0)).toBe(true);
@@ -325,14 +308,19 @@ describe("P2d Hardening Suite (Tests First)", () => {
 
     const words = phrase.split(" ");
     const indices = core.pickRecoveryVerificationIndices(3);
-    expect(indices[0]! < indices[1]! && indices[1]! < indices[2]!).toBe(true);
-    expect(core.verifyRecoveryWords(messyPhrase, indices.map((i) => ({ index: i, word: words[i]! })))).toBe(true);
-    expect(core.verifyRecoveryWords(phrase, [{ index: 0, word: words[0]! }, { index: 1, word: words[1]! }])).toBe(false);
-    expect(core.verifyRecoveryWords(phrase, [{ index: 0, word: words[0]! }, { index: 1, word: words[1]! }, { index: 2, word: "notaword" }])).toBe(false);
-    expect(core.verifyRecoveryWords(phrase, [{ index: -1, word: words[0]! }, { index: 1, word: words[1]! }, { index: 2, word: words[2]! }])).toBe(false);
-    expect(core.verifyRecoveryWords(phrase, [{ index: 24, word: words[0]! }, { index: 1, word: words[1]! }, { index: 2, word: words[2]! }])).toBe(false);
-    expect(core.verifyRecoveryWords(phrase, [{ index: 1.5, word: words[0]! }, { index: 1, word: words[1]! }, { index: 2, word: words[2]! }])).toBe(false);
-    expect(core.verifyRecoveryWords(phrase, [{ index: 0, word: words[0]! }, { index: 1, word: words[1]! }, { index: 23, word: words[23]! }])).toBe(true);
+    const [i0 = 0, i1 = 1, i2 = 2] = indices;
+    expect(i0 < i1 && i1 < i2).toBe(true);
+    expect(core.verifyRecoveryWords(messyPhrase, indices.map((i) => ({ index: i, word: words.at(i) ?? "" })))).toBe(true);
+    const w0 = words[0] ?? "";
+    const w1 = words[1] ?? "";
+    const w2 = words[2] ?? "";
+    const w23 = words[23] ?? "";
+    expect(core.verifyRecoveryWords(phrase, [{ index: 0, word: w0 }, { index: 1, word: w1 }])).toBe(false);
+    expect(core.verifyRecoveryWords(phrase, [{ index: 0, word: w0 }, { index: 1, word: w1 }, { index: 2, word: "notaword" }])).toBe(false);
+    expect(core.verifyRecoveryWords(phrase, [{ index: -1, word: w0 }, { index: 1, word: w1 }, { index: 2, word: w2 }])).toBe(false);
+    expect(core.verifyRecoveryWords(phrase, [{ index: 24, word: w0 }, { index: 1, word: w1 }, { index: 2, word: w2 }])).toBe(false);
+    expect(core.verifyRecoveryWords(phrase, [{ index: 1.5, word: w0 }, { index: 1, word: w1 }, { index: 2, word: w2 }])).toBe(false);
+    expect(core.verifyRecoveryWords(phrase, [{ index: 0, word: w0 }, { index: 1, word: w1 }, { index: 23, word: w23 }])).toBe(true);
     expect(() => core.pickRecoveryVerificationIndices(25)).toThrow();
 
     const a = core.randomBytes(32);

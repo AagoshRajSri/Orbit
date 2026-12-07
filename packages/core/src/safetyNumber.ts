@@ -1,5 +1,3 @@
-// @ts-nocheck
-// 
 import {
   ED25519_KEY_BYTES,
   INBOX_ID_BYTES,

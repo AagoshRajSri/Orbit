@@ -1,5 +1,3 @@
-// @ts-nocheck
-// 
 import { describe, expect, it } from "vitest";
 import vectors from "./vectors/orbit_v1_vectors.json" with { type: "json" };
 import * as core from "../src/index.js";

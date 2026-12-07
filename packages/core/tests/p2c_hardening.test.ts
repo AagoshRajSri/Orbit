@@ -1,18 +1,3 @@
-// @ts-nocheck
-// 
-// 
-// 
-// 
-// 
-// 
-// 
-// 
-// 
-// 
-// 
-// 
-// 
-// 
 import { describe, expect, it } from "vitest";
 import { BinaryWriter } from "../src/codec.js";
 import * as core from "../src/index.js";

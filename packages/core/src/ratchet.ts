@@ -1,8 +1,3 @@
-// @ts-nocheck
-// 
-// 
-// 
-// 
 import {
   AEAD_TAG_BYTES,
   MAX_SKIPPED_GLOBAL,

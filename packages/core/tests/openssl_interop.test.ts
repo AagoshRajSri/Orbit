@@ -1,18 +1,3 @@
-// @ts-nocheck
-// 
-// 
-// 
-// 
-// 
-// 
-// 
-// 
-// 
-// 
-// 
-// 
-// 
-// 
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -50,7 +35,7 @@ function detectOpenSsl35Runner(): Runner | null {
   try {
     const out = execFileSync(
       "wsl",
-      ["bash", "-lc", "for b in /usr/local/openssl-3.5/bin/openssl openssl; do if command -v $b >/dev/null 2>&1; then $b version; break; fi; done"],
+      ["/usr/local/openssl-3.5/bin/openssl", "version"],
       { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }
     );
     if (parseOpenSslVersion(out) >= 305) {
@@ -76,7 +61,7 @@ function runShell(runner: Runner, workDir: string, script: string): string {
   }
   if (runner.kind === "wsl") {
     const wslWork = toWslPath(workDir);
-    const cmd = `export PATH=/usr/local/openssl-3.5/bin:$PATH; export LD_LIBRARY_PATH=/usr/local/openssl-3.5/lib64:/usr/local/openssl-3.5/lib:\${LD_LIBRARY_PATH:-}; ${script.replace(/\/work/g, wslWork)}`;
+    const cmd = `export PATH="/usr/local/openssl-3.5/bin:$PATH"; export LD_LIBRARY_PATH="/usr/local/openssl-3.5/lib64:/usr/local/openssl-3.5/lib:\${LD_LIBRARY_PATH:-}"; ${script.replace(/\/work/g, wslWork)}`;
     return execFileSync("wsl", ["bash", "-lc", cmd], { encoding: "utf8" });
   }
   return execFileSync(

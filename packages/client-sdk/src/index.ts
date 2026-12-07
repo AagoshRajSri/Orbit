@@ -1,5 +1,3 @@
-// @ts-nocheck
-// 
 import { PROTOCOL_VERSION } from "@orbit/core";
 import { RELAY_PROTOCOL_SCAFFOLD_STAGE } from "@orbit/relay-protocol";
 

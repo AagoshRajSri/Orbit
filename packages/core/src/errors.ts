@@ -1,5 +1,3 @@
-// @ts-nocheck
-// 
 export type OrbitCryptoErrorCode =
   | "INVALID_LENGTH"
   | "TRAILING_BYTES"

@@ -8,6 +8,9 @@
 // 
 // 
 // 
+// 
+// 
+// 
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
@@ -20,7 +23,8 @@ export default defineConfig({
       "packages/core/tests/properties.test.ts",
     ],
     environment: "node",
-    pool: "forks",
+    pool: "threads",
+    teardownTimeout: 2000,
     testTimeout: 10_000,
     passWithNoTests: false,
   },
