@@ -11,7 +11,7 @@
 Orbit needs an end-to-end encrypted 1:1 messaging protocol in `@orbit/core` (`packages/core/`) that:
 1. Runs identically in **browser workers / SPAs**, **Node.js CLI/tests**, and future **Tauri 2** desktop/mobile shells without C++/native compilation (`node-gyp`) breaking web targets.
 2. Ships under **Apache-2.0** (no GPL/AGPL dependencies).
-3. Achieves design-level parity with Signal's 1:1 security properties (asynchronous session setup, forward secrecy, post-compromise security, hybrid post-quantum handshake, safety-number TOFU verification) while minimizing server metadata.
+3. Achieves design-level parity with Signal's 1:1 security properties (asynchronous session setup, forward secrecy, ratchet-state post-compromise recovery against a passive adversary if identity keys are not compromised—or passive-only after real device compromise, hybrid post-quantum handshake, safety-number TOFU verification) while minimizing server metadata.
 4. Eliminates the subtle cryptographic and state-machine defects audited in the archived WebCrypto implementation (`learning/legacy-client-crypto/`, tracked in Master Prompt V2 Section 6.8).
 
 ## Options Considered
