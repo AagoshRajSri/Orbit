@@ -1,0 +1,110 @@
+(* ============================================================================
+ * Orbit Protocol Hybrid Handshake Model — PQ KEM Compromise (ProVerif 2.05)
+ *
+ * Scenario: ML-KEM-768 decapsulation key `pqB` is leaked to the attacker.
+ * Expectation:
+ *   `m1` MUST remain secret (`is true`) due to classical Diffie-Hellman (DH1..DH4).
+ * ============================================================================ *)
+
+free c: channel.
+set ignoreTypes = false.
+
+type sk.
+type G.
+type ssk.
+type spk.
+type kem_sk.
+type kem_pk.
+type key.
+type seed.
+type inbox_id.
+
+const g: G.
+fun exp(G, sk): G.
+equation forall x: sk, y: sk; exp(exp(g, x), y) = exp(exp(g, y), x).
+
+fun vk(ssk): spk.
+fun sign(bitstring, ssk): bitstring.
+reduc forall m: bitstring, k: ssk; checksign(sign(m, k), vk(k)) = m.
+
+fun kem_pub(kem_sk): kem_pk.
+fun kem_encap_ct(kem_pk, seed): bitstring.
+fun kem_encap_ss(kem_pk, seed): key.
+reduc forall sk_pq: kem_sk, r: seed;
+  kem_decap(kem_encap_ct(kem_pub(sk_pq), r), sk_pq) = kem_encap_ss(kem_pub(sk_pq), r).
+
+fun kdf_pqxdh(G, G, G, G, key, bitstring): key.
+fun kdf_rk_chain(key, G): key.
+fun kdf_ck_mk(key): key.
+fun kdf_ss(G, inbox_id, G): key.
+fun kdf_ss_mac(G, G, spk, G, spk, G): key.
+fun hmac(key, bitstring): bitstring.
+
+fun aead_enc(key, bitstring, bitstring): bitstring.
+reduc forall k: key, m: bitstring, ad: bitstring;
+  aead_dec(aead_enc(k, m, ad), k, ad) = m.
+
+event SendHybridPqLeak(bitstring).
+event RecvHybridPqLeak(bitstring).
+
+(* m1 must remain secret even when ML-KEM secret key pqB is leaked *)
+query m1: bitstring;
+  event(SendHybridPqLeak(m1)) && attacker(m1).
+(* Sanity check: RecvHybridPqLeak MUST be reachable (expected: false) *)
+query m1: bitstring;
+  event(RecvHybridPqLeak(m1)).
+
+process
+  new idA: inbox_id; new ikA_sig: ssk; new ikA_dh: sk;
+  new idB: inbox_id; new ikB_sig: ssk; new ikB_dh: sk;
+  new spkB: sk; new epkEnvB: sk; new opkB: sk; new pqB: kem_sk;
+  (* Leak ML-KEM secret key pqB to attacker *)
+  out(c, (idA, vk(ikA_sig), exp(g, ikA_dh), idB, vk(ikB_sig), exp(g, ikB_dh), exp(g, spkB), exp(g, epkEnvB), exp(g, opkB), pqB));
+  (
+    new ekA: sk; new dhsA: sk; new ek_ss: sk; new r_pq: seed;
+    new m1: bitstring;
+    let ct_kem = kem_encap_ct(kem_pub(pqB), r_pq) in
+    let sk_root = kdf_pqxdh(
+      exp(exp(g, spkB), ikA_dh),
+      exp(exp(g, ikB_dh), ekA),
+      exp(exp(g, spkB), ekA),
+      exp(exp(g, opkB), ekA),
+      kem_encap_ss(kem_pub(pqB), r_pq),
+      (vk(ikA_sig), exp(g, ikA_dh), vk(ikB_sig), exp(g, ikB_dh), exp(g, spkB), exp(g, epkEnvB), exp(g, opkB), kem_pub(pqB), exp(g, ekA), ct_kem)
+    ) in
+    let ad = (vk(ikA_sig), exp(g, ikA_dh), vk(ikB_sig), exp(g, ikB_dh)) in
+    let dhsA_pub = exp(g, dhsA) in
+    let mk1 = kdf_ck_mk(kdf_rk_chain(sk_root, exp(exp(g, spkB), dhsA))) in
+    event SendHybridPqLeak(m1);
+    let inner1 = aead_enc(mk1, m1, (ad, dhsA_pub)) in
+    let ek_ss_pub = exp(g, ek_ss) in
+    let k_ss = kdf_ss(exp(exp(g, epkEnvB), ek_ss), idB, ek_ss_pub) in
+    let id_bind_sig = sign((vk(ikA_sig), exp(g, ikA_dh)), ikA_sig) in
+    let k_mac = kdf_ss_mac(exp(exp(g, ikB_dh), ikA_dh), ek_ss_pub, vk(ikA_sig), exp(g, ikA_dh), vk(ikB_sig), exp(g, ikB_dh)) in
+    let ss_mac = hmac(k_mac, (idB, ek_ss_pub, idA, vk(ikA_sig), exp(g, ikA_dh), id_bind_sig, exp(g, ekA), ct_kem, dhsA_pub, inner1)) in
+    let sealed_ct = aead_enc(k_ss, (idA, vk(ikA_sig), exp(g, ikA_dh), id_bind_sig, ss_mac, exp(g, ekA), ct_kem, dhsA_pub, inner1), (idB, ek_ss_pub)) in
+    out(c, (idB, ek_ss_pub, sealed_ct))
+  )
+  |
+  (
+    in(c, (=idB, ek_ss_pub: G, sealed_ct: bitstring));
+    let (idA_claim: inbox_id, ikA_sig_pub: spk, ikA_dh_pub: G, id_bind_sig: bitstring, ss_mac: bitstring, ekA_pub: G, ct_kem: bitstring, dhsA_pub: G, inner1: bitstring) =
+      aead_dec(sealed_ct, kdf_ss(exp(ek_ss_pub, epkEnvB), idB, ek_ss_pub), (idB, ek_ss_pub)) in
+    let (=ikA_sig_pub, =ikA_dh_pub) = checksign(id_bind_sig, ikA_sig_pub) in
+    if ikA_sig_pub = vk(ikA_sig) && ikA_dh_pub = exp(g, ikA_dh) then
+    let k_mac = kdf_ss_mac(exp(ikA_dh_pub, ikB_dh), ek_ss_pub, ikA_sig_pub, ikA_dh_pub, vk(ikB_sig), exp(g, ikB_dh)) in
+    if ss_mac = hmac(k_mac, (idB, ek_ss_pub, idA_claim, ikA_sig_pub, ikA_dh_pub, id_bind_sig, ekA_pub, ct_kem, dhsA_pub, inner1)) then
+    let sk_root = kdf_pqxdh(
+      exp(ikA_dh_pub, spkB),
+      exp(ekA_pub, ikB_dh),
+      exp(ekA_pub, spkB),
+      exp(ekA_pub, opkB),
+      kem_decap(ct_kem, pqB),
+      (ikA_sig_pub, ikA_dh_pub, vk(ikB_sig), exp(g, ikB_dh), exp(g, spkB), exp(g, epkEnvB), exp(g, opkB), kem_pub(pqB), ekA_pub, ct_kem)
+    ) in
+    let ad = (ikA_sig_pub, ikA_dh_pub, vk(ikB_sig), exp(g, ikB_dh)) in
+    let mk1 = kdf_ck_mk(kdf_rk_chain(sk_root, exp(dhsA_pub, spkB))) in
+    let m1 = aead_dec(inner1, mk1, (ad, dhsA_pub)) in
+    event RecvHybridPqLeak(m1)
+  )
+

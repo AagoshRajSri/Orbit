@@ -2,8 +2,12 @@
 
 - **Tool:** `ProVerif 2.05` (built from official INRIA source `proverif2.05.tar.gz` in WSL2 Ubuntu `24.04`)
 - **Model Files:**
-  - [`orbit_protocol.pv`](orbit_protocol.pv) — PQXDH + Sealed Sender Option B (`ss_mac`) + Msg1 + `phase 1` Forward Secrecy + sanity checks
-  - [`orbit_turn2.pv`](orbit_turn2.pv) — Turn-2 Double Ratchet + Post-Compromise Security (`rk1` leaked, fresh `dhsA`/`dhsB` heals) + sanity checks
+  - [`orbit_protocol.pv`](orbit_protocol.pv) — PQXDH + Sealed Sender Option B (`ss_mac`) + Msg1 (`new m1` per session) + `phase 1` Forward Secrecy + sanity checks
+  - [`orbit_protocol_replay.pv`](orbit_protocol_replay.pv) — PQXDH + `table seen_init` replay table + `inj-event` injective correspondence (`new m1` per session)
+  - [`orbit_turn2.pv`](orbit_turn2.pv) — **Root-key leak alone is insufficient** (`rk1` leaked, `dhsA` uncompromised; do NOT claim full-state PCS from this 2-turn model) + `seen_turn2` + `inj-event`
+  - [`orbit_turn3_pcs.pv`](orbit_turn3_pcs.pv) — **3-Turn Full-State Compromise & PCS** (`rk1` + `dhsA` leaked: Turn 2 secrecy `FALSE` [attack found], Turn 3 secrecy `TRUE` + `inj-event` `TRUE` after fresh `dhsA2`)
+  - [`orbit_hybrid_classical_leak.pv`](orbit_hybrid_classical_leak.pv) — Hybrid handshake with ALL classical private keys leaked (`m1` stays secret due to ML-KEM-768)
+  - [`orbit_hybrid_pq_leak.pv`](orbit_hybrid_pq_leak.pv) — Hybrid handshake with ML-KEM-768 secret key `pqB` leaked (`m1` stays secret due to classical DH)
 - **Execution Date:** 2026-12-07
 
 ---
@@ -13,29 +17,81 @@
 ### `proverif model/orbit_protocol.pv`
 ```text
 Verification summary:
-Query not attacker_bitstring_p1(secret_m1[]) is true.
+
+Query not (event(SendMsg1(a,b,m1_2)) && attacker_bitstring_p1(m1_2)) is true.
+
 Query not attacker_bitstring_p1(secret_sanity_static_dh[]) is false.
+
 Query not event(RecvMsg1(a,b,m)) is false.
+
 Query event(RecvMsg1(a,b,m)) ==> event(SendMsg1(a,b,m)) is true.
 ```
 
-### `proverif model/orbit_turn2.pv`
+### `proverif model/orbit_protocol_replay.pv`
 ```text
 Verification summary:
-Query not attacker_bitstring(secret_m2[]) is true.
+
+Query not (event(SendMsg1(a,b,m1_2)) && attacker_bitstring(m1_2)) is true.
+
+Query not event(RecvMsg1(a,b,m)) is false.
+
+Query inj-event(RecvMsg1(a,b,m)) ==> inj-event(SendMsg1(a,b,m)) is true.
+```
+
+### `proverif model/orbit_turn2.pv` *(Root-key leak alone is insufficient)*
+```text
+Verification summary:
+
+Query not (event(SendRatchetTurn2(b,a,m)) && attacker_bitstring(m)) is true.
+
 Query not event(RecvRatchetTurn2(b,a,m)) is false.
-Query event(RecvRatchetTurn2(b,a,m)) ==> event(SendRatchetTurn2(b,a,m)) is true.
+
+Query inj-event(RecvRatchetTurn2(b,a,m)) ==> inj-event(SendRatchetTurn2(b,a,m)) is true.
+```
+
+### `proverif model/orbit_turn3_pcs.pv` *(Full-state compromise `rk1 + dhsA` -> Turn 2 FALSE, Turn 3 TRUE)*
+```text
+Verification summary:
+
+Query not (event(SendTurn2(b,a,m2_2)) && attacker_bitstring(m2_2)) is false.
+
+Query not (event(SendTurn3(a,b,m3_2)) && attacker_bitstring(m3_2)) is true.
+
+Query not event(RecvTurn3(a,b,m3_2)) is false.
+
+Query inj-event(RecvTurn3(a,b,m3_2)) ==> inj-event(SendTurn3(a,b,m3_2)) is true.
+```
+
+### `proverif model/orbit_hybrid_classical_leak.pv` *(All classical keys leaked)*
+```text
+Verification summary:
+
+Query not (event(SendHybridClassicalLeak(m1_2)) && attacker_bitstring(m1_2)) is true.
+
+Query not event(RecvHybridClassicalLeak(m1_2)) is false.
+```
+
+### `proverif model/orbit_hybrid_pq_leak.pv` *(ML-KEM secret key `pqB` leaked)*
+```text
+Verification summary:
+
+Query not (event(SendHybridPqLeak(m1_2)) && attacker_bitstring(m1_2)) is true.
+
+Query not event(RecvHybridPqLeak(m1_2)) is false.
 ```
 
 ---
 
-## 2. Symbolic Coverage Table (FS, PCS, KCI, Replay)
+## 2. Symbolic Coverage Table (What Is Modelled vs. NOT Modelled)
 
-| Property | Coverage Status | What Is Modelled vs. Partial / Out of Scope |
+| Property | Coverage Status | Details |
 |---|---|---|
-| **Forward Secrecy (FS)** | **Modelled (`is true`)** | `orbit_protocol.pv` leaks `(ikA_sig, ikA_dh, ikB_sig, ikB_dh)` in `phase 1` after Msg1; `secret_m1` remains secret (`is true`) while `secret_sanity_static_dh` is recovered (`is false`). Assumes ephemeral `ekA`, `r_pq`, `dhsA`, `spkB`, `opkB`, `pqB` are not leaked. |
-| **Post-Compromise Security (PCS)** | **Modelled (Turn-2, `is true`)** | `orbit_turn2.pv` leaks prior root key `rk1` in `phase 0`; fresh `dhsB`/`dhsA` DH ratchet step restores secrecy and authenticity of `secret_m2`. Multi-turn arbitrary ratchet chains are out of symbolic scope (tested via `fast-check` in `properties.test.ts`). |
-| **Msg1 & Turn-2 Entity/Message Authentication** | **Modelled (Non-Injective `is true`)** | Identity-keyed contact pinning (`(IK_sig, IK_dh)`, ignoring claimed `idA_claim`), `id_bind_sig`, Option B `ss_mac`, transcript binding, and `AD`. |
-| **Key-Compromise Impersonation (KCI)** | **Out of Scope in ProVerif** | Not yet automated as a `phase 0` `IK_B` compromise query in ProVerif. |
-| **Replay / Injective Correspondence (`inj-event`)** | **Out of Scope in ProVerif (Concrete Tests Only)** | `table seen_init` under unbounded `!Responder` causes Horn-clause explosion in ProVerif, so `inj-event` is omitted from the unbounded symbolic model. Replay rejection and `MAX_INIT_TAGS_PER_SPK` are tested concretely in `@orbit/core` (`section68_regressions.test.ts`, `m1_mutation_killers.test.ts`). |
-| **Bit-level encodings, `u16`/`u32` framing, `pn > 0` / `n < Nr`, `MKSKIPPED` bounds** | **Out of Scope for ProVerif** | Verified by `fast-check`, fuzzing, Python KAT cross-checks, and WSL2 `OpenSSL 3.5.0` interop tests in `@orbit/core`. |
+| **Forward Secrecy (FS)** | **Modelled (`is true`)** | `orbit_protocol.pv` uses per-session `new m1` and leaks `(ikA_sig, ikA_dh, ikB_sig, ikB_dh)` in `phase 1`; `m1` remains secret (`is true`) while `secret_sanity_static_dh` is recovered (`is false`). |
+| **Hybrid Resilience (Classical Leak & PQ Leak)** | **Modelled (`is true`)** | `orbit_hybrid_classical_leak.pv` leaks all classical keys (`m1` secret via ML-KEM-768); `orbit_hybrid_pq_leak.pv` leaks `pqB` (`m1` secret via classical DH). |
+| **Post-Compromise Security (PCS, 3-Turn Full State)** | **Modelled (`Turn 2 false`, `Turn 3 true`)** | `orbit_turn3_pcs.pv` leaks full Turn-1 state `(rk1, dhsA)`: Turn 2 secrecy is `false` (attack found), and after fresh `dhsA2` Turn 3 secrecy and `inj-event` are `true`. `orbit_turn2.pv` is explicitly scoped as *root-key leak alone is insufficient*. |
+| **Injective Correspondence & Replay Table** | **Modelled (`is true` in bounded Phase 0)** | `orbit_protocol_replay.pv` (`table seen_init`) and `orbit_turn2.pv` (`table seen_turn2`) prove `inj-event` (`is true`) with per-session fresh secrets (`new m1`, `new m2`). |
+| **Sender-Hiding / Unlinkability** | **NOT Modelled** | Observational equivalence (`choice[...]`) for Sealed Sender metadata unlinkability across multiple senders/recipients is not modelled in ProVerif. |
+| **Key-Compromise Impersonation (KCI)** | **NOT Modelled** | Compromise of the recipient's own `IK_B_dh` allowing an attacker to forge `ss_mac` toward that recipient (documented in ADR 0003) is not queried in ProVerif. |
+| **Unknown-Key-Share (UKS)** | **NOT Modelled** | Multi-party identity confusion / UKS attacks across >2 honest principals are not modelled in ProVerif. |
+| **TOFU Path (`unverified_tofu`)** | **NOT Modelled** | ProVerif models pinned identity verification (`ikA_sig_pinned`, `ikA_dh_pinned`) only; TOFU onboarding and `UNVERIFIED_CLAIM` quarantine are tested in `@orbit/core` (`p2d_hardening.test.ts`, `p2e_hardening.test.ts`). |
+| **Bit-level encodings, `u16`/`u32` framing, `MKSKIPPED` bounds** | **NOT Modelled** | Verified by `fast-check`, fuzzing, Python KAT cross-checks, and WSL2 `OpenSSL 3.5.0` interop tests in `@orbit/core`. |

@@ -1,0 +1,113 @@
+(* ============================================================================
+ * Orbit Protocol Symbolic Formal Model — 3-Turn Full-State Compromise & PCS (ProVerif 2.05)
+ *
+ * Models full-state compromise at Turn 1 (`rk1` AND `dhsA` leaked to attacker):
+ *   - Turn 2 (`m2` from Bob -> Alice using compromised `dhsA_pub`):
+ *       Secrecy MUST BE FALSE (attacker knows `rk1` and `dhsA`, so computes `mk2`!).
+ *   - Turn 3 (`m3` from Alice -> Bob after Alice generates fresh `dhsA2`):
+ *       Secrecy MUST BE TRUE and `inj-event(RecvTurn3) ==> inj-event(SendTurn3)` MUST BE TRUE
+ *       (Post-Compromise Security heals once a fresh uncompromised DH ratchet step occurs).
+ * ============================================================================ *)
+
+free c: channel.
+set ignoreTypes = false.
+
+type sk.
+type G.
+type ssk.
+type spk.
+type key.
+type turn_tag.
+
+const T2: turn_tag.
+const T3: turn_tag.
+
+const g: G.
+fun exp(G, sk): G.
+equation forall x: sk, y: sk; exp(exp(g, x), y) = exp(exp(g, y), x).
+
+fun vk(ssk): spk.
+fun sign(bitstring, ssk): bitstring.
+reduc forall m: bitstring, k: ssk; checksign(sign(m, k), vk(k)) = m.
+fun kdf_rk(key, G): key.
+fun kdf_rk_ck(key, G): key.
+fun kdf_ck_mk(key): key.
+
+fun aead_enc(key, bitstring, bitstring): bitstring.
+reduc forall k: key, m: bitstring, ad: bitstring;
+  aead_dec(aead_enc(k, m, ad), k, ad) = m.
+
+event SendTurn2(spk, spk, bitstring).
+event RecvTurn2(spk, spk, bitstring).
+event SendTurn3(spk, spk, bitstring).
+event RecvTurn3(spk, spk, bitstring).
+
+(* Turn 2 secrecy MUST be FALSE (attack found because rk1 + dhsA were both leaked) *)
+query a: spk, b: spk, m2: bitstring;
+  event(SendTurn2(b, a, m2)) && attacker(m2).
+
+(* Turn 3 secrecy MUST be TRUE (PCS heals via fresh dhsA2) *)
+query a: spk, b: spk, m3: bitstring;
+  event(SendTurn3(a, b, m3)) && attacker(m3).
+
+(* Sanity check: RecvTurn3 MUST be reachable (expected: false) *)
+query a: spk, b: spk, m3: bitstring;
+  event(RecvTurn3(a, b, m3)).
+
+(* Turn 3 injective correspondence MUST be TRUE *)
+query a: spk, b: spk, m3: bitstring;
+  inj-event(RecvTurn3(a, b, m3)) ==> inj-event(SendTurn3(a, b, m3)).
+
+let BobTurn2AndRecv3(
+  ikB_sig: ssk, ikA_sig_pub: spk, rk1: key, dhsA_pub: G
+) =
+  new dhsB: sk;
+  new m2: bitstring;
+  let dhsB_pub = exp(g, dhsB) in
+  let ad = (ikA_sig_pub, vk(ikB_sig)) in
+  let dh2 = exp(dhsA_pub, dhsB) in
+  let rk2 = kdf_rk(rk1, dh2) in
+  let mk2 = kdf_ck_mk(kdf_rk_ck(rk1, dh2)) in
+  event SendTurn2(vk(ikB_sig), ikA_sig_pub, m2);
+  let pkt2 = aead_enc(mk2, (T2, m2), (ad, dhsB_pub)) in
+  let auth2 = sign((dhsB_pub, pkt2), ikB_sig) in
+  out(c, (dhsB_pub, pkt2, auth2));
+
+  (* Bob receives Turn 3 *)
+  in(c, (dhsA2_pub: G, pkt3: bitstring, auth3: bitstring));
+  let (=dhsA2_pub, =pkt3) = checksign(auth3, ikA_sig_pub) in
+  let mk3 = kdf_ck_mk(kdf_rk_ck(rk2, exp(dhsA2_pub, dhsB))) in
+  let (=T3, m3: bitstring) = aead_dec(pkt3, mk3, (ad, dhsA2_pub)) in
+  event RecvTurn3(ikA_sig_pub, vk(ikB_sig), m3).
+
+let AliceRecv2AndSend3(
+  ikA_sig: ssk, ikB_sig_pub: spk, rk1: key, dhsA: sk
+) =
+  new dhsA2: sk;
+  new m3: bitstring;
+  in(c, (dhsB_pub: G, pkt2: bitstring, auth2: bitstring));
+  let (=dhsB_pub, =pkt2) = checksign(auth2, ikB_sig_pub) in
+  let ad = (vk(ikA_sig), ikB_sig_pub) in
+  let dh2 = exp(dhsB_pub, dhsA) in
+  let rk2 = kdf_rk(rk1, dh2) in
+  let mk2 = kdf_ck_mk(kdf_rk_ck(rk1, dh2)) in
+  let (=T2, m2: bitstring) = aead_dec(pkt2, mk2, (ad, dhsB_pub)) in
+  event RecvTurn2(ikB_sig_pub, vk(ikA_sig), m2);
+
+  (* Alice sends Turn 3 with fresh uncompromised dhsA2 *)
+  let dhsA2_pub = exp(g, dhsA2) in
+  let mk3 = kdf_ck_mk(kdf_rk_ck(rk2, exp(dhsB_pub, dhsA2))) in
+  event SendTurn3(vk(ikA_sig), ikB_sig_pub, m3);
+  let pkt3 = aead_enc(mk3, (T3, m3), (ad, dhsA2_pub)) in
+  let auth3 = sign((dhsA2_pub, pkt3), ikA_sig) in
+  out(c, (dhsA2_pub, pkt3, auth3)).
+
+process
+  new ikA_sig: ssk; new ikB_sig: ssk;
+  new rk1: key; new dhsA: sk;
+  (* Full-state compromise: leak BOTH rk1 AND current ratchet private key dhsA *)
+  out(c, (vk(ikA_sig), vk(ikB_sig), rk1, dhsA));
+  (
+    BobTurn2AndRecv3(ikB_sig, vk(ikA_sig), rk1, exp(g, dhsA))
+  | AliceRecv2AndSend3(ikA_sig, vk(ikB_sig), rk1, dhsA)
+  )
