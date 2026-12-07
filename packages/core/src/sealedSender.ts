@@ -1,5 +1,7 @@
 import { type BundleSecrets } from "./bundles.js";
 import {
+  AEAD_TAG_BYTES,
+  CLOCK_SKEW_TOLERANCE_MS,
   ED25519_KEY_BYTES,
   ED25519_SIG_BYTES,
   ENVELOPE_ID_BYTES,
@@ -15,12 +17,13 @@ import {
   XCHACHA_NONCE_BYTES,
   ZERO_SALT_32,
 } from "./constants.js";
-import { BinaryReader, BinaryWriter, assertExactLength, constantTimeEqual, lengthPrefixLabel, zeroize } from "./codec.js";
+import { BinaryReader, BinaryWriter, assertExactLength, bytesToHex, constantTimeEqual, lengthPrefixLabel, zeroize } from "./codec.js";
 import { OrbitCryptoError } from "./errors.js";
 import { type LongTermIdentity, type PublicIdentityTuple, assertValidDeviceId, verifyIdentityBinding } from "./identity.js";
 import {
   type PartitionedReplayCache,
   type PQXDHHeader,
+  computeInitialReplayTag,
   decodePQXDHHeader,
   encodePQXDHHeader,
   pqxdhRespond,
@@ -312,7 +315,10 @@ export function openSealedEnvelope(options: {
   }
 
   let epkPriv: Uint8Array | null = null;
-  if (envelope.epkId === bundleSecrets.epkId) {
+  if (
+    envelope.epkId === bundleSecrets.epkId &&
+    nowMs <= bundleSecrets.expiresAtMs + CLOCK_SKEW_TOLERANCE_MS
+  ) {
     epkPriv = bundleSecrets.epkPriv;
   } else if (
     bundleSecrets.previousEpk &&
@@ -453,7 +459,9 @@ export interface CompleteInitialHandshakeOptions {
   readonly bundleSecrets: BundleSecrets;
   readonly envelope: SealedEnvelope;
   readonly seenInitCache: PartitionedReplayCache;
-  readonly contacts?: readonly ContactRecord[] | undefined;
+  readonly contacts: readonly ContactRecord[];
+  readonly sessionId?: string | undefined;
+  readonly existingSessions?: ReadonlyMap<string, { readonly state: RatchetState; readonly identity: PublicIdentityTuple }> | undefined;
   readonly nowMs?: number | undefined;
 }
 
@@ -462,15 +470,19 @@ export interface CompletedInitialHandshake {
   readonly plaintext: Uint8Array;
   readonly opened: OpenedSealedEnvelope;
   readonly peerVerificationStatus: "pinned_verified" | "unverified_tofu";
+  readonly sessionId: string;
+  readonly continuedExistingSession: boolean;
 }
 
 /**
- * Atomic responder completion (P2b #6 / P2d H2):
+ * Atomic responder completion (P2b #6 / P2d H2 / P2e #1-#2):
  * 1. Open sealed box + verify idBindingSig + ss_mac.
- * 2. Resolve sender by authenticated identity tuple (quarantining claimed-inbox spoofing as KEY_CHANGED
- *    BEFORE any expensive ML-KEM decapsulation or state mutation).
- * 3. Derive PQXDH session key (returning key copies) and verify initial Double Ratchet AEAD.
- * 4. ONLY AFTER AEAD succeeds: commit initTag to seenInitCache & delete consumed one-time prekeys.
+ * 2. Resolve sender by authenticated identity tuple (quarantining claimed-inbox spoofing as UNVERIFIED_CLAIM
+ *    BEFORE any expensive ML-KEM decapsulation, OPK consumption, or replay-cache mutation).
+ * 3. Check `seenInitCache.getSessionId(spkId, initTag)`: if a repeated init envelope arrives from the SAME
+ *    authenticated identity with the SAME tag, process it as a normal message on that existing session.
+ * 4. Otherwise derive PQXDH session key and verify initial Double Ratchet AEAD.
+ * 5. ONLY AFTER AEAD succeeds: commit `initTag -> sessionId` to seenInitCache & delete consumed one-time prekeys.
  *
  * NOTE: Mutates `options.seenInitCache`, `options.bundleSecrets.opks`, and `options.bundleSecrets.pqOts`
  * in place; `@orbit/client-sdk` MUST persist replay-cache + prekey deletion + new session atomically.
@@ -486,10 +498,10 @@ export function completeInitialHandshake(
     nowMs,
   });
 
-  const resolution = options.contacts ? resolveSealedSenderContact(opened, options.contacts) : undefined;
-  if (resolution?.quarantined) {
+  const resolution = resolveSealedSenderContact(opened, options.contacts);
+  if (resolution.quarantined) {
     throw new OrbitCryptoError(
-      "KEY_CHANGED",
+      "UNVERIFIED_CLAIM",
       "Quarantined unverified_claim: envelope claims a known contact inboxId with a different identity"
     );
   }
@@ -503,6 +515,42 @@ export function completeInitialHandshake(
     ikDhPub: opened.senderIkDhPub,
     deviceId: assertValidDeviceId(opened.senderDeviceId),
   };
+
+  const initTag = computeInitialReplayTag(
+    senderTuple.ikDhPub,
+    opened.pqxdhHeader.ekAPub,
+    opened.pqxdhHeader.ctKem
+  );
+  const existingSessionId = options.seenInitCache.getSessionId(opened.pqxdhHeader.spkId, initTag);
+  if (existingSessionId !== undefined) {
+    const existing = options.existingSessions?.get(existingSessionId);
+    if (!existing) {
+      throw new OrbitCryptoError(
+        "INITIAL_REPLAY_DETECTED",
+        "Initial handshake message replay rejected (existing session unavailable)"
+      );
+    }
+    const sameIdentity =
+      constantTimeEqual(existing.identity.ikSigPub, senderTuple.ikSigPub) &&
+      constantTimeEqual(existing.identity.ikDhPub, senderTuple.ikDhPub) &&
+      existing.identity.deviceId === senderTuple.deviceId;
+    if (!sameIdentity) {
+      throw new OrbitCryptoError(
+        "KEY_CHANGED",
+        "Repeated init_tag does not match authenticated identity of existing session"
+      );
+    }
+    const packet = decodeRatchetPacket(opened.ratchetBytes);
+    const decrypted = ratchetDecrypt(existing.state, packet, { nowMs });
+    return {
+      state: decrypted.state,
+      plaintext: decrypted.plaintext,
+      opened,
+      peerVerificationStatus: resolution.status === "pinned_verified" ? "pinned_verified" : "unverified_tofu",
+      sessionId: existingSessionId,
+      continuedExistingSession: true,
+    };
+  }
 
   const resp = pqxdhRespond({
     recipientIdentity: options.recipientIdentity,
@@ -524,8 +572,9 @@ export function completeInitialHandshake(
     const packet = decodeRatchetPacket(opened.ratchetBytes);
     const decrypted = ratchetDecrypt(initialState, packet, { nowMs });
 
-    // AEAD succeeded — NOW commit replay tag & consume one-time prekeys atomically
-    options.seenInitCache.commit(opened.pqxdhHeader.spkId, resp.initTag);
+    // AEAD succeeded — NOW commit initTag -> sessionId & consume one-time prekeys atomically
+    const assignedSessionId = options.sessionId ?? bytesToHex(initTag);
+    options.seenInitCache.commit(opened.pqxdhHeader.spkId, resp.initTag, assignedSessionId);
     if (opened.pqxdhHeader.hasOpk && opened.pqxdhHeader.opkId !== undefined) {
       const consumedOpk = options.bundleSecrets.opks.get(opened.pqxdhHeader.opkId);
       if (consumedOpk) {
@@ -545,7 +594,9 @@ export function completeInitialHandshake(
       state: decrypted.state,
       plaintext: decrypted.plaintext,
       opened,
-      peerVerificationStatus: resolution?.status === "pinned_verified" ? "pinned_verified" : "unverified_tofu",
+      peerVerificationStatus: resolution.status === "pinned_verified" ? "pinned_verified" : "unverified_tofu",
+      sessionId: assignedSessionId,
+      continuedExistingSession: false,
     };
   } finally {
     zeroize(resp.sessionKey, resp.usedSpkPriv);
@@ -578,7 +629,7 @@ export function decodeSealedEnvelope(bytes: Uint8Array): SealedEnvelope {
   const epkId = r.readU32();
   const ekSsPub = r.readFixed(X25519_KEY_BYTES);
   const nonce = r.readFixed(XCHACHA_NONCE_BYTES);
-  const sealedCiphertext = r.readVarU32(128 * 1024);
+  const sealedCiphertext = r.readVarU32(MAX_SEALED_OUTER_FRAME + AEAD_TAG_BYTES);
   r.assertEnd();
 
   return {

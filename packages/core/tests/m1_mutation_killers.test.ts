@@ -203,6 +203,7 @@ describe("M1 Mutation Killers (identity, bundles, pqxdh, ratchet, sealedSender)"
         bundleSecrets: secrets,
         envelope: nonInit,
         seenInitCache: core.createSeenInitCache(),
+        contacts: [],
       })
     ).toThrow(/INVALID_PAYLOAD/);
   });

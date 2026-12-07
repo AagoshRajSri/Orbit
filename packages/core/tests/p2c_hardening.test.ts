@@ -71,7 +71,7 @@ describe("P2c Hardening Suite (Tests First)", () => {
           },
         ],
       })
-    ).toThrow(/KEY_CHANGED/);
+    ).toThrow(/UNVERIFIED_CLAIM/);
   });
 
   it("H1: one-time prekeys (opk, pqOt) are individually signed; invalid sigs are rejected and fallback uses signed last-resort keys", () => {

@@ -410,6 +410,7 @@ describe("Master Prompt V2 §6.8 & P1 Spec Regression Tests (Tests-First)", () =
       recipientIdentity: bob,
       bundleSecrets: bundle.secrets,
       envelope: sealed,
+      nowMs: 1_000_000,
     });
     expect(opened.senderInboxId).toEqual(alice.inboxId);
     expect(opened.senderIkSigPub).toEqual(alice.ikSigPub);

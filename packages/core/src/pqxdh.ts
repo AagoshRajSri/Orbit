@@ -70,12 +70,12 @@ export interface PQXDHRespondResult {
 }
 
 /**
- * Seen-initial-message replay cache partitioned by spkId.
+ * Seen-initial-message cache partitioned by spkId, mapping `init_tag -> sessionId`.
  * - Drops entire partition cleanly when SPK expires.
  * - REJECTS new entries (INIT_CACHE_FULL) instead of FIFO eviction when full.
  */
 export class PartitionedReplayCache {
-  private readonly partitions = new Map<number, Set<string>>();
+  private readonly partitions = new Map<number, Map<string, string>>();
   private readonly maxTagsPerSpk: number;
 
   public constructor(options: { readonly maxTagsPerSpk?: number } = {}) {
@@ -86,6 +86,10 @@ export class PartitionedReplayCache {
     const part = this.partitions.get(spkId);
     if (!part) return false;
     return part.has(bytesToHex(initTag));
+  }
+
+  public getSessionId(spkId: number, initTag: Uint8Array): string | undefined {
+    return this.partitions.get(spkId)?.get(bytesToHex(initTag));
   }
 
   public checkWritable(spkId: number, initTag: Uint8Array): void {
@@ -104,14 +108,14 @@ export class PartitionedReplayCache {
   }
 
   /** Call only AFTER initial AEAD decryption verification succeeds. */
-  public commit(spkId: number, initTag: Uint8Array): void {
+  public commit(spkId: number, initTag: Uint8Array, sessionId = "default"): void {
     this.checkWritable(spkId, initTag);
     let part = this.partitions.get(spkId);
     if (!part) {
-      part = new Set<string>();
+      part = new Map<string, string>();
       this.partitions.set(spkId, part);
     }
-    part.add(bytesToHex(initTag));
+    part.set(bytesToHex(initTag), sessionId);
   }
 
   public dropPartition(spkId: number): void {

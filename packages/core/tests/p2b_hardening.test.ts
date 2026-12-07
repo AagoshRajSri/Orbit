@@ -274,6 +274,7 @@ describe("P2b Hardening Suite (Tests First)", () => {
         bundleSecrets: secrets,
         envelope: badEnv,
         seenInitCache: seenCache,
+        contacts: [],
       })
     ).toThrow();
     expect(secrets.opks.size).toBe(opkCountBefore);
@@ -297,18 +298,20 @@ describe("P2b Hardening Suite (Tests First)", () => {
       bundleSecrets: secrets,
       envelope: goodEnv,
       seenInitCache: seenCache,
+      contacts: [],
     });
     expect(new TextDecoder().decode(completed.plaintext)).toBe("atomic-hello");
     expect(secrets.opks.size).toBe(opkCountBefore - 1);
     expect(secrets.pqOts.size).toBe(pqOtCountBefore - 1);
 
-    // Replay of exact same goodEnv must now fail
+    // Replay of exact same goodEnv without existingSessions must now fail
     expect(() =>
       completeInitialHandshake({
         recipientIdentity: bob,
         bundleSecrets: secrets,
         envelope: goodEnv,
         seenInitCache: seenCache,
+        contacts: [],
       })
     ).toThrow(/REPLAY/);
   });

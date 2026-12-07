@@ -9,6 +9,7 @@ export type OrbitCryptoErrorCode =
   | "LOW_ORDER_POINT"
   | "MLKEM_FAILURE"
   | "KEY_CHANGED"
+  | "UNVERIFIED_CLAIM"
   | "BUNDLE_EXPIRED"
   | "INITIAL_REPLAY_DETECTED"
   | "INIT_CACHE_FULL"

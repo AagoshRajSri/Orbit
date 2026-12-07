@@ -278,9 +278,11 @@ export function zeroizeRatchetState(state: RatchetState): void {
 
 /**
  * Synchronous transactional state lifecycle (persist -> zeroizeOld):
- * 1. Persist `newState` synchronously first.
- * 2. If persistence fails/crashes or returns a Promise-like, zeroize `newState` and leave `oldState` intact.
- * 3. Zeroize `oldState` ONLY after synchronous persistence succeeds.
+ * 1. Rejects `AsyncFunction` callbacks before invoking them (zeroizing `newState` and leaving `oldState` intact).
+ * 2. Persists `newState` synchronously first.
+ * 3. If persistence fails/crashes or returns a Promise-like (e.g. non-async function returning `Promise.resolve`),
+ *    zeroizes `newState` (note: a non-async callback returning a Promise may still hold a reference) and leaves `oldState` intact.
+ * 4. Zeroizes `oldState` ONLY after synchronous persistence succeeds.
  * Use `commitRatchetTransitionAsync` for async persistence.
  */
 export function commitRatchetTransition<T>(
@@ -288,6 +290,13 @@ export function commitRatchetTransition<T>(
   newState: RatchetState,
   persistFn: (next: RatchetState) => T extends PromiseLike<unknown> ? never : T
 ): T {
+  if (typeof persistFn !== "function" || persistFn.constructor?.name === "AsyncFunction") {
+    zeroizeRatchetState(newState);
+    throw new OrbitCryptoError(
+      "INVALID_STATE",
+      "commitRatchetTransition is synchronous; use commitRatchetTransitionAsync for async callbacks"
+    );
+  }
   let result: T;
   try {
     result = persistFn(newState);
@@ -580,7 +589,12 @@ export function decodeRatchetState(bytes: Uint8Array): RatchetState {
     const n = r.readU32();
     const mk = r.readFixed(SYMMETRIC_KEY_BYTES);
     const createdAtMs = r.readU64Number();
-    skippedKeys.set(makeSkipKey(dhPub, n), { mk, createdAtMs });
+    const skipKey = makeSkipKey(dhPub, n);
+    if (skippedKeys.has(skipKey)) {
+      zeroize(mk);
+      throw new OrbitCryptoError("INVALID_STATE", "Duplicate skipped key entry");
+    }
+    skippedKeys.set(skipKey, { mk, createdAtMs });
   }
 
   r.assertEnd();
