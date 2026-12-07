@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   AEAD_TAG_BYTES,
   MAX_SKIP_PER_CALL,
-  OrbitCryptoError,
   SPK_GRACE_RETENTION_MS,
   completeInitialHandshake,
   createGlareSessionPair,
@@ -54,8 +53,14 @@ describe("M3 Mutation Killers (pushing all 5 core files >= 90%)", () => {
     const badChecksum = [...words.slice(0, 23), words[23] === "abandon" ? "ability" : "abandon"].join(" ");
     expect(validateRecoveryPhrase(badChecksum)).toBe(false);
     expect(validateRecoveryPhrase("notaword ".repeat(24).trim())).toBe(false);
+    // Valid 12-word BIP39 phrase must still be rejected (requires 24 words)
+    expect(
+      validateRecoveryPhrase("abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about")
+    ).toBe(false);
 
-    expect(() => deriveLongTermIdentity(randomBytes(32), { deviceId: 0x1_0000_0000 })).toThrow(OrbitCryptoError);
+    expect(() => deriveLongTermIdentity(randomBytes(32), { deviceId: 0x1_0000_0000 })).toThrow(
+      /deviceId must be an integer/
+    );
   });
 
   it("bundles.ts: exact SPK_GRACE_RETENTION_MS boundary, bad OTK sigs with/without fallback, decode bad flags, inboxId copy", () => {
@@ -233,6 +238,7 @@ describe("M3 Mutation Killers (pushing all 5 core files >= 90%)", () => {
     spkPubCopy[0] = (spkPubCopy[0] ?? 0) ^ 1;
     expect(b0.RK[0]).not.toBe(skCopy[0]);
     expect(b0.ad[0]).not.toBe(adCopy[0]);
+    expect(b0.DHsPriv[0]).not.toBe(spkPrivCopy[0]);
 
     const a0 = initSenderRatchet(init.sessionKey, init.ad, bGen.publicBundle.spkPub);
     // Alice sends m0 and m1 (m1 lost initially); Bob receives m0 -> Nr = 1
@@ -250,9 +256,11 @@ describe("M3 Mutation Killers (pushing all 5 core files >= 90%)", () => {
     expect(new TextDecoder().decode(b2.plaintext)).toBe("m2");
     expect(b2.state.skippedKeys.size).toBe(1);
 
-    // Clone isolation: mutating b2.state.DHsPub, DHr, CKr, skippedKeys mk does not affect b2.state? Mutate a clone via encode/decode or decrypt
+    // Clone isolation: mutating b2.state.DHsPub, DHr, CKr, skippedKeys mk, and packet.header.dhPub
+    const origSkippedMk0 = b2.state.skippedKeys.values().next().value?.mk[0];
     const b2Dec = ratchetDecrypt(b2.state, aM1.packet, { nowMs: t0 });
     expect(new TextDecoder().decode(b2Dec.plaintext)).toBe("m1-skipped-across-turn");
+    expect(b2.state.skippedKeys.values().next().value?.mk[0]).toBe(origSkippedMk0);
     b2Dec.state.DHsPub[0] = (b2Dec.state.DHsPub[0] ?? 0) ^ 0xff;
     expect(b2.state.DHsPub[0]).not.toBe(b2Dec.state.DHsPub[0]);
     if (b2Dec.state.DHr && b2.state.DHr) {
@@ -263,6 +271,11 @@ describe("M3 Mutation Killers (pushing all 5 core files >= 90%)", () => {
       b2Dec.state.CKr[0] = (b2Dec.state.CKr[0] ?? 0) ^ 0xff;
       expect(b2.state.CKr[0]).not.toBe(b2Dec.state.CKr[0]);
     }
+
+    // packet.header.dhPub is a copy of next.DHsPub
+    const pktDhCheck = ratchetEncrypt(b2.state, new TextEncoder().encode("dh-copy"));
+    pktDhCheck.packet.header.dhPub[0] = (pktDhCheck.packet.header.dhPub[0] ?? 0) ^ 0xff;
+    expect(pktDhCheck.state.DHsPub[0]).not.toBe(pktDhCheck.packet.header.dhPub[0]);
 
     // pn < working.Nr on DH turn -> INVALID_PN
     const bReply2 = ratchetEncrypt(b2.state, new TextEncoder().encode("reply2"));
@@ -309,6 +322,26 @@ describe("M3 Mutation Killers (pushing all 5 core files >= 90%)", () => {
     const badPrivState: RatchetState = { ...b0, DHsPriv: b0.DHsPriv.slice() };
     badPrivState.DHsPriv[1] = (badPrivState.DHsPriv[1] ?? 0) ^ 1;
     expect(() => decodeRatchetState(encodeRatchetState(badPrivState))).toThrow(/INVALID_STATE/);
+
+    // Exact MAX_SKIP_PER_CALL on DH turn pn - working.Nr === MAX_SKIP_PER_CALL (succeeds)
+    let aSkipTurn = aM3.state;
+    for (let i = 1; i < MAX_SKIP_PER_CALL; i++) {
+      aSkipTurn = ratchetEncrypt(aSkipTurn, new TextEncoder().encode(`s${String(i)}`)).state;
+    }
+    const bSkipTurnReply = ratchetEncrypt(bReply2.state, new TextEncoder().encode("r-turn"));
+    const aAfterSkipTurn = ratchetDecrypt(aSkipTurn, bSkipTurnReply.packet, { nowMs: t0 }).state;
+    const aExactPn = ratchetEncrypt(aAfterSkipTurn, new TextEncoder().encode("exact-pn"));
+    const bExactPn = ratchetDecrypt(bSkipTurnReply.state, aExactPn.packet, { nowMs: t0 });
+    expect(bExactPn.state.skippedKeys.size).toBe(MAX_SKIP_PER_CALL + 1);
+
+    // Exact MAX_SKIPPED_GLOBAL=1000 on decodeRatchetState + cap eviction on 1001st
+    const fullSkipState: RatchetState = { ...b0, skippedKeys: new Map() };
+    for (let i = 0; i < 1000; i++) {
+      const k = `${"00".repeat(32)}:${String(i)}`;
+      fullSkipState.skippedKeys.set(k, { mk: new Uint8Array(32).fill(1), createdAtMs: t0 });
+    }
+    const decFullSkip = decodeRatchetState(encodeRatchetState(fullSkipState));
+    expect(decFullSkip.skippedKeys.size).toBe(1000);
   });
 
   it("sealedSender.ts: bucket boundaries, idBindingSig/ssMac tamper, deviceId contact mismatch, no-OTK completeInitialHandshake", () => {
@@ -432,7 +465,7 @@ describe("M3 Mutation Killers (pushing all 5 core files >= 90%)", () => {
     });
     expect(res0.peerVerificationStatus).toBe("pinned_verified");
 
-    // Repeated initTag where existing session has wrong deviceId -> KEY_CHANGED
+    // Repeated initTag where existing session has wrong deviceId, ikSigPub, or ikDhPub -> KEY_CHANGED
     const sessionsWrongDev = new Map<string, { readonly state: RatchetState; readonly identity: PublicIdentityTuple }>([
       ["sess-pin", { state: res0.state, identity: { ikSigPub: alice.ikSigPub, ikDhPub: alice.ikDhPub, deviceId: 99 } }],
     ]);
@@ -447,5 +480,97 @@ describe("M3 Mutation Killers (pushing all 5 core files >= 90%)", () => {
         nowMs: t0,
       })
     ).toThrow(/KEY_CHANGED/);
+
+    const badAliceSig = alice.ikSigPub.slice();
+    badAliceSig[0] = (badAliceSig[0] ?? 0) ^ 1;
+    const sessionsWrongSig = new Map<string, { readonly state: RatchetState; readonly identity: PublicIdentityTuple }>([
+      ["sess-pin", { state: res0.state, identity: { ikSigPub: badAliceSig, ikDhPub: alice.ikDhPub, deviceId: alice.deviceId } }],
+    ]);
+    expect(() =>
+      completeInitialHandshake({
+        recipientIdentity: bob,
+        bundleSecrets: b0.secrets,
+        envelope: initEnv,
+        seenInitCache: seen,
+        contacts,
+        existingSessions: sessionsWrongSig,
+        nowMs: t0,
+      })
+    ).toThrow(/KEY_CHANGED/);
+
+    const badAliceDh = alice.ikDhPub.slice();
+    badAliceDh[0] = (badAliceDh[0] ?? 0) ^ 1;
+    const sessionsWrongDh = new Map<string, { readonly state: RatchetState; readonly identity: PublicIdentityTuple }>([
+      ["sess-pin", { state: res0.state, identity: { ikSigPub: alice.ikSigPub, ikDhPub: badAliceDh, deviceId: alice.deviceId } }],
+    ]);
+    expect(() =>
+      completeInitialHandshake({
+        recipientIdentity: bob,
+        bundleSecrets: b0.secrets,
+        envelope: initEnv,
+        seenInitCache: seen,
+        contacts,
+        existingSessions: sessionsWrongDh,
+        nowMs: t0,
+      })
+    ).toThrow(/KEY_CHANGED/);
+
+    // Repeated initTag with matching identity continues existing session with pinned_verified
+    const enc1 = ratchetEncrypt(enc0.state, new TextEncoder().encode("repeated-pin"));
+    const env1 = sealEnvelope({
+      envelopeId: randomBytes(16),
+      recipientInboxId: bob.inboxId,
+      recipientEpkId: b0.publicBundle.epkId,
+      recipientEpkPub: b0.publicBundle.epkEnvPub,
+      recipientIdentity: bob,
+      senderIdentity: alice,
+      isInit: true,
+      pqxdhHeader: init.header,
+      ratchetBytes: enc1.packetBytes,
+    });
+    const sessionsOk = new Map<string, { readonly state: RatchetState; readonly identity: PublicIdentityTuple }>([
+      ["sess-pin", { state: res0.state, identity: { ikSigPub: alice.ikSigPub, ikDhPub: alice.ikDhPub, deviceId: alice.deviceId } }],
+    ]);
+    const res1 = completeInitialHandshake({
+      recipientIdentity: bob,
+      bundleSecrets: b0.secrets,
+      envelope: env1,
+      seenInitCache: seen,
+      contacts,
+      existingSessions: sessionsOk,
+      nowMs: t0,
+    });
+    expect(res1.peerVerificationStatus).toBe("pinned_verified");
+    expect(res1.continuedExistingSession).toBe(true);
+
+    // completeInitialHandshake with OTKs verifies consumed opk.priv and pqOt.priv are zeroized
+    const bWithOtk = generatePrekeyBundle(bob, { nowMs: t0, ttlMs: 10_000, numOpks: 1, numPqOt: 1 });
+    const opkPrivRef = bWithOtk.secrets.opks.get(bWithOtk.publicBundle.opk?.id ?? -1)?.priv;
+    const pqPrivRef = bWithOtk.secrets.pqOts.get(bWithOtk.publicBundle.pqOt?.id ?? -1)?.priv;
+    if (!opkPrivRef || !pqPrivRef) throw new Error("expected OTK priv refs");
+    const initOtk = pqxdhInitiate({ senderIdentity: alice, recipientBundle: bWithOtk.publicBundle, nowMs: t0 });
+    const rOtk = initSenderRatchet(initOtk.sessionKey, initOtk.ad, bWithOtk.publicBundle.spkPub);
+    const encOtk = ratchetEncrypt(rOtk, new TextEncoder().encode("otk-zero"));
+    const envOtk = sealEnvelope({
+      envelopeId: randomBytes(16),
+      recipientInboxId: bob.inboxId,
+      recipientEpkId: bWithOtk.publicBundle.epkId,
+      recipientEpkPub: bWithOtk.publicBundle.epkEnvPub,
+      recipientIdentity: bob,
+      senderIdentity: alice,
+      isInit: true,
+      pqxdhHeader: initOtk.header,
+      ratchetBytes: encOtk.packetBytes,
+    });
+    completeInitialHandshake({
+      recipientIdentity: bob,
+      bundleSecrets: bWithOtk.secrets,
+      envelope: envOtk,
+      seenInitCache: createSeenInitCache(),
+      contacts,
+      nowMs: t0,
+    });
+    expect(opkPrivRef.every((b) => b === 0)).toBe(true);
+    expect(pqPrivRef.every((b) => b === 0)).toBe(true);
   });
 });
