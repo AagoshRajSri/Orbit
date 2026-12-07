@@ -3,6 +3,7 @@ import {
   AEAD_TAG_BYTES,
   MAX_SKIP_PER_CALL,
   SPK_GRACE_RETENTION_MS,
+  buildSealedMacData,
   completeInitialHandshake,
   createGlareSessionPair,
   createSeenInitCache,
@@ -324,11 +325,14 @@ describe("M3 Mutation Killers (pushing all 5 core files >= 90%)", () => {
     expect(() => decodeRatchetState(encodeRatchetState(badPrivState))).toThrow(/INVALID_STATE/);
 
     // Exact MAX_SKIP_PER_CALL on DH turn pn - working.Nr === MAX_SKIP_PER_CALL (succeeds)
+    // aM3 was at Ns = 1. Send MAX_SKIP_PER_CALL more messages so aSkipTurn.Ns = 101;
+    // bSkipTurnReply.state has Nr = 1, so pn - Nr = 101 - 1 = 100 === MAX_SKIP_PER_CALL!
+    const bDecM3 = ratchetDecrypt(bReply2.state, aM3.packet, { nowMs: t0 }).state;
     let aSkipTurn = aM3.state;
-    for (let i = 1; i < MAX_SKIP_PER_CALL; i++) {
+    for (let i = 1; i <= MAX_SKIP_PER_CALL; i++) {
       aSkipTurn = ratchetEncrypt(aSkipTurn, new TextEncoder().encode(`s${String(i)}`)).state;
     }
-    const bSkipTurnReply = ratchetEncrypt(bReply2.state, new TextEncoder().encode("r-turn"));
+    const bSkipTurnReply = ratchetEncrypt(bDecM3, new TextEncoder().encode("r-turn"));
     const aAfterSkipTurn = ratchetDecrypt(aSkipTurn, bSkipTurnReply.packet, { nowMs: t0 }).state;
     const aExactPn = ratchetEncrypt(aAfterSkipTurn, new TextEncoder().encode("exact-pn"));
     const bExactPn = ratchetDecrypt(bSkipTurnReply.state, aExactPn.packet, { nowMs: t0 });
@@ -542,6 +546,115 @@ describe("M3 Mutation Killers (pushing all 5 core files >= 90%)", () => {
     });
     expect(res1.peerVerificationStatus).toBe("pinned_verified");
     expect(res1.continuedExistingSession).toBe(true);
+
+    // Continued existing session with empty contacts -> unverified_tofu
+    const enc2 = ratchetEncrypt(enc1.state, new TextEncoder().encode("repeated-tofu"));
+    const env2 = sealEnvelope({
+      envelopeId: randomBytes(16),
+      recipientInboxId: bob.inboxId,
+      recipientEpkId: b0.publicBundle.epkId,
+      recipientEpkPub: b0.publicBundle.epkEnvPub,
+      recipientIdentity: bob,
+      senderIdentity: alice,
+      isInit: true,
+      pqxdhHeader: init.header,
+      ratchetBytes: enc2.packetBytes,
+    });
+    const res2 = completeInitialHandshake({
+      recipientIdentity: bob,
+      bundleSecrets: b0.secrets,
+      envelope: env2,
+      seenInitCache: seen,
+      contacts: [],
+      existingSessions: sessionsOk,
+      nowMs: t0,
+    });
+    expect(res2.peerVerificationStatus).toBe("unverified_tofu");
+
+    // buildSealedMacData isInit && pqxdhHeaderBytes guard
+    const macNoInitWithHdr = buildSealedMacData({
+      destInboxId: bob.inboxId,
+      envelopeId: new Uint8Array(16),
+      epkId: 1,
+      ekSsPub: new Uint8Array(32),
+      senderInboxId: alice.inboxId,
+      senderIkSigPub: alice.ikSigPub,
+      senderIkDhPub: alice.ikDhPub,
+      senderDeviceId: 1,
+      senderIdBindingSig: alice.idBindingSig,
+      isInit: false,
+      pqxdhHeaderBytes: new Uint8Array(10).fill(9),
+      ratchetBytes: new Uint8Array(4),
+    });
+    const macNoInitNoHdr = buildSealedMacData({
+      destInboxId: bob.inboxId,
+      envelopeId: new Uint8Array(16),
+      epkId: 1,
+      ekSsPub: new Uint8Array(32),
+      senderInboxId: alice.inboxId,
+      senderIkSigPub: alice.ikSigPub,
+      senderIkDhPub: alice.ikDhPub,
+      senderDeviceId: 1,
+      senderIdBindingSig: alice.idBindingSig,
+      isInit: false,
+      ratchetBytes: new Uint8Array(4),
+    });
+    expect(macNoInitWithHdr).toEqual(macNoInitNoHdr);
+    const macInitWithHdr = buildSealedMacData({
+      destInboxId: bob.inboxId,
+      envelopeId: new Uint8Array(16),
+      epkId: 1,
+      ekSsPub: new Uint8Array(32),
+      senderInboxId: alice.inboxId,
+      senderIkSigPub: alice.ikSigPub,
+      senderIkDhPub: alice.ikDhPub,
+      senderDeviceId: 1,
+      senderIdBindingSig: alice.idBindingSig,
+      isInit: true,
+      pqxdhHeaderBytes: new Uint8Array(10).fill(9),
+      ratchetBytes: new Uint8Array(4),
+    });
+    expect(macInitWithHdr).not.toEqual(macNoInitNoHdr);
+
+    // sealEnvelope with isInit=false and pqxdhHeader ignores header cleanly
+    const envNonInitWithHdr = sealEnvelope({
+      envelopeId: randomBytes(16),
+      recipientInboxId: bob.inboxId,
+      recipientEpkId: b0.publicBundle.epkId,
+      recipientEpkPub: b0.publicBundle.epkEnvPub,
+      recipientIdentity: bob,
+      senderIdentity: alice,
+      isInit: false,
+      pqxdhHeader: init.header,
+      ratchetBytes: new Uint8Array(32),
+    });
+    expect(
+      openSealedEnvelope({ recipientIdentity: bob, bundleSecrets: b0.secrets, envelope: envNonInitWithHdr, nowMs: t0 })
+        .pqxdhHeader
+    ).toBeUndefined();
+
+    // openSealedEnvelope unknown epkId with previousEpk present -> ROTATION_WINDOW_EXPIRED
+    const rotEpk = rotatePrekeyBundle(bob, b0.secrets, { nowMs: t0 + 1000, ttlMs: 10_000 });
+    expect(() =>
+      openSealedEnvelope({
+        recipientIdentity: bob,
+        bundleSecrets: rotEpk.secrets,
+        envelope: { ...envNonInitWithHdr, epkId: 999_999 },
+        nowMs: t0 + 1000,
+      })
+    ).toThrow(/ROTATION_WINDOW_EXPIRED/);
+
+    // resolveSealedSenderContact with unrelated contact -> unverified_tofu
+    const stranger = id(1);
+    expect(
+      resolveSealedSenderContact(opened, [
+        {
+          contactId: "stranger",
+          inboxId: stranger.inboxId,
+          identity: { ikSigPub: stranger.ikSigPub, ikDhPub: stranger.ikDhPub, deviceId: 1 },
+        },
+      ]).status
+    ).toBe("unverified_tofu");
 
     // completeInitialHandshake with OTKs verifies consumed opk.priv and pqOt.priv are zeroized
     const bWithOtk = generatePrekeyBundle(bob, { nowMs: t0, ttlMs: 10_000, numOpks: 1, numPqOt: 1 });
