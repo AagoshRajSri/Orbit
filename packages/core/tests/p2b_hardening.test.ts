@@ -39,9 +39,6 @@ import {
   unpadSealedPlaintext,
 } from "../src/index.js";
 
-const DUMMY_TOKEN = new Uint8Array(32).fill(0xaa);
-const DUMMY_POW = new Uint8Array(8).fill(0xbb);
-
 describe("P2b Hardening Suite (Tests First)", () => {
   it("1. SESSION_BREAK on unauthenticated counter gap preserves old state and supports non-destructive needsResync", () => {
     const aliceSeed = randomBytes(32);
@@ -113,9 +110,6 @@ describe("P2b Hardening Suite (Tests First)", () => {
         recipientEpkId: publicBundle.epkId,
         recipientEpkPub: publicBundle.epkEnvPub,
         envelopeId,
-        tokenType: 0x01,
-        token: DUMMY_TOKEN,
-        powNonce: DUMMY_POW,
         isInit: true,
         pqxdhHeader: init.header,
         ratchetBytes: packetBytes,
@@ -139,9 +133,6 @@ describe("P2b Hardening Suite (Tests First)", () => {
       recipientEpkId: bundle2.publicBundle.epkId,
       recipientEpkPub: bundle2.publicBundle.epkEnvPub,
       envelopeId: randomBytes(16),
-      tokenType: 0x01,
-      token: DUMMY_TOKEN,
-      powNonce: DUMMY_POW,
       isInit: true,
       pqxdhHeader: init2.header,
       ratchetBytes: enc2.packetBytes,
@@ -206,9 +197,6 @@ describe("P2b Hardening Suite (Tests First)", () => {
       recipientEpkId: publicBundle.epkId,
       recipientEpkPub: publicBundle.epkEnvPub,
       envelopeId: randomBytes(16),
-      tokenType: 0x01,
-      token: DUMMY_TOKEN,
-      powNonce: DUMMY_POW,
       isInit: true,
       pqxdhHeader: init.header,
       ratchetBytes: msg1.packetBytes,
@@ -221,9 +209,6 @@ describe("P2b Hardening Suite (Tests First)", () => {
       recipientEpkId: publicBundle.epkId,
       recipientEpkPub: publicBundle.epkEnvPub,
       envelopeId: randomBytes(16),
-      tokenType: 0x01,
-      token: DUMMY_TOKEN,
-      powNonce: DUMMY_POW,
       isInit: false,
       ratchetBytes: msg2.packetBytes,
     });
@@ -278,9 +263,6 @@ describe("P2b Hardening Suite (Tests First)", () => {
       recipientEpkId: publicBundle.epkId,
       recipientEpkPub: publicBundle.epkEnvPub,
       envelopeId: randomBytes(16),
-      tokenType: 0x01,
-      token: DUMMY_TOKEN,
-      powNonce: DUMMY_POW,
       isInit: true,
       pqxdhHeader: init.header,
       ratchetBytes: randomBytes(enc.packetBytes.length), // invalid ratchet AEAD
@@ -305,9 +287,6 @@ describe("P2b Hardening Suite (Tests First)", () => {
       recipientEpkId: publicBundle.epkId,
       recipientEpkPub: publicBundle.epkEnvPub,
       envelopeId: randomBytes(16),
-      tokenType: 0x01,
-      token: DUMMY_TOKEN,
-      powNonce: DUMMY_POW,
       isInit: true,
       pqxdhHeader: init.header,
       ratchetBytes: enc.packetBytes,
@@ -404,7 +383,7 @@ describe("P2b Hardening Suite (Tests First)", () => {
       }
     }
 
-    // sealEnvelope requires explicit tokenType/token/powNonce
+    // sealEnvelope requires explicit envelopeId (single source of truth: relay SEND frame carries token/powNonce)
     expect(() =>
       sealEnvelope({
         senderIdentity: alice,
@@ -412,7 +391,6 @@ describe("P2b Hardening Suite (Tests First)", () => {
         recipientInboxId: bob.inboxId,
         recipientEpkId: publicBundle.epkId,
         recipientEpkPub: publicBundle.epkEnvPub,
-        envelopeId: randomBytes(16),
         isInit: false,
         ratchetBytes: new Uint8Array(40),
       } as unknown as Parameters<typeof sealEnvelope>[0])

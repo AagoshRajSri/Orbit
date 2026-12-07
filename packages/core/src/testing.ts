@@ -20,12 +20,10 @@ import {
   MLKEM768_CT_BYTES,
   MLKEM768_PK_BYTES,
   MLKEM768_SS_BYTES,
-  POW_NONCE_BYTES,
   PROTOCOL_VERSION,
   SPK_ROTATION_INTERVAL_MS,
   SUITE_ID,
   SYMMETRIC_KEY_BYTES,
-  TOKEN_BYTES,
   X25519_KEY_BYTES,
   XCHACHA_NONCE_BYTES,
   ZERO_SALT_32,
@@ -54,7 +52,6 @@ import {
   kdfCK,
 } from "./ratchet.js";
 import {
-  type RelayTokenType,
   type SealEnvelopeOptions,
   type SealedEnvelope,
   buildSealedMacData,
@@ -238,10 +235,7 @@ export function sealEnvelopeWithNonce(options: SealEnvelopeOptions, nonce24: Uin
   assertExactLength(options.recipientInboxId, INBOX_ID_BYTES, "recipientInboxId");
   assertExactLength(options.envelopeId, ENVELOPE_ID_BYTES, "envelopeId");
   assertExactLength(options.recipientEpkPub, X25519_KEY_BYTES, "recipientEpkPub");
-  assertExactLength(options.token, TOKEN_BYTES, "token");
-  assertExactLength(options.powNonce, POW_NONCE_BYTES, "powNonce");
 
-  const tokenType: RelayTokenType = options.tokenType;
   if (options.isInit && !options.pqxdhHeader) {
     throw new OrbitCryptoError("INVALID_PAYLOAD", "isInit requires pqxdhHeader");
   }
@@ -315,9 +309,6 @@ export function sealEnvelopeWithNonce(options: SealEnvelopeOptions, nonce24: Uin
     protocolVersion: PROTOCOL_VERSION,
     envelopeId: options.envelopeId.slice(),
     destInboxId: options.recipientInboxId.slice(),
-    tokenType,
-    token: options.token.slice(),
-    powNonce: options.powNonce.slice(),
     epkId: options.recipientEpkId,
     ekSsPub: ekSs.pub,
     nonce,

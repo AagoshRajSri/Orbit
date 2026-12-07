@@ -27,9 +27,10 @@ Per [`ARCHITECTURE.md`](../ARCHITECTURE.md) §5, `@orbit/relay` starts with MIT-
 
 ---
 
-## Escalation Rule
+## Escalation & Measurement Caveat
 
-- If `ws` + Redis Lua meets **all** targets above in Linux separate-process TLS benchmarks, `uWebSockets.js` stays **rejected/unneeded**.
+- **One-Hop Echo Caveat:** The P3a [`P3A_TLS_TRANSPORT_BENCH.md`](../benchmarks/P3A_TLS_TRANSPORT_BENCH.md) numbers are a **one-hop echo benchmark** without `OWNER`/`SEND` authentication, Redis Lua queue round-trips, or a real WAN/VPS network hop, so observed latencies and `msgs/sec` are far better than production targets. Do **not** quote P3a `msgs/sec` figures outside `docs/benchmarks/` until re-measured with full auth + Redis + a real network hop (two machines or a VPS) in P3b/P4.
+- If `ws` + Redis Lua meets **all** targets above under realistic auth + Redis + network load, `uWebSockets.js` stays **rejected/unneeded**.
 - If `ws` misses any target by >25% under realistic TLS + Redis load, we profile JS hot paths first (`Buffer` pooling, `perMessageDeflate: false`, pipelining) before any transport re-evaluation.
 
 ---

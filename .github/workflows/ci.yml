@@ -23,6 +23,13 @@ jobs:
       - name: Install workspace dependencies (scripts disabled via .npmrc)
         run: pnpm install --frozen-lockfile
 
+      - name: Hygiene check (no Stryker artifacts or @ts-nocheck)
+        run: |
+          if git grep -nE "stryNS|stryCov|@ts-nocheck" -- packages apps eslint.config.mjs scripts/check-licenses.mjs stryker.config.mjs vitest.config.ts vitest.stryker.config.ts; then
+            echo "ERROR: Leftover Stryker instrumentation or @ts-nocheck found!"
+            exit 1
+          fi
+
       - name: Strict TypeScript build & project references
         run: pnpm build
 

@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as core from "../src/index.js";
 
-const DUMMY_TOKEN = new Uint8Array(32).fill(0x11);
-const DUMMY_POW = new Uint8Array(8).fill(0x22);
-
 describe("M1 Mutation Killers (identity, bundles, pqxdh, ratchet, sealedSender)", () => {
   it("identity: mnemonic validation, recovery words, bounds, and sorting", () => {
     const seed = core.generateMasterSeed();
@@ -197,9 +194,6 @@ describe("M1 Mutation Killers (identity, bundles, pqxdh, ratchet, sealedSender)"
       recipientEpkId: publicBundle.epkId,
       recipientEpkPub: publicBundle.epkEnvPub,
       envelopeId: core.randomBytes(16),
-      tokenType: 0x01,
-      token: DUMMY_TOKEN,
-      powNonce: DUMMY_POW,
       isInit: false,
       ratchetBytes: core.randomBytes(48),
     });

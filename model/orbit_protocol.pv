@@ -60,8 +60,14 @@ event SendMsg1(spk, spk, bitstring).
 event RecvMsg1(spk, spk, bitstring).
 
 free secret_m1: bitstring [private].
+free secret_sanity_static_dh: bitstring [private].
 
 query attacker(secret_m1).
+(* Sanity check: static-DH-protected secret MUST be recoverable by attacker after phase 1 compromise (expected: false) *)
+query attacker(secret_sanity_static_dh).
+(* Sanity check: RecvMsg1 MUST be reachable (expected: false) *)
+query a: spk, b: spk, m: bitstring;
+  event(RecvMsg1(a, b, m)).
 query a: spk, b: spk, m: bitstring;
   event(RecvMsg1(a, b, m)) ==> event(SendMsg1(a, b, m)).
 
@@ -130,6 +136,7 @@ process
   new idB: inbox_id; new ikB_sig: ssk; new ikB_dh: sk;
   new spkB: sk; new epkEnvB: sk; new opkB: sk; new pqB: kem_sk;
   out(c, (idA, vk(ikA_sig), exp(g, ikA_dh), idB, vk(ikB_sig), exp(g, ikB_dh), exp(g, spkB), exp(g, epkEnvB), exp(g, opkB), kem_pub(pqB)));
+  out(c, aead_enc(kdf_ss(exp(exp(g, ikB_dh), ikA_dh), idB, exp(g, ikA_dh)), secret_sanity_static_dh, (idA, idB)));
   (
     !Initiator(idA, ikA_sig, ikA_dh, idB, vk(ikB_sig), exp(g, ikB_dh), exp(g, spkB), exp(g, epkEnvB), exp(g, opkB), kem_pub(pqB))
   | !Responder(idB, ikB_sig, ikB_dh, spkB, epkEnvB, opkB, pqB, vk(ikA_sig), exp(g, ikA_dh))

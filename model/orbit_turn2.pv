@@ -42,6 +42,9 @@ event RecvRatchetTurn2(spk, spk, bitstring).
 free secret_m2: bitstring [private].
 
 query attacker(secret_m2).
+(* Sanity check: RecvRatchetTurn2 MUST be reachable (expected: false) *)
+query a: spk, b: spk, m: bitstring;
+  event(RecvRatchetTurn2(b, a, m)).
 query a: spk, b: spk, m: bitstring;
   event(RecvRatchetTurn2(b, a, m)) ==> event(SendRatchetTurn2(b, a, m)).
 

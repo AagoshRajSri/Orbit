@@ -29,7 +29,7 @@
 ## Decision
 
 1. **Start P3 with `ws` (`^8.23.1`, MIT)** and binary framing (`@orbit/relay-protocol`).
-2. **Benchmark Gate (P3a):** Measure `ws` on local `127.0.0.1` loopback with opaque binary payloads (`docs/benchmarks/P3A_WS_LOOPBACK_BASELINE.md`) across `p50`/`p95`/`p99` latency, sustained msgs/sec, per-connection RSS/heap delta, and slow-consumer backpressure.
+2. **Benchmark Gate (P3a):** Measure `ws` on Linux (`WSL2`) in separate client/server processes over TLS 1.3 (`wss://`) with opaque binary payloads ([`P3A_TLS_TRANSPORT_BENCH.md`](../benchmarks/P3A_TLS_TRANSPORT_BENCH.md); earlier `P3A_WS_LOOPBACK_BASELINE.md` was a single-process smoke test only), comparing `ws` vs `Socket.IO` and binary vs JSON framing against [ADR 0007](0007-p3-relay-performance-targets.md).
 3. **Escalation Rule:** `uWebSockets.js` will **only** be reconsidered if `ws` misses numeric P3/P4 latency or throughput targets **AND** `uWebSockets.js`'s primary-source license and binary distribution terms are explicitly verified acceptable by the owner.
 
 ---

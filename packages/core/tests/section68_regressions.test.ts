@@ -397,9 +397,6 @@ describe("Master Prompt V2 §6.8 & P1 Spec Regression Tests (Tests-First)", () =
       recipientEpkId: bundle.publicBundle.epkId,
       recipientEpkPub: bundle.publicBundle.epkEnvPub,
       envelopeId,
-      tokenType: 0x01,
-      token: new Uint8Array(32).fill(0x11),
-      powNonce: new Uint8Array(8).fill(0x22),
       isInit: false,
       ratchetBytes,
     });

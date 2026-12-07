@@ -3,9 +3,6 @@ import { BinaryWriter } from "../src/codec.js";
 import * as core from "../src/index.js";
 import * as coreTesting from "../src/testing.js";
 
-const DUMMY_TOKEN = new Uint8Array(32).fill(0xaa);
-const DUMMY_POW = new Uint8Array(8).fill(0xbb);
-
 describe("P2c Hardening Suite (Tests First)", () => {
   it("ADR 0003 Option B: static-DH ss_mac authenticates inner+outer fields and checks KEY_CHANGED before ML-KEM decap", () => {
     const alice = core.deriveLongTermIdentity(core.randomBytes(32));
@@ -23,9 +20,6 @@ describe("P2c Hardening Suite (Tests First)", () => {
       recipientEpkId: publicBundle.epkId,
       recipientEpkPub: publicBundle.epkEnvPub,
       envelopeId: core.randomBytes(16),
-      tokenType: 0x01,
-      token: DUMMY_TOKEN,
-      powNonce: DUMMY_POW,
       isInit: true,
       pqxdhHeader: init.header,
       ratchetBytes: enc.packetBytes,
@@ -58,9 +52,6 @@ describe("P2c Hardening Suite (Tests First)", () => {
       recipientEpkId: publicBundle.epkId,
       recipientEpkPub: publicBundle.epkEnvPub,
       envelopeId: core.randomBytes(16),
-      tokenType: 0x01,
-      token: DUMMY_TOKEN,
-      powNonce: DUMMY_POW,
       isInit: true,
       pqxdhHeader: corruptInitHeader,
       ratchetBytes: enc.packetBytes,

@@ -204,9 +204,9 @@ If Alice and Bob simultaneously send `is_init = true` handshakes to each other b
 
 ## 7. Sealed Sender (Rotating `EPK_env` + Static-DH `ss_mac` — ADR 0002 & ADR 0003)
 
-- **Relay-Visible `SEND` Shell (Canonical Wire Order):**
-  `protocol_version (u8 = 0x01) || envelope_id (16 B) || dest_inbox_id (16 B) || token_type (u8) || token (32 B) || pow_nonce (8 B) || epk_id (u32, 4 B) || sealed_box_bytes`
-  (`token_type`, `token`, and `pow_nonce` MUST be explicitly provided by callers; no silent zero defaults in `sealEnvelope`).
+- **Core `SealedEnvelope` Wire Format (Single Source of Truth: Relay `SEND` Frame Carries Token & PoW):**
+  `protocol_version (u8 = 0x01) || envelope_id (16 B) || dest_inbox_id (16 B) || epk_id (u32, 4 B) || EK_ss_pub (32 B) || nonce (24 B) || sealed_ciphertext_len (u32, 4 B) || sealed_ciphertext`
+  (Relay `token_type`, `token`, and `pow_nonce` live exclusively in the outer `@orbit/relay-protocol` `SEND` frame; `@orbit/core` does not duplicate or transport them).
 - **Inner Sealed Box Construction & Outer Bucket Padding:**
   1. Generate CSPRNG single-use `EK_ss` (`X25519`, `32 B`).
   2. Derive `k_ss = HKDF-SHA-256(salt=0^32, ikm=X25519(EK_ss_priv, EPK_env_B_pub), info=lp("Orbit-SealedSender-v1") || suite_id || dest_inbox_id || epk_id (4 B) || EK_ss_pub)` using recipient's **rotating `EPK_env`**, NOT long-term `IK_B_dh`.

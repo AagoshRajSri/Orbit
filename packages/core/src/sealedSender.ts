@@ -6,13 +6,11 @@ import {
   HMAC_SHA256_BYTES,
   INBOX_ID_BYTES,
   MAX_SEALED_OUTER_FRAME,
-  POW_NONCE_BYTES,
   PROTOCOL_VERSION,
   SEALED_INIT_OUTER_BUCKET,
   SEALED_OUTER_BUCKETS,
   SUITE_ID,
   SYMMETRIC_KEY_BYTES,
-  TOKEN_BYTES,
   X25519_KEY_BYTES,
   XCHACHA_NONCE_BYTES,
   ZERO_SALT_32,
@@ -42,15 +40,10 @@ const SS_KDF_PREFIX = lengthPrefixLabel("Orbit-SealedSender-v1");
 const SS_MAC_KDF_PREFIX = lengthPrefixLabel("Orbit-SS-MAC-v1");
 const SS_MAC_TAG_PREFIX = lengthPrefixLabel("Orbit-SS-MacTag-v1");
 
-export type RelayTokenType = 0x01 | 0x02; // 0x01 = delivery token, 0x02 = request token
-
 export interface SealedEnvelope {
   readonly protocolVersion: number;
   readonly envelopeId: Uint8Array;
   readonly destInboxId: Uint8Array;
-  readonly tokenType: RelayTokenType;
-  readonly token: Uint8Array;
-  readonly powNonce: Uint8Array;
   readonly epkId: number;
   readonly ekSsPub: Uint8Array;
   readonly nonce: Uint8Array;
@@ -64,9 +57,6 @@ export interface SealEnvelopeOptions {
   readonly recipientEpkId: number;
   readonly recipientEpkPub: Uint8Array;
   readonly envelopeId: Uint8Array;
-  readonly tokenType: RelayTokenType;
-  readonly token: Uint8Array;
-  readonly powNonce: Uint8Array;
   readonly isInit: boolean;
   readonly pqxdhHeader?: PQXDHHeader | undefined;
   readonly ratchetBytes: Uint8Array;
@@ -218,19 +208,6 @@ export function sealEnvelope(options: SealEnvelopeOptions): SealedEnvelope {
   assertExactLength(options.envelopeId, ENVELOPE_ID_BYTES, "envelopeId");
   assertExactLength(options.recipientEpkPub, X25519_KEY_BYTES, "recipientEpkPub");
 
-  const rawTokenType: number = options.tokenType;
-  if (rawTokenType !== 0x01 && rawTokenType !== 0x02) {
-    throw new OrbitCryptoError("INVALID_PAYLOAD", "Explicit relay tokenType (0x01 or 0x02) is required");
-  }
-  if (!(options.token instanceof Uint8Array) || !(options.powNonce instanceof Uint8Array)) {
-    throw new OrbitCryptoError("INVALID_PAYLOAD", "Explicit token and powNonce are required");
-  }
-  const tokenType: RelayTokenType = options.tokenType;
-  const token = options.token;
-  const powNonce = options.powNonce;
-  assertExactLength(token, TOKEN_BYTES, "token");
-  assertExactLength(powNonce, POW_NONCE_BYTES, "powNonce");
-
   if (options.isInit && !options.pqxdhHeader) {
     throw new OrbitCryptoError("INVALID_PAYLOAD", "isInit requires pqxdhHeader");
   }
@@ -307,9 +284,6 @@ export function sealEnvelope(options: SealEnvelopeOptions): SealedEnvelope {
     protocolVersion: PROTOCOL_VERSION,
     envelopeId: options.envelopeId.slice(),
     destInboxId: options.recipientInboxId.slice(),
-    tokenType,
-    token: token.slice(),
-    powNonce: powNonce.slice(),
     epkId: options.recipientEpkId,
     ekSsPub: ekSs.pub,
     nonce,
@@ -586,9 +560,6 @@ export function encodeSealedEnvelope(env: SealedEnvelope): Uint8Array {
     .writeU8(env.protocolVersion)
     .writeFixed(env.envelopeId, ENVELOPE_ID_BYTES, "envelopeId")
     .writeFixed(env.destInboxId, INBOX_ID_BYTES, "destInboxId")
-    .writeU8(env.tokenType)
-    .writeFixed(env.token, TOKEN_BYTES, "token")
-    .writeFixed(env.powNonce, POW_NONCE_BYTES, "powNonce")
     .writeU32(env.epkId)
     .writeFixed(env.ekSsPub, X25519_KEY_BYTES, "ekSsPub")
     .writeFixed(env.nonce, XCHACHA_NONCE_BYTES, "nonce")
@@ -604,12 +575,6 @@ export function decodeSealedEnvelope(bytes: Uint8Array): SealedEnvelope {
   }
   const envelopeId = r.readFixed(ENVELOPE_ID_BYTES);
   const destInboxId = r.readFixed(INBOX_ID_BYTES);
-  const rawTokenType = r.readU8();
-  if (rawTokenType !== 0x01 && rawTokenType !== 0x02) {
-    throw new OrbitCryptoError("INVALID_PAYLOAD", "Invalid relay token type");
-  }
-  const token = r.readFixed(TOKEN_BYTES);
-  const powNonce = r.readFixed(POW_NONCE_BYTES);
   const epkId = r.readU32();
   const ekSsPub = r.readFixed(X25519_KEY_BYTES);
   const nonce = r.readFixed(XCHACHA_NONCE_BYTES);
@@ -620,9 +585,6 @@ export function decodeSealedEnvelope(bytes: Uint8Array): SealedEnvelope {
     protocolVersion,
     envelopeId,
     destInboxId,
-    tokenType: rawTokenType,
-    token,
-    powNonce,
     epkId,
     ekSsPub,
     nonce,

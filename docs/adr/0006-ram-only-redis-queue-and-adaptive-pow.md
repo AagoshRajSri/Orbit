@@ -1,6 +1,6 @@
 # ADR 0006: RAM-Only Redis Queue Architecture & Adaptive Proof-of-Work
 
-- **Status:** Accepted (Backed by [`P3A_REDIS_QUEUE_BENCH.md`](../benchmarks/P3A_REDIS_QUEUE_BENCH.md) on Redis `v7.0.15`)
+- **Status:** **PROVISIONAL** (Initial Redis `v7.0.15` primitive comparison recorded in [`P3A_REDIS_QUEUE_BENCH.md`](../benchmarks/P3A_REDIS_QUEUE_BENCH.md); remains PROVISIONAL until the full P3b Lua `enqueue`/`claim`/`ack`/`reclaim` scripts and crashed-instance orphan reaper are benchmarked and chaos-tested)
 - **Date:** 2026-12-06
 - **Related:** [`ARCHITECTURE.md`](../ARCHITECTURE.md) §3–§5, [`ORBIT_PROTOCOL.md`](../spec/ORBIT_PROTOCOL.md) §8.3, [`RELAY_PROTOCOL.md`](../spec/RELAY_PROTOCOL.md) §4–§6, [`GAPS.md`](../GAPS.md) `G-05`, `G-09`
 
@@ -29,7 +29,7 @@
 
 ### 3. Adaptive Light Proof-of-Work (`Orbit-PoW-v1`)
 - Contact-to-contact messages (`auth_mode = 0x01`) present a pre-shared `delivery_token` (checked via bounded-staleness in-memory hash cache; zero DB round-trips per message).
-- Request-mode messages (`auth_mode = 0x02`) and overload states require an adaptive SHA-256 PoW (`Orbit-PoW-v1`): baseline `16` leading zero bits (`<10 ms` in JS/WebWorker), scaling dynamically up to `22` bits under queue pressure.
+- Request-mode messages (`auth_mode = 0x02`) and overload states require an adaptive SHA-256 PoW (`Orbit-PoW-v1`): baseline `16` leading zero bits (`~215 ms` desktop `@noble/hashes`), capped interactively at `18` bits (`~858 ms` desktop; mobile Web Worker `UNVERIFIED`), preferring `ERROR(RETRY_LATER)` beyond `18` bits.
 
 ### 4. Graceful `SIGTERM` Drain (`15s`)
 - On `SIGTERM`, relay rejects new `SEND`s with `ERROR(RETRY_LATER)`, drains active `DELIVER` -> `DELIVER_ACK` cycles for up to `15,000 ms`, closes remaining sockets (`1012`), and exits cleanly.

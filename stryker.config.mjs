@@ -1,21 +1,13 @@
 /** @type {import('@stryker-mutator/api/core').PartialStrykerOptions} */
-// @ts-nocheck
 
-// 
 
-// 
 
-// 
 
-// 
 
-// 
 
-// 
 
-// 
 
-// 
+
 
 export default {
   packageManager: "pnpm",
