@@ -40,17 +40,16 @@ describe("P2d Hardening Suite (Tests First)", () => {
     expect(enc1.state.RK).toEqual(rk1Snapshot);
     expect(enc2.state.RK.every((b) => b === 0)).toBe(true);
 
-    // Sync commitRatchetTransition rejects promise-returning callback at type level & runtime
+    // Async commitRatchetTransitionAsync rejects when persistence fails and preserves old state
     const enc3 = core.ratchetEncrypt(enc1.state, core.UTF8_ENCODER.encode("msg3"));
-    expect(() =>
-      core.commitRatchetTransition(
-        enc1.state,
-        enc3.state,
-        //  sync commitRatchetTransition must reject Promise-returning callbacks
-        () => Promise.resolve()
-      )
-    ).toThrow();
+    await expect(
+      core.commitRatchetTransitionAsync(enc1.state, enc3.state, async () => {
+        await Promise.resolve();
+        throw new Error("ASYNC_PERSIST_FAIL");
+      })
+    ).rejects.toThrow(/ASYNC_PERSIST_FAIL/);
     expect(enc1.state.RK).toEqual(rk1Snapshot);
+    expect(enc3.state.RK.every((b) => b === 0)).toBe(true);
   });
 
   it("H2: openSealedEnvelope takes no pinnedSender; separate resolver quarantines inbox spoofing without disturbing contact C", () => {
@@ -317,7 +316,7 @@ describe("P2d Hardening Suite (Tests First)", () => {
     const a = core.randomBytes(32);
     const b = core.randomBytes(32);
     const c = core.randomBytes(1088);
-    const tag = core.computeInitialReplayTag(a, b, c);
+    const tag = core.computeInitialReplayTag(a, b, c, { spkId: 1, hasOpk: false, pqKeyId: 1 });
     // Must not equal bare sha256(a || b || c)
     expect(tag).not.toEqual(core.sha256Hash(core.concatBytes(a, b, c)));
   });
@@ -393,21 +392,26 @@ describe("P2d Hardening Suite (Tests First)", () => {
     expect(decodedPrev.epkId).toBe(bobGen.publicBundle.epkId);
 
     // Works within previousEpk grace window, fails after retainUntilMs
-    const completedPinned = core.completeInitialHandshake({
+    const completedPinned = core.receiveEnvelope({
       recipientIdentity: bob,
       bundleSecrets: rotated.secrets,
       envelope: decodedPrev,
       seenInitCache: core.createSeenInitCache(),
       contacts: [{ contactId: "alice", inboxId: alice.inboxId, identity: { ikSigPub: alice.ikSigPub, ikDhPub: alice.ikDhPub, deviceId: alice.deviceId } }],
+      sessionId: "s-pinned",
+      existingSessions: new Map(),
       nowMs: nowMs + 2000,
     });
-    expect(completedPinned.peerVerificationStatus).toBe("pinned_verified");
+    expect(completedPinned.kind).toBe("message");
+    if (completedPinned.kind === "message") {
+      expect(completedPinned.peerVerificationStatus).toBe("pinned_verified");
+    }
     expect(() =>
       core.openSealedEnvelope({
         recipientIdentity: bob,
         bundleSecrets: rotated.secrets,
         envelope: decodedPrev,
-        nowMs: (rotated.secrets.previousEpk?.retainUntilMs ?? 0) + 1,
+        nowMs: (rotated.secrets.retiredEpks[0]?.retainUntilMs ?? 0) + 1,
       })
     ).toThrow(/ROTATION_WINDOW_EXPIRED/);
 
@@ -512,6 +516,7 @@ describe("P2d Hardening Suite (Tests First)", () => {
     const afterRetire = core.ratchetEncrypt(loseSend, core.UTF8_ENCODER.encode("too-late"));
     expect(() => core.receiveOnGlarePair(pair, afterRetire.packet, { nowMs })).toThrow();
 
+    if (completedPinned.kind !== "message") throw new Error("expected message");
     // 3. ratchet: encode/decodeRatchetState with skippedKeys + needsResync=true + exact MAX_SKIP_PER_CALL boundary
     let sAlice = enc.state;
     let sBob = completedPinned.state;

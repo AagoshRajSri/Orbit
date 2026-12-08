@@ -214,6 +214,14 @@ def main() -> None:
         + bob0["ik_sig_pub"] + bob0["ik_dh_pub"] + struct.pack(">I", device_id)
     )
     assert ad.hex() == pq["adHex"]
+    init_replay_tag = hashlib.sha256(
+        lp(b"Orbit-InitReplayTag-v1")
+        + alice0["ik_dh_pub"]
+        + struct.pack(">IBII", b["spkId"], 1, b["opkId"], b["pqLrId"])
+        + ek_a_pub
+        + ct_kem
+    ).digest()
+    assert init_replay_tag.hex() == pq["initReplayTagHex"]
 
     # 4. Double Ratchet KDF_RK, KDF_CK, AAD, XChaCha20-Poly1305
     rt = vec["ratchet"]

@@ -10,8 +10,9 @@ import {
   DEFAULT_DEVICE_ID,
   MAX_SKIP_PER_CALL,
   bytesToHex,
-  commitRatchetTransition,
-  completeInitialHandshake,
+  commitRatchetTransitionAsync,
+  receiveEnvelope,
+  type SessionEntry,
   createSeenInitCache,
   decodeRatchetState,
   decodeSealedEnvelope,
@@ -269,12 +270,14 @@ describe("P2b Hardening Suite (Tests First)", () => {
     });
 
     expect(() =>
-      completeInitialHandshake({
+      receiveEnvelope({
         recipientIdentity: bob,
         bundleSecrets: secrets,
         envelope: badEnv,
         seenInitCache: seenCache,
         contacts: [],
+        sessionId: "sess-atomic-bad",
+        existingSessions: new Map(),
       })
     ).toThrow();
     expect(secrets.opks.size).toBe(opkCountBefore);
@@ -293,30 +296,35 @@ describe("P2b Hardening Suite (Tests First)", () => {
       ratchetBytes: enc.packetBytes,
     });
 
-    const completed = completeInitialHandshake({
+    const completed = receiveEnvelope({
       recipientIdentity: bob,
       bundleSecrets: secrets,
       envelope: goodEnv,
       seenInitCache: seenCache,
       contacts: [],
+      sessionId: "sess-atomic-good",
+      existingSessions: new Map(),
     });
+    expect(completed.kind).toBe("message");
+    if (completed.kind !== "message") throw new Error("expected message");
     expect(new TextDecoder().decode(completed.plaintext)).toBe("atomic-hello");
     expect(secrets.opks.size).toBe(opkCountBefore - 1);
     expect(secrets.pqOts.size).toBe(pqOtCountBefore - 1);
 
-    // Replay of exact same goodEnv without existingSessions must now fail
-    expect(() =>
-      completeInitialHandshake({
-        recipientIdentity: bob,
-        bundleSecrets: secrets,
-        envelope: goodEnv,
-        seenInitCache: seenCache,
-        contacts: [],
-      })
-    ).toThrow(/REPLAY/);
+    // Replay of exact same goodEnv without existingSessions returns duplicate
+    const dupRes = receiveEnvelope({
+      recipientIdentity: bob,
+      bundleSecrets: secrets,
+      envelope: goodEnv,
+      seenInitCache: seenCache,
+      contacts: [],
+      sessionId: "sess-atomic-dup",
+      existingSessions: new Map<string, SessionEntry>(),
+    });
+    expect(dupRes.kind).toBe("duplicate");
   });
 
-  it("7. Transactional state lifecycle: persist -> zeroizeOld, with crash-before-persist preserving old state", () => {
+  it("7. Transactional state lifecycle: persist -> zeroizeOld, with crash-before-persist preserving old state", async () => {
     const alice = deriveLongTermIdentity(randomBytes(32));
     const bob = deriveLongTermIdentity(randomBytes(32));
     const { publicBundle } = generatePrekeyBundle(bob);
@@ -329,11 +337,12 @@ describe("P2b Hardening Suite (Tests First)", () => {
     const s1 = step1.state;
 
     // Crash before persist: old state MUST survive intact; new state zeroized
-    expect(() =>
-      commitRatchetTransition(s0, s1, () => {
+    await expect(
+      commitRatchetTransitionAsync(s0, s1, async () => {
+        await Promise.resolve();
         throw new Error("DISK_CRASH");
       })
-    ).toThrow(/DISK_CRASH/);
+    ).rejects.toThrow(/DISK_CRASH/);
     expect(s0.RK).toEqual(s0RkCopy);
     expect(s0.DHsPriv).toEqual(s0DhsCopy);
     expect(s1.RK.every((b) => b === 0)).toBe(true);
@@ -341,7 +350,8 @@ describe("P2b Hardening Suite (Tests First)", () => {
     // Successful persist: old state zeroized AFTER persist succeeds
     const step2 = ratchetEncrypt(s0, new TextEncoder().encode("step-1-retry"));
     let persisted = false;
-    commitRatchetTransition(s0, step2.state, () => {
+    await commitRatchetTransitionAsync(s0, step2.state, async () => {
+      await Promise.resolve();
       // During persist, old state is still intact; only after persist does zeroize happen
       expect(s0.RK).toEqual(s0RkCopy);
       persisted = true;

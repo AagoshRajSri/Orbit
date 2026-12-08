@@ -118,7 +118,7 @@ describe("M1 Mutation Killers (identity, bundles, pqxdh, ratchet, sealedSender)"
     const tag1 = core.randomBytes(32);
     const tag2 = core.randomBytes(32);
     expect(cache.has(1, tag1)).toBe(false);
-    cache.commit(1, tag1);
+    cache.commit(1, tag1, { sessionId: "s1", identityHash: "id1" });
     expect(cache.has(1, tag1)).toBe(true);
     expect(cache.partitionSize(1)).toBe(1);
     expect(() => {
@@ -153,7 +153,7 @@ describe("M1 Mutation Killers (identity, bundles, pqxdh, ratchet, sealedSender)"
         senderIdentityPub: alice,
         header: init.header,
         replayCache: core.createSeenInitCache(),
-        nowMs: now + core.SPK_GRACE_RETENTION_MS + 10_000,
+        nowMs: b1.secrets.expiresAtMs + core.CLOCK_SKEW_TOLERANCE_MS + 1,
       })
     ).toThrow(/INVALID_PREKEY_ID/);
 
@@ -183,7 +183,7 @@ describe("M1 Mutation Killers (identity, bundles, pqxdh, ratchet, sealedSender)"
     // Oversized plaintext rejected
     expect(() => core.padSealedPlaintext(new Uint8Array(core.MAX_SEALED_OUTER_FRAME))).toThrow(/INVALID_PADDING/);
 
-    // Non-init envelope rejected by completeInitialHandshake
+    // Non-init envelope returns needs_handshake from receiveEnvelope
     const alice = core.deriveLongTermIdentity(core.randomBytes(32));
     const bob = core.deriveLongTermIdentity(core.randomBytes(32));
     const { publicBundle, secrets } = core.generatePrekeyBundle(bob);
@@ -197,14 +197,15 @@ describe("M1 Mutation Killers (identity, bundles, pqxdh, ratchet, sealedSender)"
       isInit: false,
       ratchetBytes: core.randomBytes(48),
     });
-    expect(() =>
-      core.completeInitialHandshake({
-        recipientIdentity: bob,
-        bundleSecrets: secrets,
-        envelope: nonInit,
-        seenInitCache: core.createSeenInitCache(),
-        contacts: [],
-      })
-    ).toThrow(/INVALID_PAYLOAD/);
+    const nonInitRes = core.receiveEnvelope({
+      recipientIdentity: bob,
+      bundleSecrets: secrets,
+      envelope: nonInit,
+      seenInitCache: core.createSeenInitCache(),
+      contacts: [],
+      sessionId: "s-noninit",
+      existingSessions: new Map(),
+    });
+    expect(nonInitRes.kind).toBe("needs_handshake");
   });
 });

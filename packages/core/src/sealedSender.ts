@@ -17,18 +17,25 @@ import {
   XCHACHA_NONCE_BYTES,
   ZERO_SALT_32,
 } from "./constants.js";
-import { BinaryReader, BinaryWriter, assertExactLength, bytesToHex, constantTimeEqual, lengthPrefixLabel, zeroize } from "./codec.js";
-import { OrbitCryptoError } from "./errors.js";
+import { BinaryReader, BinaryWriter, assertExactLength, constantTimeEqual, lengthPrefixLabel, zeroize } from "./codec.js";
+import { OrbitCryptoError, OrbitEnvelopeError } from "./errors.js";
 import { type LongTermIdentity, type PublicIdentityTuple, assertValidDeviceId, verifyIdentityBinding } from "./identity.js";
 import {
   type PartitionedReplayCache,
   type PQXDHHeader,
+  computeIdentityTupleHash,
   computeInitialReplayTag,
   decodePQXDHHeader,
   encodePQXDHHeader,
   pqxdhRespond,
 } from "./pqxdh.js";
-import { decodeRatchetPacket, initResponderRatchet, ratchetDecrypt, type RatchetState } from "./ratchet.js";
+import {
+  decodeRatchetPacket,
+  initResponderRatchet,
+  markSessionNeedsResync,
+  ratchetDecrypt,
+  type RatchetState,
+} from "./ratchet.js";
 import {
   aeadOpen,
   aeadSeal,
@@ -320,12 +327,14 @@ export function openSealedEnvelope(options: {
     nowMs <= bundleSecrets.expiresAtMs + CLOCK_SKEW_TOLERANCE_MS
   ) {
     epkPriv = bundleSecrets.epkPriv;
-  } else if (
-    bundleSecrets.previousEpk &&
-    envelope.epkId === bundleSecrets.previousEpk.epkId &&
-    nowMs <= bundleSecrets.previousEpk.retainUntilMs
-  ) {
-    epkPriv = bundleSecrets.previousEpk.epkPriv;
+  } else {
+    const retiredEpks = bundleSecrets.retiredEpks ?? (bundleSecrets.previousEpk ? [bundleSecrets.previousEpk] : []);
+    for (const prev of retiredEpks) {
+      if (envelope.epkId === prev.epkId && nowMs <= prev.retainUntilMs) {
+        epkPriv = prev.epkPriv;
+        break;
+      }
+    }
   }
 
   if (!epkPriv) {
@@ -454,102 +463,75 @@ export function resolveSealedSenderContact(
   return { status: "unverified_tofu", quarantined: false };
 }
 
-export interface CompleteInitialHandshakeOptions {
+export interface SessionEntry {
+  readonly sessionId: string;
+  readonly state: RatchetState;
+  readonly identity: PublicIdentityTuple;
+}
+
+export interface ReceiveEnvelopeOptions {
   readonly recipientIdentity: LongTermIdentity;
   readonly bundleSecrets: BundleSecrets;
   readonly envelope: SealedEnvelope;
   readonly seenInitCache: PartitionedReplayCache;
   readonly contacts: readonly ContactRecord[];
-  readonly sessionId?: string | undefined;
-  readonly existingSessions?: ReadonlyMap<string, { readonly state: RatchetState; readonly identity: PublicIdentityTuple }> | undefined;
+  readonly existingSessions: ReadonlyMap<string, SessionEntry>;
+  readonly sessionId: string;
   readonly nowMs?: number | undefined;
 }
 
-export interface CompletedInitialHandshake {
-  readonly state: RatchetState;
-  readonly plaintext: Uint8Array;
-  readonly opened: OpenedSealedEnvelope;
-  readonly peerVerificationStatus: "pinned_verified" | "unverified_tofu";
-  readonly sessionId: string;
-  readonly continuedExistingSession: boolean;
-}
-
-/**
- * Atomic responder completion (P2b #6 / P2d H2 / P2e #1-#2):
- * 1. Open sealed box + verify idBindingSig + ss_mac.
- * 2. Resolve sender by authenticated identity tuple (quarantining claimed-inbox spoofing as UNVERIFIED_CLAIM
- *    BEFORE any expensive ML-KEM decapsulation, OPK consumption, or replay-cache mutation).
- * 3. Check `seenInitCache.getSessionId(spkId, initTag)`: if a repeated init envelope arrives from the SAME
- *    authenticated identity with the SAME tag, process it as a normal message on that existing session.
- * 4. Otherwise derive PQXDH session key and verify initial Double Ratchet AEAD.
- * 5. ONLY AFTER AEAD succeeds: commit `initTag -> sessionId` to seenInitCache & delete consumed one-time prekeys.
- *
- * NOTE: Mutates `options.seenInitCache`, `options.bundleSecrets.opks`, and `options.bundleSecrets.pqOts`
- * in place; `@orbit/client-sdk` MUST persist replay-cache + prekey deletion + new session atomically.
- */
-export function completeInitialHandshake(
-  options: CompleteInitialHandshakeOptions
-): CompletedInitialHandshake {
-  const nowMs = options.nowMs ?? Date.now();
-  const opened = openSealedEnvelope({
-    recipientIdentity: options.recipientIdentity,
-    bundleSecrets: options.bundleSecrets,
-    envelope: options.envelope,
-    nowMs,
-  });
-
-  const resolution = resolveSealedSenderContact(opened, options.contacts);
-  if (resolution.quarantined) {
-    throw new OrbitCryptoError(
-      "UNVERIFIED_CLAIM",
-      "Quarantined unverified_claim: envelope claims a known contact inboxId with a different identity"
-    );
+export type ReceiveEnvelopeResult =
+  | {
+    readonly kind: "message";
+    readonly sessionId: string;
+    readonly identityHash: string;
+    readonly state: RatchetState;
+    readonly plaintext: Uint8Array;
+    readonly opened: OpenedSealedEnvelope;
+    readonly peerVerificationStatus: "pinned_verified" | "unverified_tofu";
+    readonly continuedExistingSession: boolean;
   }
-
-  if (!opened.isInit || !opened.pqxdhHeader) {
-    throw new OrbitCryptoError("INVALID_PAYLOAD", "Expected initial handshake envelope");
+  | {
+    readonly kind: "quarantined";
+    readonly reason: "unverified_claim";
+    readonly conflictingContact?: ContactRecord | undefined;
+    readonly opened: OpenedSealedEnvelope;
   }
-
-  const senderTuple: PublicIdentityTuple = {
-    ikSigPub: opened.senderIkSigPub,
-    ikDhPub: opened.senderIkDhPub,
-    deviceId: assertValidDeviceId(opened.senderDeviceId),
+  | {
+    readonly kind: "needs_handshake";
+    readonly reason: "no_session";
+    readonly identityHash: string;
+    readonly opened: OpenedSealedEnvelope;
+  }
+  | {
+    readonly kind: "duplicate";
+    readonly sessionId: string;
+    readonly identityHash: string;
+    readonly opened: OpenedSealedEnvelope;
+  }
+  | {
+    readonly kind: "session_break";
+    readonly sessionId: string;
+    readonly identityHash: string;
+    readonly state: RatchetState;
+    readonly opened: OpenedSealedEnvelope;
   };
 
-  const initTag = computeInitialReplayTag(
-    senderTuple.ikDhPub,
-    opened.pqxdhHeader.ekAPub,
-    opened.pqxdhHeader.ctKem
-  );
-  const existingSessionId = options.seenInitCache.getSessionId(opened.pqxdhHeader.spkId, initTag);
-  if (existingSessionId !== undefined) {
-    const existing = options.existingSessions?.get(existingSessionId);
-    if (!existing) {
-      throw new OrbitCryptoError(
-        "INITIAL_REPLAY_DETECTED",
-        "Initial handshake message replay rejected (existing session unavailable)"
-      );
-    }
-    const sameIdentity =
-      constantTimeEqual(existing.identity.ikSigPub, senderTuple.ikSigPub) &&
-      constantTimeEqual(existing.identity.ikDhPub, senderTuple.ikDhPub) &&
-      existing.identity.deviceId === senderTuple.deviceId;
-    if (!sameIdentity) {
-      throw new OrbitCryptoError(
-        "KEY_CHANGED",
-        "Repeated init_tag does not match authenticated identity of existing session"
-      );
-    }
-    const packet = decodeRatchetPacket(opened.ratchetBytes);
-    const decrypted = ratchetDecrypt(existing.state, packet, { nowMs });
-    return {
-      state: decrypted.state,
-      plaintext: decrypted.plaintext,
-      opened,
-      peerVerificationStatus: resolution.status === "pinned_verified" ? "pinned_verified" : "unverified_tofu",
-      sessionId: existingSessionId,
-      continuedExistingSession: true,
-    };
+/** Internal atomic responder completion used by `receiveEnvelope`. */
+function completeInitialHandshake(options: {
+  readonly recipientIdentity: LongTermIdentity;
+  readonly bundleSecrets: BundleSecrets;
+  readonly opened: OpenedSealedEnvelope;
+  readonly senderTuple: PublicIdentityTuple;
+  readonly identityHash: string;
+  readonly peerVerificationStatus: "pinned_verified" | "unverified_tofu";
+  readonly seenInitCache: PartitionedReplayCache;
+  readonly sessionId: string;
+  readonly nowMs: number;
+}): ReceiveEnvelopeResult {
+  const { opened, senderTuple, identityHash, peerVerificationStatus, sessionId, nowMs } = options;
+  if (!opened.isInit || !opened.pqxdhHeader) {
+    throw new OrbitCryptoError("INVALID_PAYLOAD", "Expected initial handshake envelope");
   }
 
   const resp = pqxdhRespond({
@@ -572,9 +554,8 @@ export function completeInitialHandshake(
     const packet = decodeRatchetPacket(opened.ratchetBytes);
     const decrypted = ratchetDecrypt(initialState, packet, { nowMs });
 
-    // AEAD succeeded — NOW commit initTag -> sessionId & consume one-time prekeys atomically
-    const assignedSessionId = options.sessionId ?? bytesToHex(initTag);
-    options.seenInitCache.commit(opened.pqxdhHeader.spkId, resp.initTag, assignedSessionId);
+    // AEAD succeeded — NOW commit { sessionId, identityHash } & consume one-time prekeys atomically
+    options.seenInitCache.commit(opened.pqxdhHeader.spkId, resp.initTag, { sessionId, identityHash });
     if (opened.pqxdhHeader.hasOpk && opened.pqxdhHeader.opkId !== undefined) {
       const consumedOpk = options.bundleSecrets.opks.get(opened.pqxdhHeader.opkId);
       if (consumedOpk) {
@@ -591,11 +572,13 @@ export function completeInitialHandshake(
     }
 
     return {
+      kind: "message",
+      sessionId,
+      identityHash,
       state: decrypted.state,
       plaintext: decrypted.plaintext,
       opened,
-      peerVerificationStatus: resolution.status === "pinned_verified" ? "pinned_verified" : "unverified_tofu",
-      sessionId: assignedSessionId,
+      peerVerificationStatus,
       continuedExistingSession: false,
     };
   } finally {
@@ -603,6 +586,143 @@ export function completeInitialHandshake(
     if (initialState) {
       zeroize(initialState.DHsPriv, initialState.RK);
     }
+  }
+}
+
+/**
+ * Single public envelope-reception entry point (P2f N2/N3):
+ * - Requires `sessionId` and `existingSessions` (keyed by authenticated identity-tuple hash, NEVER claimed inboxId).
+ * - Returns discriminated `{ kind: "message" | "quarantined" | "needs_handshake" | "duplicate" | "session_break" }`.
+ */
+export function receiveEnvelope(options: ReceiveEnvelopeOptions): ReceiveEnvelopeResult {
+  if (
+    !options.sessionId ||
+    typeof options.sessionId !== "string" ||
+    typeof (options.existingSessions as { get?: unknown } | undefined)?.get !== "function"
+  ) {
+    throw new OrbitCryptoError("INVALID_STATE", "receiveEnvelope requires sessionId and existingSessions");
+  }
+  const nowMs = options.nowMs ?? Date.now();
+  const opened = openSealedEnvelope({
+    recipientIdentity: options.recipientIdentity,
+    bundleSecrets: options.bundleSecrets,
+    envelope: options.envelope,
+    nowMs,
+  });
+
+  const resolution = resolveSealedSenderContact(opened, options.contacts);
+  if (resolution.quarantined) {
+    return {
+      kind: "quarantined",
+      reason: "unverified_claim",
+      conflictingContact: resolution.conflictingContact,
+      opened,
+    };
+  }
+
+  const peerVerificationStatus: "pinned_verified" | "unverified_tofu" =
+    resolution.status === "pinned_verified" ? "pinned_verified" : "unverified_tofu";
+
+  const senderTuple: PublicIdentityTuple = {
+    ikSigPub: opened.senderIkSigPub,
+    ikDhPub: opened.senderIkDhPub,
+    deviceId: assertValidDeviceId(opened.senderDeviceId),
+  };
+  const identityHash = computeIdentityTupleHash(senderTuple);
+  const existingSession = options.existingSessions.get(identityHash);
+
+  const decryptOnExisting = (sess: SessionEntry): ReceiveEnvelopeResult => {
+    const packet = decodeRatchetPacket(opened.ratchetBytes);
+    try {
+      const dec = ratchetDecrypt(sess.state, packet, { nowMs });
+      return {
+        kind: "message",
+        sessionId: sess.sessionId,
+        identityHash,
+        state: dec.state,
+        plaintext: dec.plaintext,
+        opened,
+        peerVerificationStatus,
+        continuedExistingSession: true,
+      };
+    } catch (err) {
+      if (err instanceof OrbitCryptoError && err.code === "STALE_OR_REPLAYED_COUNTER") {
+        return { kind: "duplicate", sessionId: sess.sessionId, identityHash, opened };
+      }
+      if (err instanceof OrbitCryptoError && err.code === "SESSION_BREAK") {
+        return {
+          kind: "session_break",
+          sessionId: sess.sessionId,
+          identityHash,
+          state: markSessionNeedsResync(sess.state),
+          opened,
+        };
+      }
+      throw err;
+    }
+  };
+
+  if (!opened.isInit || !opened.pqxdhHeader) {
+    if (!existingSession) {
+      return { kind: "needs_handshake", reason: "no_session", identityHash, opened };
+    }
+    return decryptOnExisting(existingSession);
+  }
+
+  const initTag = computeInitialReplayTag(senderTuple.ikDhPub, opened.pqxdhHeader.ekAPub, opened.pqxdhHeader.ctKem, {
+    spkId: opened.pqxdhHeader.spkId,
+    hasOpk: opened.pqxdhHeader.hasOpk,
+    opkId: opened.pqxdhHeader.opkId,
+    pqKeyId: opened.pqxdhHeader.pqKeyId,
+  });
+  const cachedEntry = options.seenInitCache.getEntry(opened.pqxdhHeader.spkId, initTag);
+  if (cachedEntry !== undefined) {
+    if (cachedEntry.identityHash !== identityHash) {
+      throw new OrbitCryptoError("KEY_CHANGED", "Repeated init_tag does not match cached identityHash");
+    }
+    const sess = options.existingSessions.get(cachedEntry.identityHash);
+    if (!sess) {
+      return { kind: "duplicate", sessionId: cachedEntry.sessionId, identityHash, opened };
+    }
+    if (computeIdentityTupleHash(sess.identity) !== identityHash) {
+      throw new OrbitCryptoError("KEY_CHANGED", "Existing session identity does not match authenticated sender");
+    }
+    return decryptOnExisting(sess);
+  }
+
+  return completeInitialHandshake({
+    recipientIdentity: options.recipientIdentity,
+    bundleSecrets: options.bundleSecrets,
+    opened,
+    senderTuple,
+    identityHash,
+    peerVerificationStatus,
+    seenInitCache: options.seenInitCache,
+    sessionId: options.sessionId,
+    nowMs,
+  });
+}
+
+/** Outward error wrapper (N7): collapses all envelope-open failure stages into OrbitEnvelopeError. */
+export function openSealedEnvelopeOrThrow(options: {
+  readonly recipientIdentity: LongTermIdentity;
+  readonly bundleSecrets: BundleSecrets;
+  readonly envelope: SealedEnvelope;
+  readonly nowMs?: number | undefined;
+}): OpenedSealedEnvelope {
+  try {
+    return openSealedEnvelope(options);
+  } catch (err) {
+    throw new OrbitEnvelopeError(err instanceof OrbitCryptoError ? err.code : undefined, err);
+  }
+}
+
+/** Outward error wrapper (N7): collapses all envelope-reception failure stages into OrbitEnvelopeError. */
+export function receiveEnvelopeOrThrow(options: ReceiveEnvelopeOptions): ReceiveEnvelopeResult {
+  try {
+    return receiveEnvelope(options);
+  } catch (err) {
+    throw new OrbitEnvelopeError(err instanceof OrbitCryptoError ? err.code : undefined, err);
   }
 }
 

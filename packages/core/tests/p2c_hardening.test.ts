@@ -57,21 +57,22 @@ describe("P2c Hardening Suite (Tests First)", () => {
       ratchetBytes: enc.packetBytes,
     });
 
-    expect(() =>
-      core.completeInitialHandshake({
-        recipientIdentity: bob,
-        bundleSecrets: secrets,
-        envelope: envCorruptKem,
-        seenInitCache: core.createSeenInitCache(),
-        contacts: [
-          {
-            contactId: "alice",
-            inboxId: alice.inboxId,
-            identity: { ikSigPub: core.randomBytes(32), ikDhPub: alice.ikDhPub, deviceId: alice.deviceId },
-          },
-        ],
-      })
-    ).toThrow(/UNVERIFIED_CLAIM/);
+    const res = core.receiveEnvelope({
+      recipientIdentity: bob,
+      bundleSecrets: secrets,
+      envelope: envCorruptKem,
+      seenInitCache: core.createSeenInitCache(),
+      contacts: [
+        {
+          contactId: "alice",
+          inboxId: alice.inboxId,
+          identity: { ikSigPub: core.randomBytes(32), ikDhPub: alice.ikDhPub, deviceId: alice.deviceId },
+        },
+      ],
+      sessionId: "s-quarantine",
+      existingSessions: new Map(),
+    });
+    expect(res.kind).toBe("quarantined");
   });
 
   it("H1: one-time prekeys (opk, pqOt) are individually signed; invalid sigs are rejected and fallback uses signed last-resort keys", () => {

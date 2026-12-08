@@ -36,3 +36,22 @@ export class OrbitCryptoError extends Error {
   }
 }
 
+/**
+ * Single outward error class for envelope-processing failures (N7).
+ * All failure stages emit identical outward `code` and `message`; detailed
+ * codes remain strictly in local-only `diagnosticCode` / `cause`.
+ */
+export class OrbitEnvelopeError extends Error {
+  public readonly code = "ENVELOPE_REJECTED" as const;
+  public readonly diagnosticCode?: string | undefined;
+
+  public constructor(diagnosticCode?: string, cause?: unknown) {
+    super("ENVELOPE_REJECTED: Envelope could not be processed");
+    this.name = "OrbitEnvelopeError";
+    this.diagnosticCode = diagnosticCode;
+    if (cause !== undefined) {
+      (this as { cause?: unknown }).cause = cause;
+    }
+  }
+}
+

@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   AEAD_TAG_BYTES,
+  CLOCK_SKEW_TOLERANCE_MS,
   MAX_SKIP_PER_CALL,
-  SPK_GRACE_RETENTION_MS,
   buildSealedMacData,
-  completeInitialHandshake,
+  receiveEnvelope,
+  computeIdentityTupleHash,
+  type SessionEntry,
   createGlareSessionPair,
   createSeenInitCache,
   decodePQXDHHeader,
@@ -74,14 +76,14 @@ describe("M3 Mutation Killers (pushing all 5 core files >= 90%)", () => {
     pubCopy.inboxId[0] = (pubCopy.inboxId[0] ?? 0) ^ 0xff;
     expect(bob.inboxId[0]).not.toBe(pubCopy.inboxId[0]);
 
-    // Exact keepCurrentAsPrevious boundary: nowMs === expiresAtMs + SPK_GRACE_RETENTION_MS -> kept!
+    // Exact keepCurrentAsPrevious boundary: nowMs === expiresAtMs + CLOCK_SKEW_TOLERANCE_MS -> kept!
     const exactGrace = rotatePrekeyBundle(bob, b0.secrets, {
-      nowMs: b0.secrets.expiresAtMs + SPK_GRACE_RETENTION_MS,
+      nowMs: b0.secrets.expiresAtMs + CLOCK_SKEW_TOLERANCE_MS,
       ttlMs: 10_000,
     });
-    expect(exactGrace.secrets.previousSpk).toBeDefined();
-    expect(exactGrace.secrets.previousEpk).toBeDefined();
-    expect(exactGrace.secrets.previousPqLr).toBeDefined();
+    expect(exactGrace.secrets.retiredSpks[0]).toBeDefined();
+    expect(exactGrace.secrets.retiredEpks[0]).toBeDefined();
+    expect(exactGrace.secrets.retiredPqLrs[0]).toBeDefined();
 
     // Bad OTK signatures: throws when allowOtkFallback=false, strips when allowOtkFallback=true
     const origOpk = b0.publicBundle.opk;
@@ -458,28 +460,34 @@ describe("M3 Mutation Killers (pushing all 5 core files >= 90%)", () => {
         identity: { ikSigPub: alice.ikSigPub, ikDhPub: alice.ikDhPub, deviceId: alice.deviceId },
       },
     ];
-    const res0 = completeInitialHandshake({
+    const aliceHash = computeIdentityTupleHash(alice);
+    const emptySessions = new Map<string, SessionEntry>();
+    const res0 = receiveEnvelope({
       recipientIdentity: bob,
       bundleSecrets: b0.secrets,
       envelope: initEnv,
       seenInitCache: seen,
       contacts,
       sessionId: "sess-pin",
+      existingSessions: emptySessions,
       nowMs: t0,
     });
+    expect(res0.kind).toBe("message");
+    if (res0.kind !== "message") throw new Error("expected message");
     expect(res0.peerVerificationStatus).toBe("pinned_verified");
 
     // Repeated initTag where existing session has wrong deviceId, ikSigPub, or ikDhPub -> KEY_CHANGED
-    const sessionsWrongDev = new Map<string, { readonly state: RatchetState; readonly identity: PublicIdentityTuple }>([
-      ["sess-pin", { state: res0.state, identity: { ikSigPub: alice.ikSigPub, ikDhPub: alice.ikDhPub, deviceId: 99 } }],
+    const sessionsWrongDev = new Map<string, SessionEntry>([
+      [aliceHash, { sessionId: "sess-pin", state: res0.state, identity: { ikSigPub: alice.ikSigPub, ikDhPub: alice.ikDhPub, deviceId: 99 } }],
     ]);
     expect(() =>
-      completeInitialHandshake({
+      receiveEnvelope({
         recipientIdentity: bob,
         bundleSecrets: b0.secrets,
         envelope: initEnv,
         seenInitCache: seen,
         contacts,
+        sessionId: "sess-pin",
         existingSessions: sessionsWrongDev,
         nowMs: t0,
       })
@@ -487,16 +495,17 @@ describe("M3 Mutation Killers (pushing all 5 core files >= 90%)", () => {
 
     const badAliceSig = alice.ikSigPub.slice();
     badAliceSig[0] = (badAliceSig[0] ?? 0) ^ 1;
-    const sessionsWrongSig = new Map<string, { readonly state: RatchetState; readonly identity: PublicIdentityTuple }>([
-      ["sess-pin", { state: res0.state, identity: { ikSigPub: badAliceSig, ikDhPub: alice.ikDhPub, deviceId: alice.deviceId } }],
+    const sessionsWrongSig = new Map<string, SessionEntry>([
+      [aliceHash, { sessionId: "sess-pin", state: res0.state, identity: { ikSigPub: badAliceSig, ikDhPub: alice.ikDhPub, deviceId: alice.deviceId } }],
     ]);
     expect(() =>
-      completeInitialHandshake({
+      receiveEnvelope({
         recipientIdentity: bob,
         bundleSecrets: b0.secrets,
         envelope: initEnv,
         seenInitCache: seen,
         contacts,
+        sessionId: "sess-pin",
         existingSessions: sessionsWrongSig,
         nowMs: t0,
       })
@@ -504,16 +513,17 @@ describe("M3 Mutation Killers (pushing all 5 core files >= 90%)", () => {
 
     const badAliceDh = alice.ikDhPub.slice();
     badAliceDh[0] = (badAliceDh[0] ?? 0) ^ 1;
-    const sessionsWrongDh = new Map<string, { readonly state: RatchetState; readonly identity: PublicIdentityTuple }>([
-      ["sess-pin", { state: res0.state, identity: { ikSigPub: alice.ikSigPub, ikDhPub: badAliceDh, deviceId: alice.deviceId } }],
+    const sessionsWrongDh = new Map<string, SessionEntry>([
+      [aliceHash, { sessionId: "sess-pin", state: res0.state, identity: { ikSigPub: alice.ikSigPub, ikDhPub: badAliceDh, deviceId: alice.deviceId } }],
     ]);
     expect(() =>
-      completeInitialHandshake({
+      receiveEnvelope({
         recipientIdentity: bob,
         bundleSecrets: b0.secrets,
         envelope: initEnv,
         seenInitCache: seen,
         contacts,
+        sessionId: "sess-pin",
         existingSessions: sessionsWrongDh,
         nowMs: t0,
       })
@@ -532,18 +542,21 @@ describe("M3 Mutation Killers (pushing all 5 core files >= 90%)", () => {
       pqxdhHeader: init.header,
       ratchetBytes: enc1.packetBytes,
     });
-    const sessionsOk = new Map<string, { readonly state: RatchetState; readonly identity: PublicIdentityTuple }>([
-      ["sess-pin", { state: res0.state, identity: { ikSigPub: alice.ikSigPub, ikDhPub: alice.ikDhPub, deviceId: alice.deviceId } }],
+    const sessionsOk = new Map<string, SessionEntry>([
+      [aliceHash, { sessionId: "sess-pin", state: res0.state, identity: { ikSigPub: alice.ikSigPub, ikDhPub: alice.ikDhPub, deviceId: alice.deviceId } }],
     ]);
-    const res1 = completeInitialHandshake({
+    const res1 = receiveEnvelope({
       recipientIdentity: bob,
       bundleSecrets: b0.secrets,
       envelope: env1,
       seenInitCache: seen,
       contacts,
+      sessionId: "sess-pin",
       existingSessions: sessionsOk,
       nowMs: t0,
     });
+    expect(res1.kind).toBe("message");
+    if (res1.kind !== "message") throw new Error("expected message");
     expect(res1.peerVerificationStatus).toBe("pinned_verified");
     expect(res1.continuedExistingSession).toBe(true);
 
@@ -560,15 +573,18 @@ describe("M3 Mutation Killers (pushing all 5 core files >= 90%)", () => {
       pqxdhHeader: init.header,
       ratchetBytes: enc2.packetBytes,
     });
-    const res2 = completeInitialHandshake({
+    const res2 = receiveEnvelope({
       recipientIdentity: bob,
       bundleSecrets: b0.secrets,
       envelope: env2,
       seenInitCache: seen,
       contacts: [],
+      sessionId: "sess-pin",
       existingSessions: sessionsOk,
       nowMs: t0,
     });
+    expect(res2.kind).toBe("message");
+    if (res2.kind !== "message") throw new Error("expected message");
     expect(res2.peerVerificationStatus).toBe("unverified_tofu");
 
     // buildSealedMacData isInit && pqxdhHeaderBytes guard
@@ -675,12 +691,14 @@ describe("M3 Mutation Killers (pushing all 5 core files >= 90%)", () => {
       pqxdhHeader: initOtk.header,
       ratchetBytes: encOtk.packetBytes,
     });
-    completeInitialHandshake({
+    receiveEnvelope({
       recipientIdentity: bob,
       bundleSecrets: bWithOtk.secrets,
       envelope: envOtk,
       seenInitCache: createSeenInitCache(),
       contacts,
+      sessionId: "sess-otk",
+      existingSessions: new Map(),
       nowMs: t0,
     });
     expect(opkPrivRef.every((b) => b === 0)).toBe(true);

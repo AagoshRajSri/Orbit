@@ -72,7 +72,7 @@ describe("Master Prompt V2 §6.8 & P1 Spec Regression Tests (Tests-First)", () =
       nowMs: 1_000_000,
     });
     expect(resp1.sessionKey).toEqual(init.sessionKey);
-    replayCache.commit(init.header.spkId, resp1.initTag);
+    replayCache.commit(init.header.spkId, resp1.initTag, { sessionId: "s1", identityHash: "id1" });
 
     // Replay of identical initial message without OPK must fail INITIAL_REPLAY_DETECTED
     expect(() =>
@@ -97,7 +97,7 @@ describe("Master Prompt V2 §6.8 & P1 Spec Regression Tests (Tests-First)", () =
         replayCache,
         nowMs: 1_000_000,
       });
-      replayCache.commit(m.header.spkId, r.initTag);
+      replayCache.commit(m.header.spkId, r.initTag, { sessionId: `s-${String(i)}`, identityHash: "id1" });
     }
 
     const overflowInit = core.pqxdhInitiate({ senderIdentity: alice, recipientBundle: bundle.publicBundle, nowMs: 1_000_000 });

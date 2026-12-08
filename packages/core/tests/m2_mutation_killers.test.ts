@@ -11,7 +11,9 @@ import {
   SKIPPED_KEY_TTL_MS,
   SPK_GRACE_RETENTION_MS,
   SUITE_ID,
-  completeInitialHandshake,
+  receiveEnvelope,
+  computeIdentityTupleHash,
+  type SessionEntry,
   createGlareSessionPair,
   createSeenInitCache,
   decodePQXDHHeader,
@@ -45,7 +47,6 @@ import {
   verifyRecoveryWords,
   type ContactRecord,
   type LongTermIdentity,
-  type RatchetState,
 } from "../src/index.js";
 
 function id(deviceId = 1): LongTermIdentity {
@@ -501,42 +502,49 @@ describe("M2 Mutation Killers (>= 90% target across identity, pqxdh, bundles, ra
     });
 
     const contacts: ContactRecord[] = [];
-    const res0 = completeInitialHandshake({
+    const sessions = new Map<string, SessionEntry>();
+    const res0 = receiveEnvelope({
       recipientIdentity: bob,
       bundleSecrets: rot.secrets,
       envelope: initEnv,
       seenInitCache: seen,
       contacts,
       sessionId: "s1",
+      existingSessions: sessions,
       nowMs: t0 + 1000,
     });
+    expect(res0.kind).toBe("message");
+    if (res0.kind !== "message") throw new Error("expected message");
     expect(res0.peerVerificationStatus).toBe("unverified_tofu");
 
-    // Missing existingSessions -> INITIAL_REPLAY_DETECTED
-    expect(() =>
-      completeInitialHandshake({
-        recipientIdentity: bob,
-        bundleSecrets: rot.secrets,
-        envelope: initEnv,
-        seenInitCache: seen,
-        contacts,
-        nowMs: t0 + 1000,
-      })
-    ).toThrow(/INITIAL_REPLAY_DETECTED/);
+    // Missing existingSessions entry for seen initTag -> duplicate
+    const dupRes = receiveEnvelope({
+      recipientIdentity: bob,
+      bundleSecrets: rot.secrets,
+      envelope: initEnv,
+      seenInitCache: seen,
+      contacts,
+      sessionId: "s1",
+      existingSessions: new Map(),
+      nowMs: t0 + 1000,
+    });
+    expect(dupRes.kind).toBe("duplicate");
 
     // Mismatched identity on repeated initTag -> KEY_CHANGED
     const eve = id(1);
-    const sessions = new Map<string, { readonly state: RatchetState; readonly identity: LongTermIdentity }>([
-      ["s1", { state: res0.state, identity: eve }],
+    const aliceHash = computeIdentityTupleHash(alice);
+    const badSessions = new Map<string, SessionEntry>([
+      [aliceHash, { sessionId: "s1", state: res0.state, identity: eve }],
     ]);
     expect(() =>
-      completeInitialHandshake({
+      receiveEnvelope({
         recipientIdentity: bob,
         bundleSecrets: rot.secrets,
         envelope: initEnv,
         seenInitCache: seen,
         contacts,
-        existingSessions: sessions,
+        sessionId: "s1",
+        existingSessions: badSessions,
         nowMs: t0 + 1000,
       })
     ).toThrow(/KEY_CHANGED/);

@@ -115,10 +115,11 @@ Single source of truth: `@orbit/core`'s `SealedEnvelope` does **not** carry `tok
 
 ## 6. Key Directory HTTP API Contract & Client Rules
 
-1. **Public Token-Only Fetch (`GET /v1/directory/bundle/:inboxId`):**
+1. **Public Token-Only Fetch (`GET /v1/directory/bundle/:inboxId` & `GET /v1/directory/envelope-key/:inboxId`):**
    - **No Caller Identity Authentication:** Preserves sender anonymity; missing/invalid `Authorization` / `X-Orbit-Token` returns `401` without consuming any OTK (`G-02` / §6.8 #11).
    - **`request_token` Callers:** Receive **only** the signed last-resort bundle (`SPK`, `EPK_env`, `PQ_PK_lr` — `opk` and `pqOt` are omitted) and **must** present a valid `X-Orbit-PoW` header (`Orbit-PoW-v1`).
    - **`delivery_token` Callers:** Atomically pop at most one `opk` and one `pqOt` (`DELETE ... FOR UPDATE SKIP LOCKED RETURNING ...`).
+   - **Non-Consuming Envelope-Key Fetch (`GET /v1/directory/envelope-key/:inboxId`):** Token-gated (`delivery_token` or `request_token`, no caller identity auth), returns the latest signed `EPK_UPDATE` record (`inbox_id`, `epk_id`, `epk_pub`, `expires_at_ms`, `record_seq`, `sig`) without consuming any one-time keys, and MUST set `Cache-Control: no-store`.
    - **Burned-Key-on-Lost-Response Tradeoff:** If PostgreSQL pops an `opk`/`pqOt` and the HTTP response is lost before reaching the caller, that OTK is **permanently burned** (never re-issued). The caller retries and either pops the next OTK or falls back to `(SPK, PQ_PK_lr)`.
 2. **Owner-Authenticated & Registration Endpoints:**
    - `POST /v1/directory/register`: Register inbox (`inbox_id`, `device_id`, `auth_pub_hash`, signed `PublicPrekeyBundle`, initial `opk`/`pqOt` batches); **requires `Orbit-PoW-v1`** to deter sybil registration.

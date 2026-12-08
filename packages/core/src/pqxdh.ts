@@ -20,7 +20,7 @@ import {
 } from "./constants.js";
 import { BinaryReader, BinaryWriter, bytesToHex, concatBytes, constantTimeEqual, lengthPrefixLabel, lexCompareBytes, zeroize } from "./codec.js";
 import { OrbitCryptoError } from "./errors.js";
-import { type LongTermIdentity, type PublicIdentityTuple } from "./identity.js";
+import { type LongTermIdentity, type PublicIdentityTuple, encodeIdentityBindingBytes } from "./identity.js";
 import {
   generateRandomX25519KeyPair,
   hkdfSha256,
@@ -69,13 +69,26 @@ export interface PQXDHRespondResult {
   readonly usedSpkPub: Uint8Array;
 }
 
+export interface ReplayCacheEntry {
+  readonly sessionId: string;
+  readonly identityHash: string;
+}
+
 /**
- * Seen-initial-message cache partitioned by spkId, mapping `init_tag -> sessionId`.
+ * Compute canonical hex hash of an authenticated PublicIdentityTuple (ikSigPub, ikDhPub, deviceId).
+ * Sessions are keyed strictly by this identity-tuple hash, never by unauthenticated claimed inboxId.
+ */
+export function computeIdentityTupleHash(tuple: PublicIdentityTuple): string {
+  return bytesToHex(sha256Hash(encodeIdentityBindingBytes(tuple)));
+}
+
+/**
+ * Seen-initial-message cache partitioned by spkId, mapping `init_tag -> { sessionId, identityHash }`.
  * - Drops entire partition cleanly when SPK expires.
  * - REJECTS new entries (INIT_CACHE_FULL) instead of FIFO eviction when full.
  */
 export class PartitionedReplayCache {
-  private readonly partitions = new Map<number, Map<string, string>>();
+  private readonly partitions = new Map<number, Map<string, ReplayCacheEntry>>();
   private readonly maxTagsPerSpk: number;
 
   public constructor(options: { readonly maxTagsPerSpk?: number } = {}) {
@@ -88,8 +101,12 @@ export class PartitionedReplayCache {
     return part.has(bytesToHex(initTag));
   }
 
-  public getSessionId(spkId: number, initTag: Uint8Array): string | undefined {
+  public getEntry(spkId: number, initTag: Uint8Array): ReplayCacheEntry | undefined {
     return this.partitions.get(spkId)?.get(bytesToHex(initTag));
+  }
+
+  public getSessionId(spkId: number, initTag: Uint8Array): string | undefined {
+    return this.partitions.get(spkId)?.get(bytesToHex(initTag))?.sessionId;
   }
 
   public checkWritable(spkId: number, initTag: Uint8Array): void {
@@ -108,14 +125,17 @@ export class PartitionedReplayCache {
   }
 
   /** Call only AFTER initial AEAD decryption verification succeeds. */
-  public commit(spkId: number, initTag: Uint8Array, sessionId = "default"): void {
+  public commit(spkId: number, initTag: Uint8Array, entry: ReplayCacheEntry): void {
+    if (!entry.sessionId || !entry.identityHash) {
+      throw new OrbitCryptoError("INVALID_STATE", "Replay cache commit requires non-empty sessionId and identityHash");
+    }
     this.checkWritable(spkId, initTag);
     let part = this.partitions.get(spkId);
     if (!part) {
-      part = new Map<string, string>();
+      part = new Map<string, ReplayCacheEntry>();
       this.partitions.set(spkId, part);
     }
-    part.set(bytesToHex(initTag), sessionId);
+    part.set(bytesToHex(initTag), entry);
   }
 
   public dropPartition(spkId: number): void {
@@ -198,12 +218,31 @@ export function derivePQXDHKey(
   }
 }
 
+export interface InitialReplayTagKeyIds {
+  readonly spkId: number;
+  readonly hasOpk: boolean;
+  readonly opkId?: number | undefined;
+  readonly pqKeyId: number;
+}
+
 export function computeInitialReplayTag(
   senderIkDhPub: Uint8Array,
   ekAPub: Uint8Array,
-  ctKem: Uint8Array
+  ctKem: Uint8Array,
+  keyIds: InitialReplayTagKeyIds
 ): Uint8Array {
-  return sha256Hash(concatBytes(INIT_REPLAY_TAG_PREFIX, senderIkDhPub, ekAPub, ctKem));
+  const w = new BinaryWriter()
+    .writeFixed(INIT_REPLAY_TAG_PREFIX)
+    .writeFixed(senderIkDhPub, X25519_KEY_BYTES, "senderIkDhPub")
+    .writeU32(keyIds.spkId)
+    .writeU8(keyIds.hasOpk ? 1 : 0);
+  if (keyIds.hasOpk) {
+    w.writeU32(keyIds.opkId ?? 0);
+  }
+  w.writeU32(keyIds.pqKeyId)
+    .writeFixed(ekAPub, X25519_KEY_BYTES, "ekAPub")
+    .writeFixed(ctKem, MLKEM768_CT_BYTES, "ctKem");
+  return sha256Hash(w.toBytes());
 }
 
 export function encodePQXDHHeader(header: PQXDHHeader): Uint8Array {
@@ -354,23 +393,31 @@ export function pqxdhRespond(options: RespondOptions): PQXDHRespondResult {
     throw new OrbitCryptoError("UNSUPPORTED_SUITE", `Unsupported suite ${String(header.suiteId)}`);
   }
 
-  const initTag = computeInitialReplayTag(senderIdentityPub.ikDhPub, header.ekAPub, header.ctKem);
+  const initTag = computeInitialReplayTag(senderIdentityPub.ikDhPub, header.ekAPub, header.ctKem, {
+    spkId: header.spkId,
+    hasOpk: header.hasOpk,
+    opkId: header.opkId,
+    pqKeyId: header.pqKeyId,
+  });
   replayCache.checkWritable(header.spkId, initTag);
 
-  // Lookup active or retained SPK (active SPK has bounded CLOCK_SKEW_TOLERANCE_MS; retained SPK uses retainUntilMs)
-  let spkPriv: Uint8Array;
-  let spkPub: Uint8Array;
+  // Lookup active or retained SPK (active SPK has bounded CLOCK_SKEW_TOLERANCE_MS; retained SPKs use retainUntilMs)
+  let spkPriv: Uint8Array | undefined;
+  let spkPub: Uint8Array | undefined;
   if (header.spkId === bundleSecrets.spkId && nowMs <= bundleSecrets.expiresAtMs + CLOCK_SKEW_TOLERANCE_MS) {
     spkPriv = bundleSecrets.spkPriv;
     spkPub = bundleSecrets.spkPub;
-  } else if (
-    bundleSecrets.previousSpk &&
-    header.spkId === bundleSecrets.previousSpk.spkId &&
-    nowMs <= bundleSecrets.previousSpk.retainUntilMs
-  ) {
-    spkPriv = bundleSecrets.previousSpk.spkPriv;
-    spkPub = bundleSecrets.previousSpk.spkPub;
   } else {
+    const retiredSpks = bundleSecrets.retiredSpks ?? (bundleSecrets.previousSpk ? [bundleSecrets.previousSpk] : []);
+    for (const prev of retiredSpks) {
+      if (header.spkId === prev.spkId && nowMs <= prev.retainUntilMs) {
+        spkPriv = prev.spkPriv;
+        spkPub = prev.spkPub;
+        break;
+      }
+    }
+  }
+  if (!spkPriv || !spkPub) {
     throw new OrbitCryptoError("INVALID_PREKEY_ID", `Unknown or expired spkId ${String(header.spkId)}`);
   }
 
@@ -380,12 +427,14 @@ export function pqxdhRespond(options: RespondOptions): PQXDHRespondResult {
     pqSk = bundleSecrets.pqOts.get(header.pqKeyId)?.priv;
   } else if (header.pqKeyId === bundleSecrets.pqLrId) {
     pqSk = bundleSecrets.pqLrPriv;
-  } else if (
-    bundleSecrets.previousPqLr &&
-    header.pqKeyId === bundleSecrets.previousPqLr.pqLrId &&
-    nowMs <= bundleSecrets.previousPqLr.retainUntilMs
-  ) {
-    pqSk = bundleSecrets.previousPqLr.pqLrPriv;
+  } else {
+    const retiredPqLrs = bundleSecrets.retiredPqLrs ?? (bundleSecrets.previousPqLr ? [bundleSecrets.previousPqLr] : []);
+    for (const prev of retiredPqLrs) {
+      if (header.pqKeyId === prev.pqLrId && nowMs <= prev.retainUntilMs) {
+        pqSk = prev.pqLrPriv;
+        break;
+      }
+    }
   }
   if (!pqSk) {
     throw new OrbitCryptoError("MLKEM_FAILURE", `Missing ML-KEM secret key ${String(header.pqKeyId)}`);

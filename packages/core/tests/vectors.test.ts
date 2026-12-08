@@ -83,6 +83,13 @@ describe("@orbit/core Known-Answer Test Vectors (orbit_v1_vectors.json)", () => 
     const sk = core.derivePQXDHKey(dh1, dh2, dh3, dh4, kem.sharedSecret, tHash, core.SUITE_ID);
     expect(core.bytesToHex(sk)).toBe(vectors.pqxdh.sessionKeyHex);
     expect(core.bytesToHex(core.buildAssociatedData(alice0, bob0))).toBe(vectors.pqxdh.adHex);
+    const replayTag = core.computeInitialReplayTag(alice0.ikDhPub, ekA.pub, kem.cipherText, {
+      spkId: header.spkId,
+      hasOpk: header.hasOpk,
+      opkId: header.opkId,
+      pqKeyId: header.pqKeyId,
+    });
+    expect(core.bytesToHex(replayTag)).toBe(vectors.pqxdh.initReplayTagHex);
 
     const dhsA = core.x25519FromSeed(core.hexToBytes(vectors.ratchet.dhsASeedHex));
     const dhStep = core.x25519SharedSecret(dhsA.priv, spk.pub);

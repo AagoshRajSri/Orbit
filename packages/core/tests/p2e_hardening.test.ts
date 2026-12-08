@@ -5,13 +5,15 @@ import {
   MAX_BUNDLE_EXPIRY_MS,
   MAX_INIT_INNER_BUCKET,
   MAX_SEALED_OUTER_FRAME,
-  OrbitCryptoError,
   PartitionedReplayCache,
   PROTOCOL_VERSION,
   SPK_GRACE_RETENTION_MS,
   SPK_ROTATION_INTERVAL_MS,
-  commitRatchetTransition,
-  completeInitialHandshake,
+  commitRatchetTransitionAsync,
+  receiveEnvelope,
+  computeIdentityTupleHash,
+  type SessionEntry,
+  CLOCK_SKEW_TOLERANCE_MS,
   computeInitialReplayTag,
   decodeRatchetPacket,
   decodeRatchetState,
@@ -36,7 +38,6 @@ import {
   type PQXDHHeader,
   type PublicIdentityTuple,
   type PublicPrekeyBundle,
-  type RatchetState,
 } from "../src/index.js";
 
 function createTestIdentity(deviceId = 1): LongTermIdentity {
@@ -113,10 +114,11 @@ describe("P2e #1: Initial-message loss, duplication, and seen_init_cache -> sess
       ratchetBytes: enc1.packetBytes,
     });
 
-    const sessions = new Map<string, { readonly state: RatchetState; readonly identity: PublicIdentityTuple }>();
+    const sessions = new Map<string, SessionEntry>();
+    const aliceHash = computeIdentityTupleHash(toTuple(alice));
 
     // Deliver env0 -> creates session "sess-alice-1" and records initTag -> "sess-alice-1"
-    const res0 = completeInitialHandshake({
+    const res0 = receiveEnvelope({
       recipientIdentity: bob,
       bundleSecrets: bobBundle.secrets,
       envelope: env0,
@@ -126,40 +128,50 @@ describe("P2e #1: Initial-message loss, duplication, and seen_init_cache -> sess
       existingSessions: sessions,
       nowMs,
     });
+    expect(res0.kind).toBe("message");
+    if (res0.kind !== "message") throw new Error("expected message");
     expect(new TextDecoder().decode(res0.plaintext)).toBe("init-0");
     expect(res0.sessionId).toBe("sess-alice-1");
     expect(res0.continuedExistingSession).toBe(false);
-    const expectedTag = computeInitialReplayTag(alice.ikDhPub, init.header.ekAPub, init.header.ctKem);
-    expect(seenInitCache.getSessionId(init.header.spkId, expectedTag)).toBe("sess-alice-1");
-    sessions.set("sess-alice-1", { state: res0.state, identity: toTuple(alice) });
+    const expectedTag = computeInitialReplayTag(alice.ikDhPub, init.header.ekAPub, init.header.ctKem, {
+      spkId: init.header.spkId,
+      hasOpk: init.header.hasOpk,
+      opkId: init.header.opkId,
+      pqKeyId: init.header.pqKeyId,
+    });
+    expect(seenInitCache.getEntry(init.header.spkId, expectedTag)?.sessionId).toBe("sess-alice-1");
+    sessions.set(aliceHash, { sessionId: "sess-alice-1", state: res0.state, identity: toTuple(alice) });
 
     // Deliver env1 (same initTag, same authenticated identity, N=1) -> normal message on existing session
-    const res1 = completeInitialHandshake({
+    const res1 = receiveEnvelope({
       recipientIdentity: bob,
       bundleSecrets: bobBundle.secrets,
       envelope: env1,
       seenInitCache,
       contacts: bobContacts,
+      sessionId: "sess-alice-1",
       existingSessions: sessions,
       nowMs: nowMs + 1000,
     });
+    expect(res1.kind).toBe("message");
+    if (res1.kind !== "message") throw new Error("expected message");
     expect(new TextDecoder().decode(res1.plaintext)).toBe("init-1-repeated-header");
     expect(res1.sessionId).toBe("sess-alice-1");
     expect(res1.continuedExistingSession).toBe(true);
-    sessions.set("sess-alice-1", { state: res1.state, identity: toTuple(alice) });
+    sessions.set(aliceHash, { sessionId: "sess-alice-1", state: res1.state, identity: toTuple(alice) });
 
-    // Duplicate delivery after crash (env0 re-delivered with same N=0) -> STALE_OR_REPLAYED_COUNTER, NOT re-handshake
-    expect(() =>
-      completeInitialHandshake({
-        recipientIdentity: bob,
-        bundleSecrets: bobBundle.secrets,
-        envelope: env0,
-        seenInitCache,
-        contacts: bobContacts,
-        existingSessions: sessions,
-        nowMs: nowMs + 2000,
-      })
-    ).toThrowError(/STALE_OR_REPLAYED_COUNTER/);
+    // Duplicate delivery after crash (env0 re-delivered with same N=0) -> duplicate, NOT re-handshake
+    const dupRes = receiveEnvelope({
+      recipientIdentity: bob,
+      bundleSecrets: bobBundle.secrets,
+      envelope: env0,
+      seenInitCache,
+      contacts: bobContacts,
+      sessionId: "sess-alice-1",
+      existingSessions: sessions,
+      nowMs: nowMs + 2000,
+    });
+    expect(dupRes.kind).toBe("duplicate");
   });
 
   it("handles lost init envelope: non-init message fails clearly, and recovery via re-handshake succeeds", () => {
@@ -177,17 +189,18 @@ describe("P2e #1: Initial-message loss, duplication, and seen_init_cache -> sess
       ratchetBytes: enc1.packetBytes,
     });
 
-    // Clear failure when non-init arrives with no session
-    expect(() =>
-      completeInitialHandshake({
-        recipientIdentity: bob,
-        bundleSecrets: bobBundle.secrets,
-        envelope: nonInitEnv,
-        seenInitCache,
-        contacts: bobContacts,
-        nowMs,
-      })
-    ).toThrowError(/INVALID_PAYLOAD/);
+    // Clear response when non-init arrives with no session
+    const nonInitRes = receiveEnvelope({
+      recipientIdentity: bob,
+      bundleSecrets: bobBundle.secrets,
+      envelope: nonInitEnv,
+      seenInitCache,
+      contacts: bobContacts,
+      sessionId: "sess-noninit",
+      existingSessions: new Map(),
+      nowMs,
+    });
+    expect(nonInitRes.kind).toBe("needs_handshake");
 
     // Recovery: Alice sends a fresh handshake init envelope
     const init2 = pqxdhInitiate({ senderIdentity: alice, recipientBundle: bobBundle.publicBundle, nowMs: nowMs + 5000 });
@@ -199,15 +212,18 @@ describe("P2e #1: Initial-message loss, duplication, and seen_init_cache -> sess
       ratchetBytes: encRecovery.packetBytes,
     });
 
-    const recovered = completeInitialHandshake({
+    const recovered = receiveEnvelope({
       recipientIdentity: bob,
       bundleSecrets: bobBundle.secrets,
       envelope: envRecovery,
       seenInitCache,
       contacts: bobContacts,
       sessionId: "sess-recovered",
+      existingSessions: new Map(),
       nowMs: nowMs + 5000,
     });
+    expect(recovered.kind).toBe("message");
+    if (recovered.kind !== "message") throw new Error("expected message");
     expect(new TextDecoder().decode(recovered.plaintext)).toBe("recovery-init");
   });
 });
@@ -241,21 +257,17 @@ describe("P2e #2 & #5: Required contacts + UNVERIFIED_CLAIM quarantine before OP
       ratchetBytes: atkEnc.packetBytes,
     });
 
-    let thrown: unknown;
-    try {
-      completeInitialHandshake({
-        recipientIdentity: bob,
-        bundleSecrets: bobBundle.secrets,
-        envelope: atkEnv,
-        seenInitCache,
-        contacts: bobContacts,
-        nowMs,
-      });
-    } catch (err) {
-      thrown = err;
-    }
-    expect(thrown).toBeInstanceOf(OrbitCryptoError);
-    expect((thrown as OrbitCryptoError).code).toBe("UNVERIFIED_CLAIM");
+    const atkRes = receiveEnvelope({
+      recipientIdentity: bob,
+      bundleSecrets: bobBundle.secrets,
+      envelope: atkEnv,
+      seenInitCache,
+      contacts: bobContacts,
+      sessionId: "sess-atk",
+      existingSessions: new Map(),
+      nowMs,
+    });
+    expect(atkRes.kind).toBe("quarantined");
 
     // Neither OPKs nor PQ OTs nor replay cache were mutated
     expect(bobBundle.secrets.opks.size).toBe(initialOpkCount);
@@ -272,14 +284,18 @@ describe("P2e #2 & #5: Required contacts + UNVERIFIED_CLAIM quarantine before OP
       ratchetBytes: realEnc.packetBytes,
     });
 
-    const realRes = completeInitialHandshake({
+    const realRes = receiveEnvelope({
       recipientIdentity: bob,
       bundleSecrets: bobBundle.secrets,
       envelope: realEnv,
       seenInitCache,
       contacts: bobContacts,
+      sessionId: "sess-real",
+      existingSessions: new Map(),
       nowMs: nowMs + 1000,
     });
+    expect(realRes.kind).toBe("message");
+    if (realRes.kind !== "message") throw new Error("expected message");
     expect(realRes.peerVerificationStatus).toBe("pinned_verified");
     expect(new TextDecoder().decode(realRes.plaintext)).toBe("real-charlie");
   });
@@ -298,15 +314,18 @@ describe("P2e #2 & #5: Required contacts + UNVERIFIED_CLAIM quarantine before OP
       pqxdhHeader: init.header,
       ratchetBytes: enc0.packetBytes,
     });
-    const res0 = completeInitialHandshake({
+    const res0 = receiveEnvelope({
       recipientIdentity: bob,
       bundleSecrets: bobBundle.secrets,
       envelope: env0,
       seenInitCache,
       contacts: bobContacts,
       sessionId: "sess-1",
+      existingSessions: new Map(),
       nowMs,
     });
+    expect(res0.kind).toBe("message");
+    if (res0.kind !== "message") throw new Error("expected message");
     const resyncState = markSessionNeedsResync(res0.state);
     expect(resyncState.needsResync).toBe(true);
 
@@ -321,21 +340,22 @@ describe("P2e #2 & #5: Required contacts + UNVERIFIED_CLAIM quarantine before OP
       ratchetBytes: atkEnc.packetBytes,
     });
 
-    expect(() =>
-      completeInitialHandshake({
-        recipientIdentity: bob,
-        bundleSecrets: bobBundle.secrets,
-        envelope: atkEnv,
-        seenInitCache,
-        contacts: bobContacts,
-        nowMs: nowMs + 1000,
-      })
-    ).toThrowError(/UNVERIFIED_CLAIM/);
+    const forgedRes = receiveEnvelope({
+      recipientIdentity: bob,
+      bundleSecrets: bobBundle.secrets,
+      envelope: atkEnv,
+      seenInitCache,
+      contacts: bobContacts,
+      sessionId: "sess-forged",
+      existingSessions: new Map(),
+      nowMs: nowMs + 1000,
+    });
+    expect(forgedRes.kind).toBe("quarantined");
 
     // Existing session still has needsResync === true
     expect(resyncState.needsResync).toBe(true);
 
-    // Only a genuine authenticated completeInitialHandshake from Alice (using rotated bundle) clears needsResync on the new state
+    // Only a genuine authenticated receiveEnvelope from Alice (using rotated bundle) clears needsResync on the new state
     const bobBundle2 = rotatePrekeyBundle(bob, bobBundle.secrets, { nowMs: nowMs + 2000 });
     const init2 = pqxdhInitiate({ senderIdentity: alice, recipientBundle: bobBundle2.publicBundle, nowMs: nowMs + 2000 });
     const aliceRatchet2 = initSenderRatchet(init2.sessionKey, init2.ad, bobBundle2.publicBundle.spkPub);
@@ -345,15 +365,18 @@ describe("P2e #2 & #5: Required contacts + UNVERIFIED_CLAIM quarantine before OP
       pqxdhHeader: init2.header,
       ratchetBytes: enc2.packetBytes,
     });
-    const res2 = completeInitialHandshake({
+    const res2 = receiveEnvelope({
       recipientIdentity: bob,
       bundleSecrets: bobBundle2.secrets,
       envelope: env2,
       seenInitCache,
       contacts: bobContacts,
       sessionId: "sess-2",
+      existingSessions: new Map(),
       nowMs: nowMs + 2000,
     });
+    expect(res2.kind).toBe("message");
+    if (res2.kind !== "message") throw new Error("expected message");
     expect(res2.state.needsResync).toBe(false);
     expect(res2.peerVerificationStatus).toBe("pinned_verified");
   });
@@ -365,18 +388,18 @@ describe("P2e #3: Bundle 30-day validity, 7-day rotation, and 8-day offline EPK/
     const DAY = 24 * 60 * 60 * 1000;
     expect(SPK_ROTATION_INTERVAL_MS).toBe(7 * DAY);
     expect(SPK_GRACE_RETENTION_MS).toBe(7 * DAY);
-    expect(MAX_BUNDLE_EXPIRY_MS).toBe(30 * DAY);
+    expect(MAX_BUNDLE_EXPIRY_MS).toBe(14 * DAY);
 
     const { alice, bob, bobContacts } = setupPair(t0);
-    // Generate bundle with 30-day validity
+    // Generate bundle with 14-day validity
     const b0 = generatePrekeyBundle(bob, { nowMs: t0, ttlMs: MAX_BUNDLE_EXPIRY_MS });
-    expect(verifyPrekeyBundle(b0.publicBundle, t0 + 29 * DAY).bundleSeq).toBe(b0.publicBundle.bundleSeq);
+    expect(verifyPrekeyBundle(b0.publicBundle, t0 + 13 * DAY).bundleSeq).toBe(b0.publicBundle.bundleSeq);
 
     // Alice fetches b0 at t0, then Bob rotates at day 7 ("rotate then drain" at startup)
     const tRotate = t0 + 7 * DAY;
     const b1 = rotatePrekeyBundle(bob, b0.secrets, { nowMs: tRotate, ttlMs: MAX_BUNDLE_EXPIRY_MS });
 
-    // Alice sends using b0 at day 8 (1 day after rotation, within 7-day grace window of b0's SPK and EPK)
+    // Alice sends using b0 at day 8 (1 day after rotation, within b0's 14-day expiry window)
     const tSend = t0 + 8 * DAY;
     const init = pqxdhInitiate({ senderIdentity: alice, recipientBundle: b0.publicBundle, nowMs: tSend });
     const aliceRatchet = initSenderRatchet(init.sessionKey, init.ad, b0.publicBundle.spkPub);
@@ -387,20 +410,24 @@ describe("P2e #3: Bundle 30-day validity, 7-day rotation, and 8-day offline EPK/
       ratchetBytes: enc.packetBytes,
     });
 
-    // Bob comes online at day 8 and opens with rotated bundle secrets (grace retention covers tRotate + 7 days)
+    // Bob comes online at day 8 and opens with rotated bundle secrets (retired key kept until b0.expiresAtMs + skew)
     const seenInitCache = new PartitionedReplayCache();
-    const res = completeInitialHandshake({
+    const res = receiveEnvelope({
       recipientIdentity: bob,
       bundleSecrets: b1.secrets,
       envelope: env,
       seenInitCache,
       contacts: bobContacts,
+      sessionId: "sess-offline-8",
+      existingSessions: new Map(),
       nowMs: tSend,
     });
+    expect(res.kind).toBe("message");
+    if (res.kind !== "message") throw new Error("expected message");
     expect(new TextDecoder().decode(res.plaintext)).toBe("offline-8-days");
 
-    // After grace window expires (day 15 > tRotate + 7 days), old EPK/SPK are rejected
-    const tExpired = tRotate + SPK_GRACE_RETENTION_MS + 1000;
+    // After b0's expiresAtMs + CLOCK_SKEW_TOLERANCE_MS (day 15), old EPK/SPK are rejected
+    const tExpired = t0 + MAX_BUNDLE_EXPIRY_MS + CLOCK_SKEW_TOLERANCE_MS + 1000;
     expect(() =>
       openSealedEnvelope({
         recipientIdentity: bob,
@@ -426,26 +453,20 @@ describe("P2e #3: Bundle 30-day validity, 7-day rotation, and 8-day offline EPK/
   });
 });
 
-describe("P2e #4: commitRatchetTransition sync enforcement", () => {
-  it("rejects Promise-returning callbacks at compile time (@ts-expect-error) and before invoking async functions", () => {
+describe("P2e #4: commitRatchetTransitionAsync preserves old state on async failure", () => {
+  it("preserves old state and zeroizes newState when async persistence fails", async () => {
     const { alice, bobBundle, nowMs } = setupPair();
     const init = pqxdhInitiate({ senderIdentity: alice, recipientBundle: bobBundle.publicBundle, nowMs });
     const s0 = initSenderRatchet(init.sessionKey, init.ad, bobBundle.publicBundle.spkPub);
     const s1 = ratchetEncrypt(s0, new TextEncoder().encode("msg")).state;
 
-    let invoked = false;
-    // Compile-time check: Promise-returning callback MUST NOT compile
-    expect(() =>
-      // @ts-expect-error async callback is forbidden on synchronous commitRatchetTransition
-      commitRatchetTransition(s0, s1, async () => {
-        invoked = true;
+    await expect(
+      commitRatchetTransitionAsync(s0, s1, async () => {
         await Promise.resolve();
+        throw new Error("ASYNC_FAIL");
       })
-    ).toThrowError(/async callbacks/);
+    ).rejects.toThrowError(/ASYNC_FAIL/);
 
-    // Rejected BEFORE invoking async function
-    expect(invoked).toBe(false);
-    // s0 must remain intact (not zeroized) when commitRatchetTransition rejects, while s1 is zeroized
     expect(s0.RK.some((b) => b !== 0)).toBe(true);
     expect(s1.RK.every((b) => b === 0)).toBe(true);
   });
@@ -475,14 +496,18 @@ describe("P2e #6: First-message size (short handshake message + follow-up conten
       pqxdhHeader: init.header,
       ratchetBytes: shortInitEnc.packetBytes,
     });
-    const bobRes = completeInitialHandshake({
+    const bobRes = receiveEnvelope({
       recipientIdentity: bob,
       bundleSecrets: bobBundle.secrets,
       envelope: initEnv,
       seenInitCache,
       contacts: bobContacts,
+      sessionId: "sess-short-init",
+      existingSessions: new Map(),
       nowMs,
     });
+    expect(bobRes.kind).toBe("message");
+    if (bobRes.kind !== "message") throw new Error("expected message");
     expect(new TextDecoder().decode(bobRes.plaintext)).toBe("hi");
 
     const largeContent = new Uint8Array(4096).fill(0x41);
@@ -530,12 +555,14 @@ describe("P2e #7: Tightened decodeSealedEnvelope cap and duplicate skipped-key r
     // Build custom serialized state with skipCount = 2 and duplicate (DHsPub, 0) entries
     const w = new BinaryWriter();
     const entrySize = 32 + 4 + 32 + 8; // 76 bytes
-    const prefixEnd = baseBytes.length - 4 - entrySize;
-    const entryBytes = baseBytes.subarray(baseBytes.length - entrySize);
+    const retiredTrailerLen = 4; // u32 retiredRemoteDhPubs count
+    const prefixEnd = baseBytes.length - 4 - entrySize - retiredTrailerLen;
+    const entryBytes = baseBytes.subarray(baseBytes.length - entrySize - retiredTrailerLen, baseBytes.length - retiredTrailerLen);
     w.writeFixed(baseBytes.subarray(0, prefixEnd))
       .writeU32(2)
       .writeFixed(entryBytes)
-      .writeFixed(entryBytes);
+      .writeFixed(entryBytes)
+      .writeU32(0);
 
     expect(() => decodeRatchetState(w.toBytes())).toThrowError(/INVALID_STATE/);
   });

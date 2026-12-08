@@ -8,7 +8,6 @@ import {
   MAX_BUNDLE_EXPIRY_MS,
   MLKEM768_PK_BYTES,
   PROTOCOL_VERSION,
-  SPK_GRACE_RETENTION_MS,
   SPK_ROTATION_INTERVAL_MS,
   SUITE_ID,
   UTF8_ENCODER,
@@ -64,6 +63,27 @@ export interface PublicPrekeyBundle {
   readonly pqOt?: PublicOneTimeKem | undefined;
 }
 
+export interface RetiredSpk {
+  readonly spkId: number;
+  readonly spkPriv: Uint8Array;
+  readonly spkPub: Uint8Array;
+  readonly retainUntilMs: number;
+}
+
+export interface RetiredEpk {
+  readonly epkId: number;
+  readonly epkPriv: Uint8Array;
+  readonly epkPub: Uint8Array;
+  readonly retainUntilMs: number;
+}
+
+export interface RetiredPqLr {
+  readonly pqLrId: number;
+  readonly pqLrPriv: Uint8Array;
+  readonly pqLrPub: Uint8Array;
+  readonly retainUntilMs: number;
+}
+
 export interface BundleSecrets {
   readonly bundleSeq: number;
   readonly spkId: number;
@@ -76,9 +96,12 @@ export interface BundleSecrets {
   readonly pqLrPriv: Uint8Array;
   readonly pqLrPub: Uint8Array;
   readonly expiresAtMs: number;
-  readonly previousSpk?: { readonly spkId: number; readonly spkPriv: Uint8Array; readonly spkPub: Uint8Array; readonly retainUntilMs: number } | undefined;
-  readonly previousEpk?: { readonly epkId: number; readonly epkPriv: Uint8Array; readonly epkPub: Uint8Array; readonly retainUntilMs: number } | undefined;
-  readonly previousPqLr?: { readonly pqLrId: number; readonly pqLrPriv: Uint8Array; readonly pqLrPub: Uint8Array; readonly retainUntilMs: number } | undefined;
+  readonly retiredSpks?: readonly RetiredSpk[] | undefined;
+  readonly retiredEpks?: readonly RetiredEpk[] | undefined;
+  readonly retiredPqLrs?: readonly RetiredPqLr[] | undefined;
+  readonly previousSpk?: RetiredSpk | undefined;
+  readonly previousEpk?: RetiredEpk | undefined;
+  readonly previousPqLr?: RetiredPqLr | undefined;
   readonly opks: Map<number, X25519KeyPair>;
   readonly pqOts: Map<number, MlKemKeyPair>;
 }
@@ -318,21 +341,61 @@ export function rotatePrekeyBundle(
     bundleSeq: options.bundleSeq ?? currentSecrets.bundleSeq + 1,
   });
 
-  // Zeroize any grandparent secrets that exceeded retention
-  if (currentSecrets.previousSpk && nowMs > currentSecrets.previousSpk.retainUntilMs) {
-    zeroize(currentSecrets.previousSpk.spkPriv);
-  }
-  if (currentSecrets.previousEpk && nowMs > currentSecrets.previousEpk.retainUntilMs) {
-    zeroize(currentSecrets.previousEpk.epkPriv);
-  }
-  if (currentSecrets.previousPqLr && nowMs > currentSecrets.previousPqLr.retainUntilMs) {
-    zeroize(currentSecrets.previousPqLr.pqLrPriv);
+  // Retain prior retired generations until each key's own retainUntilMs (expiresAtMs + CLOCK_SKEW_TOLERANCE_MS),
+  // zeroizing any expired keys. Supports >= 2 concurrent retired generations across 7d rotations of 14d bundles.
+  const priorSpks = currentSecrets.retiredSpks ?? (currentSecrets.previousSpk ? [currentSecrets.previousSpk] : []);
+  const keptSpks: RetiredSpk[] = [];
+  for (const prev of priorSpks) {
+    if (nowMs <= prev.retainUntilMs) {
+      keptSpks.push(prev);
+    } else {
+      zeroize(prev.spkPriv);
+    }
   }
 
-  const retainUntilMs = nowMs + SPK_GRACE_RETENTION_MS;
-  const keepCurrentAsPrevious = nowMs <= currentSecrets.expiresAtMs + SPK_GRACE_RETENTION_MS;
+  const priorEpks = currentSecrets.retiredEpks ?? (currentSecrets.previousEpk ? [currentSecrets.previousEpk] : []);
+  const keptEpks: RetiredEpk[] = [];
+  for (const prev of priorEpks) {
+    if (nowMs <= prev.retainUntilMs) {
+      keptEpks.push(prev);
+    } else {
+      zeroize(prev.epkPriv);
+    }
+  }
 
-  if (!keepCurrentAsPrevious) {
+  const priorPqLrs = currentSecrets.retiredPqLrs ?? (currentSecrets.previousPqLr ? [currentSecrets.previousPqLr] : []);
+  const keptPqLrs: RetiredPqLr[] = [];
+  for (const prev of priorPqLrs) {
+    if (nowMs <= prev.retainUntilMs) {
+      keptPqLrs.push(prev);
+    } else {
+      zeroize(prev.pqLrPriv);
+    }
+  }
+
+  const currentRetainUntilMs = currentSecrets.expiresAtMs + CLOCK_SKEW_TOLERANCE_MS;
+  const keepCurrentAsPrevious = nowMs <= currentRetainUntilMs;
+
+  if (keepCurrentAsPrevious) {
+    keptSpks.unshift({
+      spkId: currentSecrets.spkId,
+      spkPriv: currentSecrets.spkPriv,
+      spkPub: currentSecrets.spkPub,
+      retainUntilMs: currentRetainUntilMs,
+    });
+    keptEpks.unshift({
+      epkId: currentSecrets.epkId,
+      epkPriv: currentSecrets.epkPriv,
+      epkPub: currentSecrets.epkPub,
+      retainUntilMs: currentRetainUntilMs,
+    });
+    keptPqLrs.unshift({
+      pqLrId: currentSecrets.pqLrId,
+      pqLrPriv: currentSecrets.pqLrPriv,
+      pqLrPub: currentSecrets.pqLrPub,
+      retainUntilMs: currentRetainUntilMs,
+    });
+  } else {
     zeroize(currentSecrets.spkPriv, currentSecrets.epkPriv, currentSecrets.pqLrPriv);
   }
 
@@ -362,15 +425,12 @@ export function rotatePrekeyBundle(
     },
     secrets: {
       ...next.secrets,
-      previousSpk: keepCurrentAsPrevious
-        ? { spkId: currentSecrets.spkId, spkPriv: currentSecrets.spkPriv, spkPub: currentSecrets.spkPub, retainUntilMs }
-        : undefined,
-      previousEpk: keepCurrentAsPrevious
-        ? { epkId: currentSecrets.epkId, epkPriv: currentSecrets.epkPriv, epkPub: currentSecrets.epkPub, retainUntilMs }
-        : undefined,
-      previousPqLr: keepCurrentAsPrevious
-        ? { pqLrId: currentSecrets.pqLrId, pqLrPriv: currentSecrets.pqLrPriv, pqLrPub: currentSecrets.pqLrPub, retainUntilMs }
-        : undefined,
+      retiredSpks: keptSpks,
+      retiredEpks: keptEpks,
+      retiredPqLrs: keptPqLrs,
+      previousSpk: keptSpks[0],
+      previousEpk: keptEpks[0],
+      previousPqLr: keptPqLrs[0],
       opks: currentSecrets.opks,
       pqOts: currentSecrets.pqOts,
     },

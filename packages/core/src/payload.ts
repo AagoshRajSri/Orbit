@@ -1,20 +1,136 @@
 import {
+  CLOCK_SKEW_TOLERANCE_MS,
+  ED25519_KEY_BYTES,
+  ED25519_SIG_BYTES,
   ENVELOPE_ID_BYTES,
+  INBOX_ID_BYTES,
   MAX_INIT_INNER_BUCKET,
   MAX_PLAINTEXT_FRAME,
   PADDING_BUCKETS,
   UTF8_DECODER,
   UTF8_ENCODER,
+  X25519_KEY_BYTES,
 } from "./constants.js";
-import { BinaryReader, BinaryWriter } from "./codec.js";
+import { BinaryReader, BinaryWriter, assertExactLength, bytesToHex } from "./codec.js";
 import { OrbitCryptoError } from "./errors.js";
+import { type LongTermIdentity } from "./identity.js";
+import { ed25519Sign, ed25519Verify } from "./primitives.js";
+import { type BundleSecrets } from "./bundles.js";
+
+const EPK_UPDATE_PREFIX = UTF8_ENCODER.encode("Orbit-EpkUpdate-v1");
+
+export interface SignedEpkUpdate {
+  readonly inboxId: Uint8Array;
+  readonly epkId: number;
+  readonly epkPub: Uint8Array;
+  readonly expiresAtMs: number;
+  readonly recordSeq: number;
+  readonly sig: Uint8Array;
+}
 
 export type InnerPayload =
   | { readonly type: "TEXT"; readonly sentTsMs: number; readonly text: string }
-  | { readonly type: "DELIVERY_RECEIPT"; readonly sentTsMs: number; readonly targetEnvelopeId: Uint8Array };
+  | { readonly type: "DELIVERY_RECEIPT"; readonly sentTsMs: number; readonly targetEnvelopeId: Uint8Array }
+  | { readonly type: "EPK_UPDATE"; readonly sentTsMs: number; readonly record: SignedEpkUpdate };
 
 const TYPE_TEXT = 0x01;
 const TYPE_DELIVERY_RECEIPT = 0x02;
+const TYPE_EPK_UPDATE = 0x03;
+
+function encodeEpkUpdateSignBytes(record: Omit<SignedEpkUpdate, "sig">): Uint8Array {
+  return new BinaryWriter()
+    .writeFixed(EPK_UPDATE_PREFIX)
+    .writeFixed(record.inboxId, INBOX_ID_BYTES, "epkUpdate.inboxId")
+    .writeU32(record.epkId)
+    .writeFixed(record.epkPub, X25519_KEY_BYTES, "epkUpdate.epkPub")
+    .writeU64(record.expiresAtMs)
+    .writeU64(record.recordSeq)
+    .toBytes();
+}
+
+export function createSignedEpkUpdate(
+  identity: LongTermIdentity,
+  bundleSecrets: Pick<BundleSecrets, "epkId" | "epkPub" | "expiresAtMs">,
+  recordSeq: number,
+  nowMs: number = Date.now()
+): SignedEpkUpdate {
+  if (!Number.isFinite(nowMs) || nowMs < 0) {
+    throw new OrbitCryptoError("INVALID_PAYLOAD", "EPK_UPDATE nowMs must be a non-negative finite timestamp");
+  }
+  if (!Number.isInteger(recordSeq) || recordSeq < 1) {
+    throw new OrbitCryptoError("INVALID_PAYLOAD", "EPK_UPDATE recordSeq must be >= 1");
+  }
+  const unsigned = {
+    inboxId: identity.inboxId.slice(),
+    epkId: bundleSecrets.epkId,
+    epkPub: bundleSecrets.epkPub.slice(),
+    expiresAtMs: bundleSecrets.expiresAtMs,
+    recordSeq,
+  };
+  const sig = ed25519Sign(encodeEpkUpdateSignBytes(unsigned), identity.ikSigPriv);
+  return { ...unsigned, sig };
+}
+
+export function verifyEpkUpdateRecord(
+  record: SignedEpkUpdate,
+  pinnedIkSigPub: Uint8Array,
+  nowMs: number = Date.now()
+): boolean {
+  assertExactLength(pinnedIkSigPub, ED25519_KEY_BYTES, "pinnedIkSigPub");
+  if (
+    record.inboxId.length !== INBOX_ID_BYTES ||
+    record.epkPub.length !== X25519_KEY_BYTES ||
+    record.sig.length !== ED25519_SIG_BYTES ||
+    !Number.isInteger(record.recordSeq) ||
+    record.recordSeq < 1
+  ) {
+    return false;
+  }
+  if (!ed25519Verify(record.sig, encodeEpkUpdateSignBytes(record), pinnedIkSigPub)) {
+    return false;
+  }
+  return nowMs <= record.expiresAtMs + CLOCK_SKEW_TOLERANCE_MS;
+}
+
+export function applyEpkUpdate(
+  store: Map<string, SignedEpkUpdate>,
+  record: SignedEpkUpdate,
+  pinnedIkSigPub: Uint8Array,
+  nowMs: number = Date.now()
+): SignedEpkUpdate {
+  if (!ed25519Verify(record.sig, encodeEpkUpdateSignBytes(record), pinnedIkSigPub)) {
+    throw new OrbitCryptoError("INVALID_SIGNATURE", "EPK_UPDATE signature invalid");
+  }
+  if (nowMs > record.expiresAtMs + CLOCK_SKEW_TOLERANCE_MS) {
+    throw new OrbitCryptoError("BUNDLE_EXPIRED", "EPK_UPDATE record expired");
+  }
+  const key = bytesToHex(record.inboxId);
+  const existing = store.get(key);
+  if (existing && record.recordSeq <= existing.recordSeq) {
+    throw new OrbitCryptoError(
+      "INVALID_PAYLOAD",
+      `EPK_UPDATE recordSeq (${String(record.recordSeq)}) <= current (${String(existing.recordSeq)})`
+    );
+  }
+  store.set(key, record);
+  return record;
+}
+
+export function encodeEpkUpdatePayload(
+  record: SignedEpkUpdate,
+  sentTsMs: number = Date.now()
+): Uint8Array {
+  return new BinaryWriter()
+    .writeU8(TYPE_EPK_UPDATE)
+    .writeU64(sentTsMs)
+    .writeFixed(record.inboxId, INBOX_ID_BYTES, "epkUpdate.inboxId")
+    .writeU32(record.epkId)
+    .writeFixed(record.epkPub, X25519_KEY_BYTES, "epkUpdate.epkPub")
+    .writeU64(record.expiresAtMs)
+    .writeU64(record.recordSeq)
+    .writeFixed(record.sig, ED25519_SIG_BYTES, "epkUpdate.sig")
+    .toBytes();
+}
 
 export function encodeTextPayload(text: string, sentTsMs: number = Date.now()): Uint8Array {
   const utf8 = UTF8_ENCODER.encode(text);
@@ -55,6 +171,21 @@ export function decodeInnerPayload(bytes: Uint8Array): InnerPayload {
     const targetEnvelopeId = r.readFixed(ENVELOPE_ID_BYTES);
     r.assertEnd();
     return { type: "DELIVERY_RECEIPT", sentTsMs, targetEnvelopeId };
+  }
+
+  if (payloadType === TYPE_EPK_UPDATE) {
+    const inboxId = r.readFixed(INBOX_ID_BYTES);
+    const epkId = r.readU32();
+    const epkPub = r.readFixed(X25519_KEY_BYTES);
+    const expiresAtMs = r.readU64Number();
+    const recordSeq = r.readU64Number();
+    const sig = r.readFixed(ED25519_SIG_BYTES);
+    r.assertEnd();
+    return {
+      type: "EPK_UPDATE",
+      sentTsMs,
+      record: { inboxId, epkId, epkPub, expiresAtMs, recordSeq, sig },
+    };
   }
 
   throw new OrbitCryptoError("INVALID_PAYLOAD", `Unknown inner payload type ${String(payloadType)}`);

@@ -24,7 +24,7 @@ export const MLKEM768_SS_BYTES = 32;
 
 export const SPK_ROTATION_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
 export const SPK_GRACE_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
-export const MAX_BUNDLE_EXPIRY_MS = 30 * 24 * 60 * 60 * 1000;
+export const MAX_BUNDLE_EXPIRY_MS = 14 * 24 * 60 * 60 * 1000;
 export const CLOCK_SKEW_TOLERANCE_MS = 5 * 60 * 1000;
 
 export const DEFAULT_OPK_POOL_SIZE = 64;
@@ -34,6 +34,7 @@ export const DEFAULT_PQ_OT_POOL_SIZE = 16;
 export const MAX_SKIP_PER_CALL = 100;
 export const MAX_SKIPPED_GLOBAL = 1000;
 export const SKIPPED_KEY_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+export const MAX_RETIRED_DH_PUBS = 64;
 
 export const MAX_INIT_TAGS_PER_SPK = 25_000;
 export const SAFETY_NUMBER_ROUNDS = 5200;

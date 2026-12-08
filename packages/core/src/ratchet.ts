@@ -1,5 +1,7 @@
 import {
   AEAD_TAG_BYTES,
+  CLOCK_SKEW_TOLERANCE_MS,
+  MAX_RETIRED_DH_PUBS,
   MAX_SKIPPED_GLOBAL,
   MAX_SKIP_PER_CALL,
   PROTOCOL_VERSION,
@@ -70,6 +72,7 @@ export interface RatchetState {
   readonly Nr: number;
   readonly PN: number;
   readonly skippedKeys: Map<string, SkippedKeyEntry>;
+  readonly retiredRemoteDhPubs?: readonly string[] | undefined;
   readonly needsResync?: boolean | undefined;
 }
 
@@ -114,6 +117,7 @@ function cloneState(state: RatchetState): {
   Nr: number;
   PN: number;
   skippedKeys: Map<string, SkippedKeyEntry>;
+  retiredRemoteDhPubs: string[];
   needsResync: boolean | undefined;
 } {
   const skippedCopy = new Map<string, SkippedKeyEntry>();
@@ -132,6 +136,7 @@ function cloneState(state: RatchetState): {
     Nr: state.Nr,
     PN: state.PN,
     skippedKeys: skippedCopy,
+    retiredRemoteDhPubs: state.retiredRemoteDhPubs ? [...state.retiredRemoteDhPubs] : [],
     needsResync: state.needsResync,
   };
 }
@@ -277,48 +282,6 @@ export function zeroizeRatchetState(state: RatchetState): void {
 }
 
 /**
- * Synchronous transactional state lifecycle (persist -> zeroizeOld):
- * 1. Rejects `AsyncFunction` callbacks before invoking them (zeroizing `newState` and leaving `oldState` intact).
- * 2. Persists `newState` synchronously first.
- * 3. If persistence fails/crashes or returns a Promise-like (e.g. non-async function returning `Promise.resolve`),
- *    zeroizes `newState` (note: a non-async callback returning a Promise may still hold a reference) and leaves `oldState` intact.
- * 4. Zeroizes `oldState` ONLY after synchronous persistence succeeds.
- * Use `commitRatchetTransitionAsync` for async persistence.
- */
-export function commitRatchetTransition<T>(
-  oldState: RatchetState,
-  newState: RatchetState,
-  persistFn: (next: RatchetState) => T extends PromiseLike<unknown> ? never : T
-): T {
-  if (typeof persistFn !== "function" || persistFn.constructor.name === "AsyncFunction") {
-    zeroizeRatchetState(newState);
-    throw new OrbitCryptoError(
-      "INVALID_STATE",
-      "commitRatchetTransition is synchronous; use commitRatchetTransitionAsync for async callbacks"
-    );
-  }
-  let result: T;
-  try {
-    result = persistFn(newState);
-    if (
-      result !== null &&
-      (typeof result === "object" || typeof result === "function") &&
-      typeof (result as unknown as { then?: unknown }).then === "function"
-    ) {
-      throw new OrbitCryptoError(
-        "INVALID_STATE",
-        "commitRatchetTransition is synchronous; use commitRatchetTransitionAsync for Promises"
-      );
-    }
-  } catch (err) {
-    zeroizeRatchetState(newState);
-    throw err;
-  }
-  zeroizeRatchetState(oldState);
-  return result;
-}
-
-/**
  * Async transactional state lifecycle (await persist -> zeroizeOld):
  * 1. Await persistence of `newState` first.
  * 2. If persistence rejects/crashes, zeroize `newState` and leave `oldState` intact.
@@ -374,6 +337,13 @@ export function ratchetDecrypt(
   // 2. DH ratchet turn if sender's DH public key changed (or first inbound message when DHr === null)
   const isNewDh = working.DHr === null || !constantTimeEqual(packet.header.dhPub, working.DHr);
   if (isNewDh) {
+    const incomingDhHex = bytesToHex(packet.header.dhPub);
+    if (working.retiredRemoteDhPubs.includes(incomingDhHex)) {
+      throw new OrbitCryptoError(
+        "STALE_OR_REPLAYED_COUNTER",
+        "Packet references a retired remote DH public key"
+      );
+    }
     if (working.DHr === null || working.CKr === null) {
       // First message ever received: there is NO previous receiving chain
       if (packet.header.pn !== 0) {
@@ -396,7 +366,16 @@ export function ratchetDecrypt(
       }
     }
 
-    // Perform DH ratchet step
+    // Perform DH ratchet step (retire prior DHr before overwriting)
+    if (working.DHr !== null) {
+      const oldDhHex = bytesToHex(working.DHr);
+      if (!working.retiredRemoteDhPubs.includes(oldDhHex)) {
+        working.retiredRemoteDhPubs.push(oldDhHex);
+        while (working.retiredRemoteDhPubs.length > MAX_RETIRED_DH_PUBS) {
+          working.retiredRemoteDhPubs.shift();
+        }
+      }
+    }
     working.PN = working.Ns;
     working.Ns = 0;
     working.Nr = 0;
@@ -531,89 +510,157 @@ export function encodeRatchetState(state: RatchetState): Uint8Array {
       .writeU64(entry.createdAtMs);
   }
 
+  const retired = state.retiredRemoteDhPubs ?? [];
+  w.writeU32(retired.length);
+  for (const dhHex of retired) {
+    w.writeFixed(hexToBytes(dhHex), X25519_KEY_BYTES, "retired.dhPub");
+  }
+
   return w.toBytes();
 }
 
-export function decodeRatchetState(bytes: Uint8Array): RatchetState {
-  const r = new BinaryReader(bytes);
-  const magic = r.readFixed(4);
-  if (!constantTimeEqual(magic, STATE_MAGIC)) {
-    throw new OrbitCryptoError("INVALID_STATE", "Invalid ratchet state magic");
+export function assertRatchetInvariants(state: RatchetState, nowMs: number = Date.now()): void {
+  if (state.protocolVersion !== PROTOCOL_VERSION) {
+    throw new OrbitCryptoError("UNSUPPORTED_VERSION", `Unsupported state version ${String(state.protocolVersion)}`);
   }
-  const protocolVersion = r.readU8();
-  if (protocolVersion !== PROTOCOL_VERSION) {
-    throw new OrbitCryptoError("UNSUPPORTED_VERSION", `Unsupported state version ${String(protocolVersion)}`);
+  if (state.suiteId !== SUITE_ID) {
+    throw new OrbitCryptoError("UNSUPPORTED_SUITE", `Unsupported state suite ${String(state.suiteId)}`);
   }
-  const suiteId = r.readU16();
-  if (suiteId !== SUITE_ID) {
-    throw new OrbitCryptoError("UNSUPPORTED_SUITE", `Unsupported state suite ${String(suiteId)}`);
+  if (
+    !Number.isInteger(state.Ns) ||
+    state.Ns < 0 ||
+    !Number.isInteger(state.Nr) ||
+    state.Nr < 0 ||
+    !Number.isInteger(state.PN) ||
+    state.PN < 0
+  ) {
+    throw new OrbitCryptoError("INVALID_STATE", "Ratchet counters must be non-negative integers");
   }
-  const ad = r.readVarU16(512);
-  const DHsPriv = r.readFixed(X25519_KEY_BYTES);
-  const DHsPub = r.readFixed(X25519_KEY_BYTES);
-  const RK = r.readFixed(SYMMETRIC_KEY_BYTES);
-  const Ns = r.readU32();
-  const Nr = r.readU32();
-  const PN = r.readU32();
-
-  const hasDHr = r.readU8();
-  if (hasDHr !== 0 && hasDHr !== 1) throw new OrbitCryptoError("INVALID_STATE", "Bad DHr flag");
-  const DHr = hasDHr === 1 ? r.readFixed(X25519_KEY_BYTES) : null;
-
-  const hasCKs = r.readU8();
-  if (hasCKs !== 0 && hasCKs !== 1) throw new OrbitCryptoError("INVALID_STATE", "Bad CKs flag");
-  const CKs = hasCKs === 1 ? r.readFixed(SYMMETRIC_KEY_BYTES) : null;
-
-  const hasCKr = r.readU8();
-  if (hasCKr !== 0 && hasCKr !== 1) throw new OrbitCryptoError("INVALID_STATE", "Bad CKr flag");
-  const CKr = hasCKr === 1 ? r.readFixed(SYMMETRIC_KEY_BYTES) : null;
-
-  const needsResyncByte = r.readU8();
-  if (needsResyncByte !== 0 && needsResyncByte !== 1) {
-    throw new OrbitCryptoError("INVALID_STATE", "Bad needsResync flag");
+  if (state.DHr === null && (state.CKr !== null || state.Nr !== 0 || state.PN !== 0)) {
+    throw new OrbitCryptoError("INVALID_STATE", "Invalid ratchet state: CKr/Nr/PN present without DHr");
   }
-  const needsResync = needsResyncByte === 1;
-
-  if (!constantTimeEqual(x25519PublicFromPrivate(DHsPriv), DHsPub)) {
+  if (!constantTimeEqual(x25519PublicFromPrivate(state.DHsPriv), state.DHsPub)) {
     throw new OrbitCryptoError("INVALID_STATE", "DHsPub does not match derived DHsPriv public key");
   }
-
-  const skipCount = r.readU32();
-  if (skipCount > MAX_SKIPPED_GLOBAL) {
-    throw new OrbitCryptoError("INVALID_STATE", "Serialized skipped key count exceeds cap");
+  if (state.skippedKeys.size > MAX_SKIPPED_GLOBAL) {
+    throw new OrbitCryptoError("INVALID_STATE", "Skipped key count exceeds MAX_SKIPPED_GLOBAL");
   }
-  const skippedKeys = new Map<string, SkippedKeyEntry>();
-  // Stryker disable next-line UpdateOperator,ConditionalExpression: infinite loop mutant
-  for (let i = 0; i < skipCount; i++) {
-    const dhPub = r.readFixed(X25519_KEY_BYTES);
-    const n = r.readU32();
-    const mk = r.readFixed(SYMMETRIC_KEY_BYTES);
-    const createdAtMs = r.readU64Number();
-    const skipKey = makeSkipKey(dhPub, n);
-    if (skippedKeys.has(skipKey)) {
-      zeroize(mk);
-      throw new OrbitCryptoError("INVALID_STATE", "Duplicate skipped key entry");
+  const maxAllowedTs = nowMs + CLOCK_SKEW_TOLERANCE_MS;
+  for (const entry of state.skippedKeys.values()) {
+    if (!Number.isFinite(entry.createdAtMs) || entry.createdAtMs < 0 || entry.createdAtMs > maxAllowedTs) {
+      throw new OrbitCryptoError("INVALID_STATE", "Skipped key timestamp out of valid clock bounds");
     }
-    skippedKeys.set(skipKey, { mk, createdAtMs });
   }
+}
 
-  r.assertEnd();
+export function decodeRatchetState(
+  bytes: Uint8Array,
+  options: { readonly nowMs?: number | undefined } = {}
+): RatchetState {
+  let DHsPriv: Uint8Array | null = null;
+  let RK: Uint8Array | null = null;
+  let CKs: Uint8Array | null = null;
+  let CKr: Uint8Array | null = null;
+  const skippedKeys = new Map<string, SkippedKeyEntry>();
 
-  return {
-    protocolVersion,
-    suiteId,
-    ad,
-    DHsPriv,
-    DHsPub,
-    DHr,
-    RK,
-    CKs,
-    CKr,
-    Ns,
-    Nr,
-    PN,
-    skippedKeys,
-    needsResync,
-  };
+  try {
+    const r = new BinaryReader(bytes);
+    const magic = r.readFixed(4);
+    if (!constantTimeEqual(magic, STATE_MAGIC)) {
+      throw new OrbitCryptoError("INVALID_STATE", "Invalid ratchet state magic");
+    }
+    const protocolVersion = r.readU8();
+    if (protocolVersion !== PROTOCOL_VERSION) {
+      throw new OrbitCryptoError("UNSUPPORTED_VERSION", `Unsupported state version ${String(protocolVersion)}`);
+    }
+    const suiteId = r.readU16();
+    if (suiteId !== SUITE_ID) {
+      throw new OrbitCryptoError("UNSUPPORTED_SUITE", `Unsupported state suite ${String(suiteId)}`);
+    }
+    const ad = r.readVarU16(512);
+    DHsPriv = r.readFixed(X25519_KEY_BYTES);
+    const DHsPub = r.readFixed(X25519_KEY_BYTES);
+    RK = r.readFixed(SYMMETRIC_KEY_BYTES);
+    const Ns = r.readU32();
+    const Nr = r.readU32();
+    const PN = r.readU32();
+
+    const hasDHr = r.readU8();
+    if (hasDHr !== 0 && hasDHr !== 1) throw new OrbitCryptoError("INVALID_STATE", "Bad DHr flag");
+    const DHr = hasDHr === 1 ? r.readFixed(X25519_KEY_BYTES) : null;
+
+    const hasCKs = r.readU8();
+    if (hasCKs !== 0 && hasCKs !== 1) throw new OrbitCryptoError("INVALID_STATE", "Bad CKs flag");
+    CKs = hasCKs === 1 ? r.readFixed(SYMMETRIC_KEY_BYTES) : null;
+
+    const hasCKr = r.readU8();
+    if (hasCKr !== 0 && hasCKr !== 1) throw new OrbitCryptoError("INVALID_STATE", "Bad CKr flag");
+    CKr = hasCKr === 1 ? r.readFixed(SYMMETRIC_KEY_BYTES) : null;
+
+    const needsResyncByte = r.readU8();
+    if (needsResyncByte !== 0 && needsResyncByte !== 1) {
+      throw new OrbitCryptoError("INVALID_STATE", "Bad needsResync flag");
+    }
+    const needsResync = needsResyncByte === 1;
+
+    const skipCount = r.readU32();
+    if (skipCount > MAX_SKIPPED_GLOBAL) {
+      throw new OrbitCryptoError("INVALID_STATE", "Serialized skipped key count exceeds cap");
+    }
+    // Stryker disable next-line UpdateOperator,ConditionalExpression: infinite loop mutant
+    for (let i = 0; i < skipCount; i++) {
+      const dhPub = r.readFixed(X25519_KEY_BYTES);
+      const n = r.readU32();
+      const mk = r.readFixed(SYMMETRIC_KEY_BYTES);
+      const createdAtMs = r.readU64Number();
+      const skipKey = makeSkipKey(dhPub, n);
+      if (skippedKeys.has(skipKey)) {
+        zeroize(mk);
+        throw new OrbitCryptoError("INVALID_STATE", "Duplicate skipped key entry");
+      }
+      skippedKeys.set(skipKey, { mk, createdAtMs });
+    }
+
+    const retiredRemoteDhPubs: string[] = [];
+    if (r.remaining > 0) {
+      const retiredCount = r.readU32();
+      if (retiredCount > MAX_RETIRED_DH_PUBS) {
+        throw new OrbitCryptoError("INVALID_STATE", "Serialized retired DH count exceeds cap");
+      }
+      // Stryker disable next-line UpdateOperator,ConditionalExpression: infinite loop mutant
+      for (let i = 0; i < retiredCount; i++) {
+        retiredRemoteDhPubs.push(bytesToHex(r.readFixed(X25519_KEY_BYTES)));
+      }
+    }
+
+    r.assertEnd();
+
+    const state: RatchetState = {
+      protocolVersion,
+      suiteId,
+      ad,
+      DHsPriv,
+      DHsPub,
+      DHr,
+      RK,
+      CKs,
+      CKr,
+      Ns,
+      Nr,
+      PN,
+      skippedKeys,
+      retiredRemoteDhPubs,
+      needsResync,
+    };
+    assertRatchetInvariants(state, options.nowMs ?? Date.now());
+    return state;
+  } catch (err) {
+    zeroize(DHsPriv, RK, CKs, CKr);
+    for (const entry of skippedKeys.values()) {
+      zeroize(entry.mk);
+    }
+    skippedKeys.clear();
+    throw err;
+  }
 }
 
