@@ -20,28 +20,25 @@ describe("M1 Mutation Killers (identity, bundles, pqxdh, ratchet, sealedSender)"
     expect(
       core.verifyRecoveryWords(
         phrase,
-        idxs.map((i) => ({ index: i, word: ` ${(words.at(i) ?? "").toUpperCase()} ` }))
+        idxs.map((i) => ({ index: i, word: ` ${(words.at(i) ?? "").toUpperCase()} ` })), idxs
       )
     ).toBe(true);
     const w0 = words.at(0) ?? "";
     const w1 = words.at(1) ?? "";
     const w2 = words.at(2) ?? "";
-    expect(core.verifyRecoveryWords(phrase, [{ index: 0, word: w0 }])).toBe(false);
-    expect(core.verifyRecoveryWords(phrase, [
-      { index: -1, word: w0 },
+    expect(core.verifyRecoveryWords(phrase, [{ index: 0, word: w0 }], [0])).toBe(false);
+    expect(core.verifyRecoveryWords(phrase, [      { index: -1, word: w0 },
       { index: 1, word: w1 },
       { index: 2, word: w2 },
-    ])).toBe(false);
-    expect(core.verifyRecoveryWords(phrase, [
-      { index: 24, word: w0 },
+    ], [0, 1, 2])).toBe(false);
+    expect(core.verifyRecoveryWords(phrase, [      { index: 24, word: w0 },
       { index: 1, word: w1 },
       { index: 2, word: w2 },
-    ])).toBe(false);
-    expect(core.verifyRecoveryWords(phrase, [
-      { index: 0, word: "wrongword" },
+    ], [0, 1, 2])).toBe(false);
+    expect(core.verifyRecoveryWords(phrase, [      { index: 0, word: "wrongword" },
       { index: 1, word: w1 },
       { index: 2, word: w2 },
-    ])).toBe(false);
+    ], [0, 1, 2])).toBe(false);
 
     expect(core.verifyIdentityBinding(
       core.deriveLongTermIdentity(seed),

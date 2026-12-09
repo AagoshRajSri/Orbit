@@ -14,6 +14,7 @@ function toTuple(identity: core.LongTermIdentity): core.PublicIdentityTuple {
 }
 
 describe("M4 Mutation Killers (ratchet.ts & sealedSender.ts >= 90%)", () => {
+  // Spec rule: ORBIT_PROTOCOL.md §5 & ADR 0011 — decodeRatchetState invariants, 64-entry retiredRemoteDhPubs cap, and CLOCK_SKEW
   it("ratchet.ts: assertRatchetInvariants branches, retiredRemoteDhPubs roundtrip & 64-cap eviction, CLOCK_SKEW boundary", () => {
     const t0 = 1_700_000_000_000;
     const alice = id(1);
@@ -102,6 +103,7 @@ describe("M4 Mutation Killers (ratchet.ts & sealedSender.ts >= 90%)", () => {
     expect(sB.retiredRemoteDhPubs.length).toBe(core.MAX_RETIRED_DH_PUBS);
   }, 15_000);
 
+  // Spec rule: ORBIT_PROTOCOL.md §4.2 & §6 — receiveEnvelope discriminated outcomes (SESSION_BREAK, duplicate, undecryptable, wrappers)
   it("sealedSender.ts: receiveEnvelope branches (SESSION_BREAK, duplicate, non-init on existing, wrappers) & prepareOutbound/buffers", () => {
     const t0 = 1_700_000_000_000;
     const alice = id(1);
@@ -122,6 +124,7 @@ describe("M4 Mutation Killers (ratchet.ts & sealedSender.ts >= 90%)", () => {
       latestEpkUpdate: epkRec,
       plaintext: core.UTF8_ENCODER.encode("tofu-0"),
       awaitingFirstReply: true,
+      handshakeStartedAtMs: t0,
       nowMs: t0,
     });
     expect(() =>
@@ -279,6 +282,7 @@ describe("M4 Mutation Killers (ratchet.ts & sealedSender.ts >= 90%)", () => {
         sessionState: out1.nextState,
         plaintext: core.UTF8_ENCODER.encode("missing-hdr"),
         awaitingFirstReply: true,
+        handshakeStartedAtMs: t0,
         nowMs: t0,
       })
     ).toThrow(/INVALID_PAYLOAD/);
@@ -301,6 +305,7 @@ describe("M4 Mutation Killers (ratchet.ts & sealedSender.ts >= 90%)", () => {
     expect(qs.size).toBe(2);
   });
 
+  // Spec rule: ORBIT_PROTOCOL.md §4.2–§4.3 — partitioned replay cache quotas, bounded non-init/quarantine buffers, prepareOutbound guards
   it("pqxdh.ts & sealedSender.ts: replay cache quotas/getSessionId, PendingNonInitBuffer byte/TTL bounds, QuarantineStore sweep, prepareOutbound & glare", () => {
     const t0 = 1_700_000_000_000;
     const alice = id(1);
@@ -387,6 +392,7 @@ describe("M4 Mutation Killers (ratchet.ts & sealedSender.ts >= 90%)", () => {
           pqxdhHeader: outInitExact.pqxdhHeader,
           plaintext: new Uint8Array(511), // > 512 B padded -> 1024 B bucket
           awaitingFirstReply: true,
+          handshakeStartedAtMs: t0,
           initCountSent: 0,
           nowMs: t0,
         })
@@ -402,6 +408,7 @@ describe("M4 Mutation Killers (ratchet.ts & sealedSender.ts >= 90%)", () => {
         pqxdhHeader: outInitExact.pqxdhHeader,
         plaintext: new Uint8Array(700),
         awaitingFirstReply: true,
+        handshakeStartedAtMs: t0,
         initCountSent: 4,
         maxInitMessages: 4,
         nowMs: t0,
@@ -418,6 +425,7 @@ describe("M4 Mutation Killers (ratchet.ts & sealedSender.ts >= 90%)", () => {
           latestEpkUpdate: epkBob,
           plaintext: new Uint8Array(10),
           awaitingFirstReply: true,
+          handshakeStartedAtMs: t0,
           nowMs: epkBob.expiresAtMs + core.CLOCK_SKEW_TOLERANCE_MS + 1,
         })
       ).toThrow(/BUNDLE_EXPIRED/);
@@ -429,6 +437,7 @@ describe("M4 Mutation Killers (ratchet.ts & sealedSender.ts >= 90%)", () => {
           expectedInboxId: eve.inboxId,
           plaintext: new Uint8Array(10),
           awaitingFirstReply: true,
+          handshakeStartedAtMs: t0,
           nowMs: t0,
         })
       ).toThrow(/KEY_CHANGED/);
@@ -442,6 +451,7 @@ describe("M4 Mutation Killers (ratchet.ts & sealedSender.ts >= 90%)", () => {
           latestEpkUpdate: epkEve,
           plaintext: new Uint8Array(10),
           awaitingFirstReply: true,
+          handshakeStartedAtMs: t0,
           nowMs: t0,
         })
       ).toThrow(/BUNDLE_EXPIRED|INVALID_SIGNATURE/);
@@ -453,6 +463,7 @@ describe("M4 Mutation Killers (ratchet.ts & sealedSender.ts >= 90%)", () => {
       expectedInboxId: bob.inboxId,
       plaintext: core.UTF8_ENCODER.encode("base"),
       awaitingFirstReply: true,
+      handshakeStartedAtMs: t0,
       nowMs: t0,
     });
 
@@ -495,6 +506,7 @@ describe("M4 Mutation Killers (ratchet.ts & sealedSender.ts >= 90%)", () => {
       tofu: true,
       plaintext: core.UTF8_ENCODER.encode("spoof"),
       awaitingFirstReply: true,
+      handshakeStartedAtMs: t0,
       nowMs: t0,
     });
     const qRes = core.receiveEnvelope({
@@ -519,6 +531,7 @@ describe("M4 Mutation Killers (ratchet.ts & sealedSender.ts >= 90%)", () => {
       expectedInboxId: bob.inboxId,
       plaintext: core.UTF8_ENCODER.encode("a-init"),
       awaitingFirstReply: true,
+      handshakeStartedAtMs: t0,
       nowMs: t0,
     });
     const bOut = core.prepareOutbound({
@@ -528,6 +541,7 @@ describe("M4 Mutation Killers (ratchet.ts & sealedSender.ts >= 90%)", () => {
       expectedInboxId: alice.inboxId,
       plaintext: core.UTF8_ENCODER.encode("b-init"),
       awaitingFirstReply: true,
+      handshakeStartedAtMs: t0,
       nowMs: t0,
     });
     const gA = core.receiveEnvelope({
@@ -610,6 +624,7 @@ describe("M4 Mutation Killers (ratchet.ts & sealedSender.ts >= 90%)", () => {
         expectedInboxId: new Uint8Array(15),
         plaintext: new Uint8Array(10),
         awaitingFirstReply: true,
+        handshakeStartedAtMs: t0,
         nowMs: t0,
       })
     ).toThrow(/KEY_CHANGED/);
@@ -624,6 +639,7 @@ describe("M4 Mutation Killers (ratchet.ts & sealedSender.ts >= 90%)", () => {
         expectedInboxId: bob.inboxId,
         plaintext: new Uint8Array(10),
         awaitingFirstReply: true,
+        handshakeStartedAtMs: t0,
         nowMs: t0,
       })
     ).toThrow(/KEY_CHANGED/);
@@ -638,6 +654,7 @@ describe("M4 Mutation Killers (ratchet.ts & sealedSender.ts >= 90%)", () => {
         expectedInboxId: bob.inboxId,
         plaintext: new Uint8Array(10),
         awaitingFirstReply: true,
+        handshakeStartedAtMs: t0,
         nowMs: t0,
       })
     ).toThrow(/KEY_CHANGED/);
@@ -650,6 +667,7 @@ describe("M4 Mutation Killers (ratchet.ts & sealedSender.ts >= 90%)", () => {
         expectedInboxId: bob.inboxId,
         plaintext: new Uint8Array(10),
         awaitingFirstReply: true,
+        handshakeStartedAtMs: t0,
         nowMs: t0,
       })
     ).toThrow(/KEY_CHANGED/);
@@ -676,6 +694,7 @@ describe("M4 Mutation Killers (ratchet.ts & sealedSender.ts >= 90%)", () => {
         expectedInboxId: new Uint8Array(10),
         plaintext: new Uint8Array(10),
         awaitingFirstReply: true,
+        handshakeStartedAtMs: t0,
         nowMs: t0,
       })
     ).toThrow(/KEY_CHANGED/);
@@ -692,6 +711,7 @@ describe("M4 Mutation Killers (ratchet.ts & sealedSender.ts >= 90%)", () => {
         latestEpkUpdate: forgedInboxEpk,
         plaintext: new Uint8Array(10),
         awaitingFirstReply: true,
+        handshakeStartedAtMs: t0,
         nowMs: t0,
       })
     ).toThrow(/KEY_CHANGED/);
@@ -705,6 +725,7 @@ describe("M4 Mutation Killers (ratchet.ts & sealedSender.ts >= 90%)", () => {
       expectedInboxId: carol.inboxId,
       plaintext: new Uint8Array(10),
       awaitingFirstReply: true,
+      handshakeStartedAtMs: t0,
       nowMs: t0,
     });
     expect(() =>
@@ -743,6 +764,7 @@ describe("M4 Mutation Killers (ratchet.ts & sealedSender.ts >= 90%)", () => {
       pqxdhHeader: outInit.pqxdhHeader,
       plaintext: new Uint8Array(10),
       awaitingFirstReply: true,
+      handshakeStartedAtMs: t0,
       nowMs: t0,
     });
     expect(noStartTime.pqxdhHeader).toBeDefined();
@@ -756,11 +778,13 @@ describe("M4 Mutation Killers (ratchet.ts & sealedSender.ts >= 90%)", () => {
         sessionState: outInit.nextState,
         plaintext: new Uint8Array(10),
         awaitingFirstReply: true,
+        handshakeStartedAtMs: t0,
         nowMs: t0,
       })
     ).toThrow(/INVALID_PAYLOAD/);
   });
 
+  // Spec rule: ORBIT_PROTOCOL.md §4.2 — PendingNonInitBuffer global/per-identity caps & QuarantineStore UI rate-limit sweep
   it("sealedSender.ts: PendingNonInitBuffer & QuarantineStore eviction, sweep, and rate-limit boundaries", () => {
     const t0 = 1_700_000_000_000;
     const alice = id(1);
@@ -773,6 +797,7 @@ describe("M4 Mutation Killers (ratchet.ts & sealedSender.ts >= 90%)", () => {
       expectedInboxId: bob.inboxId,
       plaintext: new Uint8Array(10),
       awaitingFirstReply: true,
+      handshakeStartedAtMs: t0,
       nowMs: t0,
     });
     const envByteLen = out.envelope.sealedCiphertext.length + 96;
@@ -827,6 +852,7 @@ describe("M4 Mutation Killers (ratchet.ts & sealedSender.ts >= 90%)", () => {
     expect(q.record("in3", "s2", t0 + 2500).notifyUi).toBe(true);
   });
 
+  // Spec rule: ORBIT_PROTOCOL.md §4.2–§4.3 — symmetric glare tie-breaking, non-SESSION_BREAK rethrow, and initTag identityHash pinning
   it("sealedSender.ts: receiveEnvelope glare both sides, non-SESSION_BREAK rethrow, and initTag identityHash mismatch", () => {
     const t0 = 1_700_000_000_000;
     const alice = id(1);
@@ -841,6 +867,7 @@ describe("M4 Mutation Killers (ratchet.ts & sealedSender.ts >= 90%)", () => {
       expectedInboxId: bob.inboxId,
       plaintext: new TextEncoder().encode("alice-init"),
       awaitingFirstReply: true,
+      handshakeStartedAtMs: t0,
       nowMs: t0,
     });
     const bobOut = core.prepareOutbound({
@@ -850,6 +877,7 @@ describe("M4 Mutation Killers (ratchet.ts & sealedSender.ts >= 90%)", () => {
       expectedInboxId: alice.inboxId,
       plaintext: new TextEncoder().encode("bob-init"),
       awaitingFirstReply: true,
+      handshakeStartedAtMs: t0,
       nowMs: t0,
     });
 
@@ -986,6 +1014,7 @@ describe("M4 Mutation Killers (ratchet.ts & sealedSender.ts >= 90%)", () => {
     ).toThrow(/KEY_CHANGED/);
   });
 
+  // Spec rule: ORBIT_PROTOCOL.md §4.2 & §5.1 — prepareOutbound existing-session identity/inbox/EPK_UPDATE pinning, runtime arg checks, OPK/PQ zeroization
   it("sealedSender.ts: prepareOutbound with existing sessionState guards, deviceId=2 EPK_UPDATE, runtime arg checks, and OPK/PQ zeroization", () => {
     const t0 = 1_000_000;
     const alice = id(1);
@@ -1002,6 +1031,7 @@ describe("M4 Mutation Killers (ratchet.ts & sealedSender.ts >= 90%)", () => {
       latestEpkUpdate: bobEpk,
       plaintext: new Uint8Array(10),
       awaitingFirstReply: true,
+      handshakeStartedAtMs: t0,
       nowMs: t0,
     });
 
@@ -1044,6 +1074,7 @@ describe("M4 Mutation Killers (ratchet.ts & sealedSender.ts >= 90%)", () => {
         minBundleSeq: bobGen.publicBundle.bundleSeq + 1,
         plaintext: new Uint8Array(10),
         awaitingFirstReply: true,
+        handshakeStartedAtMs: t0,
         nowMs: t0,
       })
     ).toThrow(/INVALID_PAYLOAD/);
@@ -1062,6 +1093,7 @@ describe("M4 Mutation Killers (ratchet.ts & sealedSender.ts >= 90%)", () => {
       allowOtkFallback: true,
       plaintext: new Uint8Array(10),
       awaitingFirstReply: true,
+      handshakeStartedAtMs: t0,
       nowMs: t0,
     });
     expect(fallbackRes.pqxdhHeader?.hasOpk).toBe(false);
@@ -1089,6 +1121,7 @@ describe("M4 Mutation Killers (ratchet.ts & sealedSender.ts >= 90%)", () => {
         sessionState: out0.nextState,
         plaintext: new Uint8Array(10),
         awaitingFirstReply: true,
+        handshakeStartedAtMs: t0,
         nowMs: t0,
       })
     ).toThrow(/pqxdhHeader is required/);
@@ -1102,6 +1135,7 @@ describe("M4 Mutation Killers (ratchet.ts & sealedSender.ts >= 90%)", () => {
         expectedInboxId: bob2.inboxId,
         plaintext: new Uint8Array(600),
         awaitingFirstReply: true,
+        handshakeStartedAtMs: t0,
         nowMs: t0,
       })
     ).toThrow(/INVALID_PAYLOAD/);
@@ -1205,6 +1239,7 @@ describe("M4 Mutation Killers (ratchet.ts & sealedSender.ts >= 90%)", () => {
     }
   });
 
+  // Spec rule: ORBIT_PROTOCOL.md §3.1, §4.1 & ADR 0010 — nextMonotonicSeq bounds, deterministic key ID offsets, verifyPrekeyBundle & glare boundaries
   it("bundles.ts & pqxdh.ts: nextMonotonicSeq bounds, exact baseId offsets, verifyPrekeyBundle boundaries, and pqxdhRespond/glare boundaries", () => {
     const alice = id(1);
     const bob = id(1);

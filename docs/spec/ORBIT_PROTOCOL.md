@@ -167,7 +167,9 @@ Every Ed25519 signature in Orbit v1 uses a distinct ASCII domain-separation pref
 If Alice and Bob simultaneously send `is_init = true` handshakes to each other before either completes:
 - Compare canonical `IK_sig_pub` bytes lexicographically (`lexCompare(IK_A_sig_pub, IK_B_sig_pub)`).
 - **The peer with the lexicographically smaller `IK_sig_pub` is the canonical initiator.**
-- **Dual-Session Retirement Rule:** Both peers **receive** on both the canonical session and the losing concurrent session (so in-flight messages sent on the losing session before convergence still decrypt), **send** outbound messages exclusively on the canonical session, and retire + zeroize the losing session after `GLARE_RETIRE_TIMEOUT_MS = 60,000 ms` or `GLARE_RETIRE_MAX_MESSAGES = 32` received on the losing session (`createGlareSessionPair`, `receiveOnGlarePair`, `pruneGlarePair`).
+- **Dual-Session Retirement & Ownership Rule (rc3):**
+  - Both peers **receive** on both the canonical session and the losing concurrent session (`receiveOnGlarePair`), **send** outbound messages exclusively on `pair.canonicalState`, and retire the losing session after `GLARE_RETIRE_TIMEOUT_MS = 60,000 ms` or `GLARE_RETIRE_MAX_MESSAGES = 32` received on the losing session (`createGlareSessionPair`, `pruneGlarePair`).
+  - **Persistence & Zeroization Ownership:** When `receiveEnvelope` returns `{ glarePair }`, the SDK caller **MUST** persist both `glarePair.canonicalState` and `glarePair.losingState` atomically in the session store (via `commitRatchetTransitionAsync`) **before** zeroizing any replaced/superseded state. `pruneGlarePair` is pure and returns `{ pair, retiredStates }`: the SDK caller **MUST** persist the pruned `pair` (with `losingState: null`) first, and **only after** persistence commits, call `zeroizeRatchetState(state)` on every entry in `retiredStates`. If the client crashes between persisting `pair` and zeroizing `retiredStates`, re-loading the persisted `pair` sees `losingState: null` and never re-uses the retired state.
 
 ---
 

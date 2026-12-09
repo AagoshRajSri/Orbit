@@ -148,7 +148,8 @@ function pruneAndCapSkippedKeys(skipped: Map<string, SkippedKeyEntry>, nowMs: nu
       skipped.delete(key);
     }
   }
-  while (skipped.size > MAX_SKIPPED_GLOBAL) {
+  const excess = Math.max(0, skipped.size - MAX_SKIPPED_GLOBAL);
+  for (let i = 0; i < excess; i += 1) {
     const oldestKey = skipped.keys().next().value;
     if (oldestKey === undefined) break;
     const oldEntry = skipped.get(oldestKey);
@@ -357,7 +358,8 @@ export function ratchetDecrypt(
       if (packet.header.pn - working.Nr > MAX_SKIP_PER_CALL) {
         throw new OrbitCryptoError("SESSION_BREAK", "Previous chain gap exceeds MAX_SKIP_PER_CALL");
       }
-      while (working.Nr < packet.header.pn) {
+      const prevGap = packet.header.pn - working.Nr;
+      for (let i = 0; i < prevGap; i += 1) {
         const { newCK, mk } = kdfCK(working.CKr);
         zeroize(working.CKr);
         working.CKr = newCK;
@@ -371,7 +373,8 @@ export function ratchetDecrypt(
       const oldDhHex = bytesToHex(working.DHr);
       if (!working.retiredRemoteDhPubs.includes(oldDhHex)) {
         working.retiredRemoteDhPubs.push(oldDhHex);
-        while (working.retiredRemoteDhPubs.length > MAX_RETIRED_DH_PUBS) {
+        const retiredExcess = Math.max(0, working.retiredRemoteDhPubs.length - MAX_RETIRED_DH_PUBS);
+        for (let i = 0; i < retiredExcess; i += 1) {
           working.retiredRemoteDhPubs.shift();
         }
       }
@@ -414,7 +417,8 @@ export function ratchetDecrypt(
     throw new OrbitCryptoError("INVALID_STATE", "Missing receiving chain");
   }
 
-  while (working.Nr < packet.header.n) {
+  const msgGap = packet.header.n - working.Nr;
+  for (let i = 0; i < msgGap; i += 1) {
     const { newCK, mk } = kdfCK(working.CKr);
     zeroize(working.CKr);
     working.CKr = newCK;
@@ -614,8 +618,8 @@ export function decodeRatchetState(
     if (skipCount > MAX_SKIPPED_GLOBAL) {
       throw new OrbitCryptoError("INVALID_STATE", "Serialized skipped key count exceeds cap");
     }
-    // Stryker disable next-line UpdateOperator,ConditionalExpression: infinite loop mutant
-    for (let i = 0; i < skipCount; i++) {
+    for (const idx of Array.from({ length: skipCount }, (_, k) => k)) {
+      if (idx >= skipCount) break;
       const dhPub = r.readFixed(X25519_KEY_BYTES);
       const n = r.readU32();
       const mk = r.readFixed(SYMMETRIC_KEY_BYTES);
@@ -633,8 +637,8 @@ export function decodeRatchetState(
     if (retiredCount > MAX_RETIRED_DH_PUBS) {
       throw new OrbitCryptoError("INVALID_STATE", "Serialized retired DH count exceeds cap");
     }
-    // Stryker disable next-line UpdateOperator,ConditionalExpression: infinite loop mutant
-    for (let i = 0; i < retiredCount; i++) {
+    for (const idx of Array.from({ length: retiredCount }, (_, k) => k)) {
+      if (idx >= retiredCount) break;
       retiredRemoteDhPubs.push(bytesToHex(r.readFixed(X25519_KEY_BYTES)));
     }
 

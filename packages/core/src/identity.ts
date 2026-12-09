@@ -99,12 +99,11 @@ export function mnemonicToMasterSeed(phrase: string): Uint8Array {
 /** Pick 3 distinct random 0-based word indices [0..23] using modulo-bias-free rejection sampling. */
 export function pickRecoveryVerificationIndices(count = 3): readonly number[] {
   const indices = new Set<number>();
-  // Stryker disable next-line UpdateOperator,ConditionalExpression: infinite loop mutant
-  for (let attempts = 0; attempts < 512 && indices.size < count; attempts++) {
+  for (const idx of Array.from({ length: 512 }, (_, k) => k)) {
+    if (idx >= 512 || indices.size >= count) break;
     const rnd = randomBytes(1)[0] ?? 255;
     if (rnd >= 240) continue; // 240 = 24 * 10; reject 240..255 to eliminate modulo bias
-    const idx = rnd % 24;
-    indices.add(idx);
+    indices.add(rnd % 24);
   }
   if (indices.size < count) {
     throw new OrbitCryptoError("INVALID_STATE", "Rejection sampling exceeded attempt budget");
@@ -116,7 +115,7 @@ export function pickRecoveryVerificationIndices(count = 3): readonly number[] {
 export function verifyRecoveryWords(
   phrase: string,
   checks: ReadonlyArray<{ readonly index: number; readonly word: string }>,
-  expectedIndices?: readonly number[]
+  expectedIndices: readonly number[]
 ): boolean {
   if (!validateRecoveryPhrase(phrase) || checks.length < 3) return false;
   const words = phrase.trim().toLowerCase().replace(/\s+/g, " ").split(" ");
@@ -130,11 +129,9 @@ export function verifyRecoveryWords(
       return false;
     }
   }
-  if (expectedIndices !== undefined) {
-    if (seenIndices.size !== expectedIndices.length) return false;
-    for (const idx of expectedIndices) {
-      if (!seenIndices.has(idx)) return false;
-    }
+  if (seenIndices.size !== expectedIndices.length) return false;
+  for (const idx of expectedIndices) {
+    if (!seenIndices.has(idx)) return false;
   }
   return true;
 }

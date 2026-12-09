@@ -302,17 +302,17 @@ describe("P2d Hardening Suite (Tests First)", () => {
     const indices = core.pickRecoveryVerificationIndices(3);
     const [i0 = 0, i1 = 1, i2 = 2] = indices;
     expect(i0 < i1 && i1 < i2).toBe(true);
-    expect(core.verifyRecoveryWords(messyPhrase, indices.map((i) => ({ index: i, word: words.at(i) ?? "" })))).toBe(true);
+    expect(core.verifyRecoveryWords(messyPhrase, indices.map((i) => ({ index: i, word: words.at(i) ?? "" })), indices)).toBe(true);
     const w0 = words[0] ?? "";
     const w1 = words[1] ?? "";
     const w2 = words[2] ?? "";
     const w23 = words[23] ?? "";
-    expect(core.verifyRecoveryWords(phrase, [{ index: 0, word: w0 }, { index: 1, word: w1 }])).toBe(false);
-    expect(core.verifyRecoveryWords(phrase, [{ index: 0, word: w0 }, { index: 1, word: w1 }, { index: 2, word: "notaword" }])).toBe(false);
-    expect(core.verifyRecoveryWords(phrase, [{ index: -1, word: w0 }, { index: 1, word: w1 }, { index: 2, word: w2 }])).toBe(false);
-    expect(core.verifyRecoveryWords(phrase, [{ index: 24, word: w0 }, { index: 1, word: w1 }, { index: 2, word: w2 }])).toBe(false);
-    expect(core.verifyRecoveryWords(phrase, [{ index: 1.5, word: w0 }, { index: 1, word: w1 }, { index: 2, word: w2 }])).toBe(false);
-    expect(core.verifyRecoveryWords(phrase, [{ index: 0, word: w0 }, { index: 1, word: w1 }, { index: 23, word: w23 }])).toBe(true);
+    expect(core.verifyRecoveryWords(phrase, [{ index: 0, word: w0 }, { index: 1, word: w1 }], [0, 1])).toBe(false);
+    expect(core.verifyRecoveryWords(phrase, [{ index: 0, word: w0 }, { index: 1, word: w1 }, { index: 2, word: "notaword" }], [0, 1, 2])).toBe(false);
+    expect(core.verifyRecoveryWords(phrase, [{ index: -1, word: w0 }, { index: 1, word: w1 }, { index: 2, word: w2 }], [0, 1, 2])).toBe(false);
+    expect(core.verifyRecoveryWords(phrase, [{ index: 24, word: w0 }, { index: 1, word: w1 }, { index: 2, word: w2 }], [0, 1, 2])).toBe(false);
+    expect(core.verifyRecoveryWords(phrase, [{ index: 1.5, word: w0 }, { index: 1, word: w1 }, { index: 2, word: w2 }], [0, 1, 2])).toBe(false);
+    expect(core.verifyRecoveryWords(phrase, [{ index: 0, word: w0 }, { index: 1, word: w1 }, { index: 23, word: w23 }], [0, 1, 23])).toBe(true);
     expect(() => core.pickRecoveryVerificationIndices(25)).toThrow();
 
     const a = core.randomBytes(32);

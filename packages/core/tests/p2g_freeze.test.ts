@@ -235,6 +235,7 @@ describe("Core v1 Freeze Review Round (Items 1–8)", () => {
       latestEpkUpdate: epkRec,
       plaintext: core.UTF8_ENCODER.encode("hello-bob"),
       awaitingFirstReply: true,
+      handshakeStartedAtMs: t0,
       nowMs: t0,
     });
     expect(out1.envelope.epkId).toBe(epkRec.epkId);
@@ -251,6 +252,7 @@ describe("Core v1 Freeze Review Round (Items 1–8)", () => {
         latestEpkUpdate: epkRec,
         plaintext: new Uint8Array(core.MAX_INIT_INNER_BUCKET + 100),
         awaitingFirstReply: true,
+        handshakeStartedAtMs: t0,
         nowMs: t0,
       })
     ).toThrow(/INVALID_PAYLOAD/);
@@ -284,6 +286,7 @@ describe("Core v1 Freeze Review Round (Items 1–8)", () => {
       latestEpkUpdate: epkRec,
       plaintext: core.UTF8_ENCODER.encode("init-lost"),
       awaitingFirstReply: true,
+      handshakeStartedAtMs: t0,
       nowMs: t0,
     });
     const charlieFollowup = core.prepareOutbound({

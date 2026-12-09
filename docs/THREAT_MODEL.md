@@ -94,3 +94,19 @@ The following threats are **outside the security guarantees of Orbit v1**:
 - **Recipient Controls:** Local block/mute (client-side, invisible to server); voluntary user-initiated **Report** forwarding of decrypted evidence + context to Trust & Safety; operator inbox block-list by hashed `inbox_id` (no content/IP audit log).
 - **Burn-after-read Trade-off:** `burn: true` media blobs are designed strictly for 1:1 in v1 (multi-recipient burn creates race/fairness leaks and is deferred).
 
+---
+
+## 7. Cryptographic Lifecycle & Clock-Skew Tradeoffs (Core v1 rc3)
+
+### 7.1 ~18-Day Retired Prekey Retention (Forward-Secrecy Tradeoff)
+- **Window:** Active and retired bundle private keys (`SPK`, `EPK_env`, and last-resort `PQ_PK_lr`) are retained until `expires_at_ms + CLOCK_SKEW_TOLERANCE_MS (5 min) + QUEUE_TTL_MS (72h) + MAX_OUTBOX_RETRY_WINDOW_MS (24h)` — approximately **18 days + 5 minutes** from key generation (`14d` validity + `4d` delivery/retry grace) across at least two prior generations (`ORBIT_PROTOCOL.md` §3.1).
+- **Forward-Secrecy Tradeoff:** Extending retention beyond the 7-day rotation interval prevents false decryption failures for offline recipients whose senders fetched a bundle shortly before expiry and whose envelopes sat in the 72h relay queue plus a 24h sender outbox retry window. However, **until a retired `SPK`/`EPK_env`/`PQ_PK_lr` key expires out of this ~18-day retention window**, a device compromise that extracts Tier-1 private key storage can still decapsulate/open any *in-flight* initial `is_init = true` handshakes or sealed envelopes encrypted to that retained key (normal follow-up Double Ratchet messages remain protected by per-message chain-key deletion and DH ratchet steps).
+- **One-Time Prekeys (`OPK` / `PQ_PK_ot`):** Unlike last-resort keys, consumed one-time prekey private keys are zeroized and deleted **immediately** upon initial handshake AEAD verification (`receiveEnvelope`).
+
+### 7.2 Sequence-Plausibility Failure Mode (Device Clock > 1 Day Ahead)
+- **Rule:** Both `verifyPrekeyBundle` and `verifyEpkUpdateRecord` / `applyEpkUpdate` reject `bundleSeq` / `recordSeq > nowMs + MAX_SEQ_FUTURE_MS` (`24h`) with `INVALID_PAYLOAD` (`ORBIT_PROTOCOL.md` §3.1 & §5.1) so a compromised directory or misconfigured peer cannot permanently pin an unreachable future sequence (`2^53 - 1`).
+- **Failure Mode:** If a user's device clock is set **more than 1 day ahead** of real time (e.g. manual clock change or broken RTC) when publishing a bundle or `EPK_UPDATE`, `nextMonotonicSeq(prevSeq, nowMs)` embeds that future timestamp into `bundleSeq` / `recordSeq`, causing peers with accurate clocks to reject the bundle/record with `INVALID_PAYLOAD`. If the device clock is later corrected back to real time, `restorePrekeyBundle` / `nextMonotonicSeq` will still stay above the directory's pinned `current_seq` (`409 Conflict` recovery), which remains > 1 day ahead until real time catches up.
+- **Required SDK Error & Recovery Path:**
+  1. `@orbit/client-sdk` MUST surface a distinct, actionable clock-skew error (`CLOCK_SKEW_TOO_LARGE` / `INVALID_PAYLOAD` diagnostic) when `bundleSeq` or `recordSeq` exceeds `nowMs + MAX_SEQ_FUTURE_MS` or when the directory returns `409 Conflict` with `current_seq > localNowMs + MAX_SEQ_FUTURE_MS`.
+  2. **Recovery:** The user corrects their system clock via NTP; if an already-published `current_seq` in the directory was poisoned > 1 day in the future, the user rotates their inbox (`DELETE /v1/directory/inbox` + `POST /v1/directory/inbox` or `POST /v1/directory/inbox/rotate` to advance `inbox_epoch`) and notifies contacts out-of-band / via a fresh invite so contacts re-pin from the new epoch.
+

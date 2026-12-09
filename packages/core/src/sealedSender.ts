@@ -538,10 +538,14 @@ export class PendingNonInitBuffer {
         this._totalBytes -= removed.byteLength;
       }
     }
-    while (
-      this._totalEntries > 0 &&
-      (this._totalEntries >= this.maxTotalEntries || this._totalBytes + byteLength > this.maxTotalBytes)
-    ) {
+    const maxEvictions = this._totalEntries;
+    for (let i = 0; i < maxEvictions; i += 1) {
+      if (
+        this._totalEntries <= 0 ||
+        (this._totalEntries < this.maxTotalEntries && this._totalBytes + byteLength <= this.maxTotalBytes)
+      ) {
+        break;
+      }
       this.evictOldestGlobal();
     }
     list.push({ envelope, receivedAtMs: nowMs, byteLength });
@@ -992,7 +996,17 @@ export function receiveEnvelope(options: ReceiveEnvelopeOptions): ReceiveEnvelop
   return initResult;
 }
 
-export type PrepareOutboundOptions =
+type PrepareOutboundHandshakeOptions =
+  | {
+      readonly awaitingFirstReply: true;
+      readonly handshakeStartedAtMs: number;
+    }
+  | {
+      readonly awaitingFirstReply: false;
+      readonly handshakeStartedAtMs?: number | undefined;
+    };
+
+export type PrepareOutboundOptions = (
   | {
       readonly senderIdentity: LongTermIdentity;
       readonly recipientBundle: PublicPrekeyBundle;
@@ -1002,10 +1016,8 @@ export type PrepareOutboundOptions =
       readonly latestEpkUpdate?: SignedEpkUpdate | undefined;
       readonly sessionState?: RatchetState | undefined;
       readonly pqxdhHeader?: PQXDHHeader | undefined;
-      readonly awaitingFirstReply: boolean;
       readonly initCountSent?: number | undefined;
       readonly maxInitMessages?: number | undefined;
-      readonly handshakeStartedAtMs?: number | undefined;
       readonly plaintext: Uint8Array;
       readonly envelopeId?: Uint8Array | undefined;
       readonly minBundleSeq?: number | undefined;
@@ -1021,10 +1033,8 @@ export type PrepareOutboundOptions =
       readonly latestEpkUpdate?: SignedEpkUpdate | undefined;
       readonly sessionState?: RatchetState | undefined;
       readonly pqxdhHeader?: PQXDHHeader | undefined;
-      readonly awaitingFirstReply: boolean;
       readonly initCountSent?: number | undefined;
       readonly maxInitMessages?: number | undefined;
-      readonly handshakeStartedAtMs?: number | undefined;
       readonly plaintext: Uint8Array;
       readonly envelopeId?: Uint8Array | undefined;
       readonly minBundleSeq?: number | undefined;
@@ -1038,14 +1048,14 @@ export type PrepareOutboundOptions =
       readonly recipientInboxId: Uint8Array;
       readonly latestEpkUpdate: SignedEpkUpdate;
       readonly pqxdhHeader?: PQXDHHeader | undefined;
-      readonly awaitingFirstReply: boolean;
       readonly initCountSent?: number | undefined;
       readonly maxInitMessages?: number | undefined;
-      readonly handshakeStartedAtMs?: number | undefined;
       readonly plaintext: Uint8Array;
       readonly envelopeId?: Uint8Array | undefined;
       readonly nowMs?: number | undefined;
-    };
+    }
+) &
+  PrepareOutboundHandshakeOptions;
 
 export interface PrepareOutboundResult {
   readonly envelope: SealedEnvelope;
@@ -1143,8 +1153,12 @@ export function prepareOutbound(options: PrepareOutboundOptions): PrepareOutboun
       pqxdhHeader = initRes.header;
       zeroize(initRes.sessionKey);
     } else {
-      const expectedAd = buildAssociatedData(options.senderIdentity, recipientIdentity);
-      if (!constantTimeEqual(options.sessionState.ad, expectedAd)) {
+      const expectedAdInit = buildAssociatedData(options.senderIdentity, recipientIdentity);
+      const expectedAdResp = buildAssociatedData(recipientIdentity, options.senderIdentity);
+      if (
+        !constantTimeEqual(options.sessionState.ad, expectedAdInit) &&
+        !constantTimeEqual(options.sessionState.ad, expectedAdResp)
+      ) {
         throw new OrbitCryptoError("KEY_CHANGED", "Existing session AD does not match recipient identity");
       }
       activeState = options.sessionState;
@@ -1152,8 +1166,12 @@ export function prepareOutbound(options: PrepareOutboundOptions): PrepareOutboun
   } else {
     recipientIdentity = options.recipientIdentity;
     recipientInboxId = options.recipientInboxId;
-    const expectedAd = buildAssociatedData(options.senderIdentity, recipientIdentity);
-    if (!constantTimeEqual(options.sessionState.ad, expectedAd)) {
+    const expectedAdInit = buildAssociatedData(options.senderIdentity, recipientIdentity);
+    const expectedAdResp = buildAssociatedData(recipientIdentity, options.senderIdentity);
+    if (
+      !constantTimeEqual(options.sessionState.ad, expectedAdInit) &&
+      !constantTimeEqual(options.sessionState.ad, expectedAdResp)
+    ) {
       throw new OrbitCryptoError("KEY_CHANGED", "Existing session AD does not match recipient identity");
     }
     if (
@@ -1171,12 +1189,20 @@ export function prepareOutbound(options: PrepareOutboundOptions): PrepareOutboun
     activeState = options.sessionState;
   }
 
-  if (
-    options.awaitingFirstReply &&
-    options.handshakeStartedAtMs !== undefined &&
-    nowMs - options.handshakeStartedAtMs > INIT_HANDSHAKE_TIMEOUT_MS
-  ) {
-    throw new OrbitCryptoError("INIT_HANDSHAKE_TIMEOUT", "Initial handshake timed out awaiting first reply");
+  if (options.awaitingFirstReply) {
+    if (
+      typeof options.handshakeStartedAtMs !== "number" ||
+      !Number.isFinite(options.handshakeStartedAtMs) ||
+      options.handshakeStartedAtMs < 0
+    ) {
+      throw new OrbitCryptoError(
+        "INVALID_PAYLOAD",
+        "handshakeStartedAtMs must be a non-negative finite timestamp when awaitingFirstReply is true"
+      );
+    }
+    if (nowMs - options.handshakeStartedAtMs > INIT_HANDSHAKE_TIMEOUT_MS) {
+      throw new OrbitCryptoError("INIT_HANDSHAKE_TIMEOUT", "Initial handshake timed out awaiting first reply");
+    }
   }
   const maxInit = options.maxInitMessages ?? DEFAULT_MAX_INIT_MESSAGES;
   const isInit = options.awaitingFirstReply && (options.initCountSent ?? 0) < maxInit;

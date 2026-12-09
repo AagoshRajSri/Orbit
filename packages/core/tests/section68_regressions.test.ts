@@ -311,9 +311,9 @@ describe("Master Prompt V2 §6.8 & P1 Spec Regression Tests (Tests-First)", () =
     expect(indices.length).toBe(3);
     expect(new Set(indices).size).toBe(3);
     const checks = indices.map((idx) => ({ index: idx, word: words.at(idx) ?? "" }));
-    expect(core.verifyRecoveryWords(phrase, checks)).toBe(true);
+    expect(core.verifyRecoveryWords(phrase, checks, indices)).toBe(true);
     expect(
-      core.verifyRecoveryWords(phrase, checks.map((c, pos) => (pos === 0 ? { ...c, word: "wrongword" } : c)))
+      core.verifyRecoveryWords(phrase, checks.map((c, pos) => (pos === 0 ? { ...c, word: "wrongword" } : c)), indices)
     ).toBe(false);
 
     const seed = core.mnemonicToMasterSeed(phrase);

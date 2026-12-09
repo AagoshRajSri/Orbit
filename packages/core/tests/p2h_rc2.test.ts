@@ -31,6 +31,7 @@ describe("Core v1 rc2 Hardening Suite (Tests First, Items 1–10)", () => {
       latestEpkUpdate: epkRec,
       plaintext: core.UTF8_ENCODER.encode("hi"),
       awaitingFirstReply: true,
+      handshakeStartedAtMs: t0,
       nowMs: t0,
     });
 
@@ -45,6 +46,7 @@ describe("Core v1 rc2 Hardening Suite (Tests First, Items 1–10)", () => {
         sessionState: out0.nextState,
         pqxdhHeader: out0.pqxdhHeader,
         awaitingFirstReply: true,
+        handshakeStartedAtMs: t0,
         plaintext: core.UTF8_ENCODER.encode("hi-2"),
         nowMs: t0 + 100,
       });
@@ -82,6 +84,7 @@ describe("Core v1 rc2 Hardening Suite (Tests First, Items 1–10)", () => {
       latestEpkUpdate: epk0,
       plaintext: core.UTF8_ENCODER.encode("queued-70h"),
       awaitingFirstReply: true,
+      handshakeStartedAtMs: t0,
       nowMs: t0,
     });
 
@@ -172,6 +175,7 @@ describe("Core v1 rc2 Hardening Suite (Tests First, Items 1–10)", () => {
       expectedInboxId: bob.inboxId,
       plaintext: core.UTF8_ENCODER.encode("hello"),
       awaitingFirstReply: true,
+      handshakeStartedAtMs: t0,
       nowMs: t0,
     });
     const bigContent = new Uint8Array(900).fill(0x42);
@@ -262,6 +266,7 @@ describe("Core v1 rc2 Hardening Suite (Tests First, Items 1–10)", () => {
       expectedInboxId: bob.inboxId,
       plaintext: core.UTF8_ENCODER.encode("alice-cross"),
       awaitingFirstReply: true,
+      handshakeStartedAtMs: t0,
       nowMs: t0,
     });
     const bCross = core.prepareOutbound({
@@ -271,6 +276,7 @@ describe("Core v1 rc2 Hardening Suite (Tests First, Items 1–10)", () => {
       expectedInboxId: alice.inboxId,
       plaintext: core.UTF8_ENCODER.encode("bob-cross"),
       awaitingFirstReply: true,
+      handshakeStartedAtMs: t0,
       nowMs: t0,
     });
     const aSessions = new Map<string, core.SessionEntry>([
@@ -318,6 +324,7 @@ describe("Core v1 rc2 Hardening Suite (Tests First, Items 1–10)", () => {
       tofu: true,
       plaintext: core.UTF8_ENCODER.encode("m0"),
       awaitingFirstReply: true,
+      handshakeStartedAtMs: t0,
       nowMs: t0,
     });
     const out1 = core.prepareOutbound({

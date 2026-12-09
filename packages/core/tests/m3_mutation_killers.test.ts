@@ -53,6 +53,7 @@ function id(deviceId = 1): LongTermIdentity {
 }
 
 describe("M3 Mutation Killers (pushing all 5 core files >= 90%)", () => {
+  // Spec rule: ORBIT_PROTOCOL.md §2.1 — recovery phrase validation & u32 deviceId upper bound
   it("identity.ts: validateRecoveryPhrase invalid inputs & OrbitCryptoError on deviceId > 0xffffffff", () => {
     expect(validateRecoveryPhrase("")).toBe(false);
     expect(validateRecoveryPhrase("   ")).toBe(false);
@@ -71,6 +72,7 @@ describe("M3 Mutation Killers (pushing all 5 core files >= 90%)", () => {
     );
   });
 
+  // Spec rule: ORBIT_PROTOCOL.md §3.1 — SPK grace retention, OTK signature fallback, bundle wire flags, and inboxId immutability
   it("bundles.ts: exact SPK_GRACE_RETENTION_MS boundary, bad OTK sigs with/without fallback, decode bad flags, inboxId copy", () => {
     const t0 = 1_700_000_000_000;
     const bob = id(1);
@@ -119,6 +121,7 @@ describe("M3 Mutation Killers (pushing all 5 core files >= 90%)", () => {
     expect(() => decodePrekeyBundle(badHasPq)).toThrow(/INVALID_PAYLOAD/);
   });
 
+  // Spec rule: ORBIT_PROTOCOL.md §4.1–§4.3 — no-OTK PQXDH roundtrip, pinnedPeer mismatch, version/suite checks, glare tie/null-loser
   it("pqxdh.ts: no-OTK header roundtrip, pinnedPeer partial mismatch, respond version/suite/prevId, glare last-byte & null-loser", () => {
     const t0 = 1_700_000_000_000;
     const alice = id(1);
@@ -230,6 +233,7 @@ describe("M3 Mutation Killers (pushing all 5 core files >= 90%)", () => {
     expect(() => receiveOnGlarePair(pairNoLoser, badPkt, { nowMs: t0 })).toThrow(/NO_SENDING_CHAIN|INVALID|AEAD|STALE/);
   });
 
+  // Spec rule: ORBIT_PROTOCOL.md §5 — previous-chain skip on DH turn, pn/n > MAX_SKIP_PER_CALL, state copy isolation, DHsPriv invariant
   it("ratchet.ts: previous-chain skip on DH turn, pn/n > MAX_SKIP_PER_CALL, cloneState buffers, DHsPriv mismatch", () => {
     const t0 = 1_700_000_000_000;
     const alice = id(1);
@@ -358,6 +362,7 @@ describe("M3 Mutation Killers (pushing all 5 core files >= 90%)", () => {
     expect(decFullSkip.skippedKeys.size).toBe(1000);
   });
 
+  // Spec rule: ORBIT_PROTOCOL.md §6 & ADR 0003 Option B — outer padding buckets, idBindingSig/ssMac tamper rejection, deviceId pinning, no-OTK init
   it("sealedSender.ts: bucket boundaries, idBindingSig/ssMac tamper, deviceId contact mismatch, no-OTK completeInitialHandshake", () => {
     const t0 = 1_700_000_000_000;
     // Exact outer bucket boundaries: 2044 -> 2048, 2045 -> 4096, 8189 -> 12288, raw=0 -> 2048

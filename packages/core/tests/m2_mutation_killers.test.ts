@@ -60,6 +60,7 @@ function id(deviceId = 1): LongTermIdentity {
 }
 
 describe("M2 Mutation Killers (>= 90% target across identity, pqxdh, bundles, ratchet, sealedSender)", () => {
+  // Spec rule: ORBIT_PROTOCOL.md §2.1 & §3.1 — BIP-39 24-word onboarding verification bounds, idBindingSig length, and u32 deviceId range
   it("identity.ts: recovery word bounds, identity binding sig length, and deviceId range boundaries", () => {
     const phrase = generateRecoveryPhrase();
     const words = phrase.split(" ");
@@ -73,35 +74,35 @@ describe("M2 Mutation Killers (>= 90% target across identity, pqxdh, bundles, ra
         { index: 0, word: w0 },
         { index: 1, word: w1 },
         { index: 23, word: w23 },
-      ])
+      ], [0, 1, 23])
     ).toBe(true);
     expect(
       verifyRecoveryWords(phrase, [
         { index: -1, word: "abandon" },
         { index: 1, word: w1 },
         { index: 2, word: w2 },
-      ])
+      ], [0, 1, 2])
     ).toBe(false);
     expect(
       verifyRecoveryWords(phrase, [
         { index: 24, word: "abandon" },
         { index: 1, word: w1 },
         { index: 2, word: w2 },
-      ])
+      ], [0, 1, 2])
     ).toBe(false);
     expect(
       verifyRecoveryWords(phrase, [
         { index: 1.5, word: w1 },
         { index: 2, word: w2 },
         { index: 3, word: w3 },
-      ])
+      ], [1, 2, 3])
     ).toBe(false);
     expect(
       verifyRecoveryWords(phrase, [
         { index: 0, word: "definitely-not-that-word" },
         { index: 1, word: w1 },
         { index: 2, word: w2 },
-      ])
+      ], [0, 1, 2])
     ).toBe(false);
 
     const alice = id(1);
@@ -111,6 +112,7 @@ describe("M2 Mutation Killers (>= 90% target across identity, pqxdh, bundles, ra
     expect(() => deriveLongTermIdentity(randomBytes(32), { deviceId: 1.5 })).toThrow(/INVALID_LENGTH/);
   });
 
+  // Spec rule: ORBIT_PROTOCOL.md §3.1 — bundle validity/skew bounds, OTK wire flags, and 18d+5m retired-key retention
   it("bundles.ts: verifyPrekeyBundle boundaries, encode/decode OTK flags, and rotation retainUntilMs boundaries", () => {
     const t0 = 1_700_000_000_000;
     const bob = id(1);
@@ -198,6 +200,7 @@ describe("M2 Mutation Killers (>= 90% target across identity, pqxdh, bundles, ra
     expect(rotPast.secrets.pqLrPriv.every((b) => b === 0)).toBe(true);
   });
 
+  // Spec rule: ORBIT_PROTOCOL.md §4.1–§4.3 — PQXDH wire flags, CLOCK_SKEW/retention bounds, and glare tie/timeout
   it("pqxdh.ts: decodePQXDHHeader flags, CLOCK_SKEW/retainUntilMs boundaries, and glare tie/timeout", () => {
     const t0 = 1_700_000_000_000;
     const alice = id(1);
@@ -301,6 +304,7 @@ describe("M2 Mutation Killers (>= 90% target across identity, pqxdh, bundles, ra
     expect(new TextDecoder().decode(rec.plaintext)).toBe("glare-win");
   });
 
+  // Spec rule: ORBIT_PROTOCOL.md §5 — Double Ratchet state isolation, NO_SENDING_CHAIN, MAX_SKIP_PER_CALL, and state wire flags
   it("ratchet.ts: cloneState isolation, NO_SENDING_CHAIN, boundary skips/pn, and decodeRatchetState flag errors", () => {
     const t0 = 1_700_000_000_000;
     const alice = id(1);
@@ -411,6 +415,7 @@ describe("M2 Mutation Killers (>= 90% target across identity, pqxdh, bundles, ra
     expect(() => decodeRatchetState(buildStatePrefix(0, 0, 0, 0, MAX_SKIPPED_GLOBAL + 1))).toThrow(/INVALID_STATE/);
   });
 
+  // Spec rule: ORBIT_PROTOCOL.md §6 — sealed-box padding buckets, EPK retention/skew, and repeated-init identity pinning
   it("sealedSender.ts: pad/unpad boundaries, CLOCK_SKEW/retainUntilMs, and repeated-init identity mismatch", () => {
     const t0 = 1_700_000_000_000;
     // padSealedPlaintext max exact boundary
