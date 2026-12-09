@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as core from "../src/index.js";
+import * as internal from "../src/internal.js";
 
 const encodeUtf8 = (s: string): Uint8Array => new TextEncoder().encode(s);
 
@@ -17,29 +18,32 @@ describe("Master Prompt V2 §6.8 & P1 Spec Regression Tests (Tests-First)", () =
     const bundle2 = core.generatePrekeyBundle(bob2, { nowMs: 1_000_000 });
 
     // Pinned contact matches bundle1
-    const okInit = core.pqxdhInitiate({
+    const okInit = internal.pqxdhInitiate({
       senderIdentity: alice,
       recipientBundle: bundle1.publicBundle,
-      pinnedPeer: { ikSigPub: bob1.ikSigPub, ikDhPub: bob1.ikDhPub, deviceId: bob1.deviceId },
+      expectedIdentity: { ikSigPub: bob1.ikSigPub, ikDhPub: bob1.ikDhPub, deviceId: bob1.deviceId },
+      expectedInboxId: bob1.inboxId,
       nowMs: 1_000_000,
     });
     expect(okInit.sessionKey.length).toBe(32);
 
     // Identity changed -> must hard block KEY_CHANGED
     expect(() =>
-      core.pqxdhInitiate({
+      internal.pqxdhInitiate({
         senderIdentity: alice,
         recipientBundle: bundle2.publicBundle,
-        pinnedPeer: { ikSigPub: bob1.ikSigPub, ikDhPub: bob1.ikDhPub, deviceId: bob1.deviceId },
+        expectedIdentity: { ikSigPub: bob1.ikSigPub, ikDhPub: bob1.ikDhPub, deviceId: bob1.deviceId },
+        expectedInboxId: bob1.inboxId,
         nowMs: 1_000_000,
       })
     ).toThrowError(core.OrbitCryptoError);
 
     try {
-      core.pqxdhInitiate({
+      internal.pqxdhInitiate({
         senderIdentity: alice,
         recipientBundle: bundle2.publicBundle,
-        pinnedPeer: { ikSigPub: bob1.ikSigPub, ikDhPub: bob1.ikDhPub, deviceId: bob1.deviceId },
+        expectedIdentity: { ikSigPub: bob1.ikSigPub, ikDhPub: bob1.ikDhPub, deviceId: bob1.deviceId },
+        expectedInboxId: bob1.inboxId,
         nowMs: 1_000_000,
       });
     } catch (err) {
@@ -54,16 +58,17 @@ describe("Master Prompt V2 §6.8 & P1 Spec Regression Tests (Tests-First)", () =
 
     const replayCache = new core.PartitionedReplayCache({ maxTagsPerSpk: 3 });
 
-    const init = core.pqxdhInitiate({
+    const init = internal.pqxdhInitiate({
       senderIdentity: alice,
       recipientBundle: bundle.publicBundle,
       nowMs: 1_000_000,
+      tofu: true,
     });
     expect(init.header.hasOpk).toBe(false);
     expect(init.header.pqIsOneTime).toBe(false);
 
     // First response succeeds & records tag in spkId partition
-    const resp1 = core.pqxdhRespond({
+    const resp1 = internal.pqxdhRespond({
       recipientIdentity: bob,
       bundleSecrets: bundle.secrets,
       senderIdentityPub: { ikSigPub: alice.ikSigPub, ikDhPub: alice.ikDhPub, deviceId: alice.deviceId },
@@ -76,7 +81,7 @@ describe("Master Prompt V2 §6.8 & P1 Spec Regression Tests (Tests-First)", () =
 
     // Replay of identical initial message without OPK must fail INITIAL_REPLAY_DETECTED
     expect(() =>
-      core.pqxdhRespond({
+      internal.pqxdhRespond({
         recipientIdentity: bob,
         bundleSecrets: bundle.secrets,
         senderIdentityPub: { ikSigPub: alice.ikSigPub, ikDhPub: alice.ikDhPub, deviceId: alice.deviceId },
@@ -88,8 +93,8 @@ describe("Master Prompt V2 §6.8 & P1 Spec Regression Tests (Tests-First)", () =
 
     // Flood test: fill remaining capacity (2 more -> total 3), then 4th MUST reject INIT_CACHE_FULL without evicting #1!
     for (let i = 0; i < 2; i++) {
-      const m = core.pqxdhInitiate({ senderIdentity: alice, recipientBundle: bundle.publicBundle, nowMs: 1_000_000 });
-      const r = core.pqxdhRespond({
+      const m = internal.pqxdhInitiate({ senderIdentity: alice, recipientBundle: bundle.publicBundle, nowMs: 1_000_000, tofu: true });
+      const r = internal.pqxdhRespond({
         recipientIdentity: bob,
         bundleSecrets: bundle.secrets,
         senderIdentityPub: { ikSigPub: alice.ikSigPub, ikDhPub: alice.ikDhPub, deviceId: alice.deviceId },
@@ -100,9 +105,9 @@ describe("Master Prompt V2 §6.8 & P1 Spec Regression Tests (Tests-First)", () =
       replayCache.commit(m.header.spkId, r.initTag, { sessionId: `s-${String(i)}`, identityHash: "id1" });
     }
 
-    const overflowInit = core.pqxdhInitiate({ senderIdentity: alice, recipientBundle: bundle.publicBundle, nowMs: 1_000_000 });
+    const overflowInit = internal.pqxdhInitiate({ senderIdentity: alice, recipientBundle: bundle.publicBundle, nowMs: 1_000_000, tofu: true });
     expect(() =>
-      core.pqxdhRespond({
+      internal.pqxdhRespond({
         recipientIdentity: bob,
         bundleSecrets: bundle.secrets,
         senderIdentityPub: { ikSigPub: alice.ikSigPub, ikDhPub: alice.ikDhPub, deviceId: alice.deviceId },
@@ -123,12 +128,12 @@ describe("Master Prompt V2 §6.8 & P1 Spec Regression Tests (Tests-First)", () =
     const mallory = core.deriveLongTermIdentity(core.generateMasterSeed());
     const bobBundle = core.generatePrekeyBundle(bob, { nowMs: 1_000_000 });
 
-    const init = core.pqxdhInitiate({ senderIdentity: alice, recipientBundle: bobBundle.publicBundle, nowMs: 1_000_000 });
-    const senderSession = core.initSenderRatchet(init.sessionKey, init.ad, bobBundle.publicBundle.spkPub);
-    const { packet } = core.ratchetEncrypt(senderSession, encodeUtf8("secret"));
+    const init = internal.pqxdhInitiate({ senderIdentity: alice, recipientBundle: bobBundle.publicBundle, nowMs: 1_000_000, tofu: true });
+    const senderSession = internal.initSenderRatchet(init.sessionKey, init.ad, bobBundle.publicBundle.spkPub);
+    const { packet } = internal.ratchetEncrypt(senderSession, encodeUtf8("secret"));
 
     // Responder derives under swapped sender identity (Mallory instead of Alice) -> AD mismatch -> AEAD fails!
-    const badResp = core.pqxdhRespond({
+    const badResp = internal.pqxdhRespond({
       recipientIdentity: bob,
       bundleSecrets: bobBundle.secrets,
       senderIdentityPub: { ikSigPub: mallory.ikSigPub, ikDhPub: mallory.ikDhPub, deviceId: mallory.deviceId },
@@ -137,8 +142,8 @@ describe("Master Prompt V2 §6.8 & P1 Spec Regression Tests (Tests-First)", () =
       nowMs: 1_000_000,
     });
     expect(badResp.ad).not.toEqual(init.ad);
-    const badBobSession = core.initResponderRatchet(badResp.sessionKey, badResp.ad, bobBundle.secrets.spkPriv, bobBundle.secrets.spkPub);
-    expect(() => core.ratchetDecrypt(badBobSession, packet)).toThrowError(core.OrbitCryptoError);
+    const badBobSession = internal.initResponderRatchet(badResp.sessionKey, badResp.ad, bobBundle.secrets.spkPriv, bobBundle.secrets.spkPub);
+    expect(() => internal.ratchetDecrypt(badBobSession, packet)).toThrowError(core.OrbitCryptoError);
   });
 
   it("§6.8 #4: bundle_rejects_missing_or_unbound_id_binding_signature", () => {
@@ -185,8 +190,8 @@ describe("Master Prompt V2 §6.8 & P1 Spec Regression Tests (Tests-First)", () =
     const bob = core.deriveLongTermIdentity(core.generateMasterSeed());
     const bundle = core.generatePrekeyBundle(bob, { nowMs: 1_000_000 });
 
-    const init = core.pqxdhInitiate({ senderIdentity: alice, recipientBundle: bundle.publicBundle, nowMs: 1_000_000 });
-    const resp = core.pqxdhRespond({
+    const init = internal.pqxdhInitiate({ senderIdentity: alice, recipientBundle: bundle.publicBundle, nowMs: 1_000_000, tofu: true });
+    const resp = internal.pqxdhRespond({
       recipientIdentity: bob,
       bundleSecrets: bundle.secrets,
       senderIdentityPub: { ikSigPub: alice.ikSigPub, ikDhPub: alice.ikDhPub, deviceId: alice.deviceId },
@@ -195,17 +200,17 @@ describe("Master Prompt V2 §6.8 & P1 Spec Regression Tests (Tests-First)", () =
       nowMs: 1_000_000,
     });
 
-    const a0 = core.initSenderRatchet(init.sessionKey, init.ad, bundle.publicBundle.spkPub);
-    const b0 = core.initResponderRatchet(resp.sessionKey, resp.ad, bundle.secrets.spkPriv, bundle.secrets.spkPub);
+    const a0 = internal.initSenderRatchet(init.sessionKey, init.ad, bundle.publicBundle.spkPub);
+    const b0 = internal.initResponderRatchet(resp.sessionKey, resp.ad, bundle.secrets.spkPriv, bundle.secrets.spkPub);
     const snapshot = core.encodeRatchetState(b0);
 
-    const { packet } = core.ratchetEncrypt(a0, encodeUtf8("hello"));
+    const { packet } = internal.ratchetEncrypt(a0, encodeUtf8("hello"));
     const tampered = {
       ...packet,
       ciphertext: packet.ciphertext.map((v, idx) => (idx === 0 ? v ^ 0xff : v)),
     };
 
-    expect(() => core.ratchetDecrypt(b0, tampered)).toThrowError(core.OrbitCryptoError);
+    expect(() => internal.ratchetDecrypt(b0, tampered)).toThrowError(core.OrbitCryptoError);
     // Original state must remain bit-for-bit identical!
     expect(core.encodeRatchetState(b0)).toEqual(snapshot);
   });
@@ -214,8 +219,8 @@ describe("Master Prompt V2 §6.8 & P1 Spec Regression Tests (Tests-First)", () =
     const alice = core.deriveLongTermIdentity(core.generateMasterSeed());
     const bob = core.deriveLongTermIdentity(core.generateMasterSeed());
     const bundle = core.generatePrekeyBundle(bob, { nowMs: 1_000_000 });
-    const init = core.pqxdhInitiate({ senderIdentity: alice, recipientBundle: bundle.publicBundle, nowMs: 1_000_000 });
-    const resp = core.pqxdhRespond({
+    const init = internal.pqxdhInitiate({ senderIdentity: alice, recipientBundle: bundle.publicBundle, nowMs: 1_000_000, tofu: true });
+    const resp = internal.pqxdhRespond({
       recipientIdentity: bob,
       bundleSecrets: bundle.secrets,
       senderIdentityPub: { ikSigPub: alice.ikSigPub, ikDhPub: alice.ikDhPub, deviceId: alice.deviceId },
@@ -224,16 +229,16 @@ describe("Master Prompt V2 §6.8 & P1 Spec Regression Tests (Tests-First)", () =
       nowMs: 1_000_000,
     });
 
-    const a0 = core.initSenderRatchet(init.sessionKey, init.ad, bundle.publicBundle.spkPub);
-    const b0 = core.initResponderRatchet(resp.sessionKey, resp.ad, bundle.secrets.spkPriv, bundle.secrets.spkPub);
-    const { packet } = core.ratchetEncrypt(a0, encodeUtf8("first"));
+    const a0 = internal.initSenderRatchet(init.sessionKey, init.ad, bundle.publicBundle.spkPub);
+    const b0 = internal.initResponderRatchet(resp.sessionKey, resp.ad, bundle.secrets.spkPriv, bundle.secrets.spkPub);
+    const { packet } = internal.ratchetEncrypt(a0, encodeUtf8("first"));
     const spoofedPn = {
       ...packet,
       header: { ...packet.header, pn: 5 },
     };
 
     try {
-      core.ratchetDecrypt(b0, spoofedPn);
+      internal.ratchetDecrypt(b0, spoofedPn);
       expect.unreachable("Expected rejection");
     } catch (err) {
       expect(err).toBeInstanceOf(core.OrbitCryptoError);
@@ -245,8 +250,8 @@ describe("Master Prompt V2 §6.8 & P1 Spec Regression Tests (Tests-First)", () =
     const alice = core.deriveLongTermIdentity(core.generateMasterSeed());
     const bob = core.deriveLongTermIdentity(core.generateMasterSeed());
     const bundle = core.generatePrekeyBundle(bob, { nowMs: 1_000_000 });
-    const init = core.pqxdhInitiate({ senderIdentity: alice, recipientBundle: bundle.publicBundle, nowMs: 1_000_000 });
-    const resp = core.pqxdhRespond({
+    const init = internal.pqxdhInitiate({ senderIdentity: alice, recipientBundle: bundle.publicBundle, nowMs: 1_000_000, tofu: true });
+    const resp = internal.pqxdhRespond({
       recipientIdentity: bob,
       bundleSecrets: bundle.secrets,
       senderIdentityPub: { ikSigPub: alice.ikSigPub, ikDhPub: alice.ikDhPub, deviceId: alice.deviceId },
@@ -255,21 +260,21 @@ describe("Master Prompt V2 §6.8 & P1 Spec Regression Tests (Tests-First)", () =
       nowMs: 1_000_000,
     });
 
-    let a = core.initSenderRatchet(init.sessionKey, init.ad, bundle.publicBundle.spkPub);
-    let b = core.initResponderRatchet(resp.sessionKey, resp.ad, bundle.secrets.spkPriv, bundle.secrets.spkPub);
+    let a = internal.initSenderRatchet(init.sessionKey, init.ad, bundle.publicBundle.spkPub);
+    let b = internal.initResponderRatchet(resp.sessionKey, resp.ad, bundle.secrets.spkPriv, bundle.secrets.spkPub);
 
-    const enc0 = core.ratchetEncrypt(a, encodeUtf8("m0"));
+    const enc0 = internal.ratchetEncrypt(a, encodeUtf8("m0"));
     a = enc0.state;
-    const enc1 = core.ratchetEncrypt(a, encodeUtf8("m1"));
+    const enc1 = internal.ratchetEncrypt(a, encodeUtf8("m1"));
     a = enc1.state;
 
     // Receive m0, m1 in order -> Nr = 2
-    b = core.ratchetDecrypt(b, enc0.packet).state;
-    b = core.ratchetDecrypt(b, enc1.packet).state;
+    b = internal.ratchetDecrypt(b, enc0.packet).state;
+    b = internal.ratchetDecrypt(b, enc1.packet).state;
 
     // Replay m0 (n=0 < Nr=2, not in skipped) -> explicit STALE_OR_REPLAYED_COUNTER
     try {
-      core.ratchetDecrypt(b, enc0.packet);
+      internal.ratchetDecrypt(b, enc0.packet);
       expect.unreachable("Should reject stale counter");
     } catch (err) {
       expect((err as core.OrbitCryptoError).code).toBe("STALE_OR_REPLAYED_COUNTER");
@@ -277,11 +282,11 @@ describe("Master Prompt V2 §6.8 & P1 Spec Regression Tests (Tests-First)", () =
 
     // Advance Alice 105 messages without delivery -> gap > MAX_SKIP_PER_CALL (100) -> explicit SESSION_BREAK
     for (let i = 0; i < 105; i++) {
-      a = core.ratchetEncrypt(a, encodeUtf8(`lost-${String(i)}`)).state;
+      a = internal.ratchetEncrypt(a, encodeUtf8(`lost-${String(i)}`)).state;
     }
-    const afterGap = core.ratchetEncrypt(a, encodeUtf8("after-gap")).packet;
+    const afterGap = internal.ratchetEncrypt(a, encodeUtf8("after-gap")).packet;
     try {
-      core.ratchetDecrypt(b, afterGap);
+      internal.ratchetDecrypt(b, afterGap);
       expect.unreachable("Expected SESSION_BREAK");
     } catch (err) {
       expect((err as core.OrbitCryptoError).code).toBe("SESSION_BREAK");
@@ -343,8 +348,8 @@ describe("Master Prompt V2 §6.8 & P1 Spec Regression Tests (Tests-First)", () =
     const t0 = 1_700_000_000_000;
     const bundle1 = core.generatePrekeyBundle(bob, { numOpks: 0, numPqOt: 0, nowMs: t0 });
 
-    // Expires after 7d + 5min clock skew
-    const afterExpiry = t0 + core.SPK_ROTATION_INTERVAL_MS + core.CLOCK_SKEW_TOLERANCE_MS + 1000;
+    // Expires after 14d (BUNDLE_VALIDITY_MS) + 5min clock skew
+    const afterExpiry = t0 + core.BUNDLE_VALIDITY_MS + core.CLOCK_SKEW_TOLERANCE_MS + 1000;
     expect(() => {
       core.verifyPrekeyBundle(bundle1.publicBundle, afterExpiry);
     }).toThrowError(/BUNDLE_EXPIRED/);
@@ -356,8 +361,8 @@ describe("Master Prompt V2 §6.8 & P1 Spec Regression Tests (Tests-First)", () =
     expect(bundle2.secrets.previousEpk?.epkId).toBe(bundle1.publicBundle.epkId);
 
     // Alice using bundle1 shortly after rotation still succeeds on Bob's rotated secrets (grace retention)
-    const init = core.pqxdhInitiate({ senderIdentity: alice, recipientBundle: bundle1.publicBundle, nowMs: t0 });
-    const resp = core.pqxdhRespond({
+    const init = internal.pqxdhInitiate({ senderIdentity: alice, recipientBundle: bundle1.publicBundle, nowMs: t0, tofu: true });
+    const resp = internal.pqxdhRespond({
       recipientIdentity: bob,
       bundleSecrets: bundle2.secrets,
       senderIdentityPub: { ikSigPub: alice.ikSigPub, ikDhPub: alice.ikDhPub, deviceId: alice.deviceId },
@@ -378,7 +383,7 @@ describe("Master Prompt V2 §6.8 & P1 Spec Regression Tests (Tests-First)", () =
       ...bundle.publicBundle,
       pqLrPub: new Uint8Array(100), // wrong length
     };
-    expect(() => core.pqxdhInitiate({ senderIdentity: alice, recipientBundle: badPqBundle, nowMs: 1_000_000 })).toThrowError(
+    expect(() => internal.pqxdhInitiate({ senderIdentity: alice, recipientBundle: badPqBundle, nowMs: 1_000_000, tofu: true })).toThrowError(
       core.OrbitCryptoError
     );
   });
@@ -390,7 +395,7 @@ describe("Master Prompt V2 §6.8 & P1 Spec Regression Tests (Tests-First)", () =
     const envelopeId = new Uint8Array(16).fill(0xab);
     const ratchetBytes = encodeUtf8("opaque-ratchet-packet-placeholder");
 
-    const sealed = core.sealEnvelope({
+    const sealed = internal.sealEnvelope({
       senderIdentity: alice,
       recipientIdentity: bob,
       recipientInboxId: bob.inboxId,
@@ -406,7 +411,7 @@ describe("Master Prompt V2 §6.8 & P1 Spec Regression Tests (Tests-First)", () =
     expect(sealed.epkId).toBe(bundle.publicBundle.epkId);
 
     // Recipient opens using bundle secrets (EPK_env)
-    const opened = core.openSealedEnvelope({
+    const opened = internal.openSealedEnvelope({
       recipientIdentity: bob,
       bundleSecrets: bundle.secrets,
       envelope: sealed,
@@ -420,7 +425,7 @@ describe("Master Prompt V2 §6.8 & P1 Spec Regression Tests (Tests-First)", () =
     const rotated1 = core.rotatePrekeyBundle(bob, bundle.secrets, { nowMs: 1_000_000 + core.SPK_ROTATION_INTERVAL_MS });
     const rotated2 = core.rotatePrekeyBundle(bob, rotated1.secrets, { nowMs: 1_000_000 + 3 * core.SPK_ROTATION_INTERVAL_MS });
     expect(() =>
-      core.openSealedEnvelope({
+      internal.openSealedEnvelope({
         recipientIdentity: bob,
         bundleSecrets: rotated2.secrets,
         envelope: sealed,
@@ -452,8 +457,8 @@ describe("Master Prompt V2 §6.8 & P1 Spec Regression Tests (Tests-First)", () =
     const alice = core.deriveLongTermIdentity(core.generateMasterSeed());
     const bob = core.deriveLongTermIdentity(core.generateMasterSeed());
     const bundle = core.generatePrekeyBundle(bob, { nowMs: 1_000_000 });
-    const init = core.pqxdhInitiate({ senderIdentity: alice, recipientBundle: bundle.publicBundle, nowMs: 1_000_000 });
-    const resp = core.pqxdhRespond({
+    const init = internal.pqxdhInitiate({ senderIdentity: alice, recipientBundle: bundle.publicBundle, nowMs: 1_000_000, tofu: true });
+    const resp = internal.pqxdhRespond({
       recipientIdentity: bob,
       bundleSecrets: bundle.secrets,
       senderIdentityPub: { ikSigPub: alice.ikSigPub, ikDhPub: alice.ikDhPub, deviceId: alice.deviceId },
@@ -462,41 +467,41 @@ describe("Master Prompt V2 §6.8 & P1 Spec Regression Tests (Tests-First)", () =
       nowMs: 1_000_000,
     });
 
-    let a = core.initSenderRatchet(init.sessionKey, init.ad, bundle.publicBundle.spkPub);
-    let b = core.initResponderRatchet(resp.sessionKey, resp.ad, bundle.secrets.spkPriv, bundle.secrets.spkPub);
+    let a = internal.initSenderRatchet(init.sessionKey, init.ad, bundle.publicBundle.spkPub);
+    let b = internal.initResponderRatchet(resp.sessionKey, resp.ad, bundle.secrets.spkPriv, bundle.secrets.spkPub);
 
     // Trigger 11 turns skipping 95 keys per turn -> accumulates 1045 skipped keys -> capped cleanly at 1000!
     let earliestPacket: core.RatchetPacket | null = null;
     for (let turn = 0; turn < 11; turn++) {
       const skippedMsgs: core.RatchetPacket[] = [];
       for (let i = 0; i < 95; i++) {
-        const enc = core.ratchetEncrypt(a, encodeUtf8(`t${String(turn)}-${String(i)}`));
+        const enc = internal.ratchetEncrypt(a, encodeUtf8(`t${String(turn)}-${String(i)}`));
         a = enc.state;
         skippedMsgs.push(enc.packet);
       }
       earliestPacket ??= skippedMsgs[0] ?? null;
-      const delivered = core.ratchetEncrypt(a, encodeUtf8(`deliver-${String(turn)}`));
+      const delivered = internal.ratchetEncrypt(a, encodeUtf8(`deliver-${String(turn)}`));
       a = delivered.state;
 
-      const decB = core.ratchetDecrypt(b, delivered.packet, { nowMs: 1_000_000 + turn * 1000 });
+      const decB = internal.ratchetDecrypt(b, delivered.packet, { nowMs: 1_000_000 + turn * 1000 });
       b = decB.state;
 
       // Bob responds to advance DH ratchet turn
-      const bReply = core.ratchetEncrypt(b, encodeUtf8(`reply-${String(turn)}`));
+      const bReply = internal.ratchetEncrypt(b, encodeUtf8(`reply-${String(turn)}`));
       b = bReply.state;
-      a = core.ratchetDecrypt(a, bReply.packet, { nowMs: 1_000_000 + turn * 1000 }).state;
+      a = internal.ratchetDecrypt(a, bReply.packet, { nowMs: 1_000_000 + turn * 1000 }).state;
     }
 
     expect(b.skippedKeys.size).toBe(core.MAX_SKIPPED_GLOBAL);
     // Earliest skipped key (turn 0, n=0) was evicted at global cap -> rejects cleanly!
     expect(earliestPacket).not.toBeNull();
     if (earliestPacket) {
-      expect(() => core.ratchetDecrypt(b, earliestPacket, { nowMs: 1_020_000 })).toThrowError(core.OrbitCryptoError);
+      expect(() => internal.ratchetDecrypt(b, earliestPacket, { nowMs: 1_020_000 })).toThrowError(core.OrbitCryptoError);
     }
 
     // Advance clock > SKIPPED_KEY_TTL_MS (7d) + decrypt one more packet -> expired skipped keys pruned to 0!
-    const finalMsg = core.ratchetEncrypt(a, encodeUtf8("after-ttl"));
-    const afterTtl = core.ratchetDecrypt(b, finalMsg.packet, {
+    const finalMsg = internal.ratchetEncrypt(a, encodeUtf8("after-ttl"));
+    const afterTtl = internal.ratchetDecrypt(b, finalMsg.packet, {
       nowMs: 1_000_000 + core.SKIPPED_KEY_TTL_MS + 100_000,
     });
     expect(afterTtl.state.skippedKeys.size).toBe(0);

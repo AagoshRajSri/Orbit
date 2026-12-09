@@ -1,4 +1,7 @@
-import { describe, expect, it } from "vitest";
+import {
+  describe,
+  expect,
+  it } from "vitest";
 import {
   AEAD_TAG_BYTES,
   CLOCK_SKEW_TOLERANCE_MS,
@@ -20,20 +23,12 @@ import {
   encodeRatchetState,
   generatePrekeyBundle,
   generateRecoveryPhrase,
-  initResponderRatchet,
-  initSenderRatchet,
-  openSealedEnvelope,
   padSealedPlaintext,
-  pqxdhInitiate,
-  pqxdhRespond,
   randomBytes,
-  ratchetDecrypt,
-  ratchetEncrypt,
   receiveOnGlarePair,
   resolveHandshakeGlare,
   resolveSealedSenderContact,
   rotatePrekeyBundle,
-  sealEnvelope,
   unpadSealedPlaintext,
   validateRecoveryPhrase,
   verifyPrekeyBundle,
@@ -42,6 +37,16 @@ import {
   type PublicIdentityTuple,
   type RatchetState,
 } from "../src/index.js";
+import {
+  initResponderRatchet,
+  initSenderRatchet,
+  openSealedEnvelope,
+  pqxdhInitiate,
+  pqxdhRespond,
+  ratchetDecrypt,
+  ratchetEncrypt,
+  sealEnvelope,
+} from "../src/internal.js";
 
 function id(deviceId = 1): LongTermIdentity {
   return deriveLongTermIdentity(randomBytes(32), { deviceId });
@@ -122,7 +127,7 @@ describe("M3 Mutation Killers (pushing all 5 core files >= 90%)", () => {
 
     // No-OTK initiate & header encode/decode roundtrip (hasOpk=0, pqIsOneTime=0)
     const lrBundle = { ...b0.publicBundle, opk: undefined, pqOt: undefined };
-    const initLr = pqxdhInitiate({ senderIdentity: alice, recipientBundle: lrBundle, nowMs: t0, allowOtkFallback: true });
+    const initLr = pqxdhInitiate({ senderIdentity: alice, recipientBundle: lrBundle, nowMs: t0, allowOtkFallback: true, tofu: true });
     const decLr = decodePQXDHHeader(encodePQXDHHeader(initLr.header));
     expect(decLr.hasOpk).toBe(false);
     expect(decLr.opkId).toBeUndefined();
@@ -136,7 +141,8 @@ describe("M3 Mutation Killers (pushing all 5 core files >= 90%)", () => {
       pqxdhInitiate({
         senderIdentity: alice,
         recipientBundle: b0.publicBundle,
-        pinnedPeer: { ...bobTuple, ikSigPub: badSig },
+        expectedIdentity: { ...bobTuple, ikSigPub: badSig },
+        expectedInboxId: bob.inboxId,
         nowMs: t0,
       })
     ).toThrow(/KEY_CHANGED/);
@@ -147,7 +153,8 @@ describe("M3 Mutation Killers (pushing all 5 core files >= 90%)", () => {
       pqxdhInitiate({
         senderIdentity: alice,
         recipientBundle: b0.publicBundle,
-        pinnedPeer: { ...bobTuple, ikDhPub: badDh },
+        expectedIdentity: { ...bobTuple, ikDhPub: badDh },
+        expectedInboxId: bob.inboxId,
         nowMs: t0,
       })
     ).toThrow(/KEY_CHANGED/);
@@ -156,7 +163,8 @@ describe("M3 Mutation Killers (pushing all 5 core files >= 90%)", () => {
       pqxdhInitiate({
         senderIdentity: alice,
         recipientBundle: b0.publicBundle,
-        pinnedPeer: { ...bobTuple, deviceId: 2 },
+        expectedIdentity: { ...bobTuple, deviceId: 2 },
+        expectedInboxId: bob.inboxId,
         nowMs: t0,
       })
     ).toThrow(/KEY_CHANGED/);
@@ -227,7 +235,7 @@ describe("M3 Mutation Killers (pushing all 5 core files >= 90%)", () => {
     const alice = id(1);
     const bob = id(1);
     const bGen = generatePrekeyBundle(bob, { nowMs: t0 });
-    const init = pqxdhInitiate({ senderIdentity: alice, recipientBundle: bGen.publicBundle, nowMs: t0 });
+    const init = pqxdhInitiate({ senderIdentity: alice, recipientBundle: bGen.publicBundle, nowMs: t0, tofu: true });
 
     // Caller buffer isolation in initResponderRatchet
     const skCopy = init.sessionKey.slice();
@@ -437,6 +445,7 @@ describe("M3 Mutation Killers (pushing all 5 core files >= 90%)", () => {
       recipientBundle: b0.publicBundle,
       nowMs: t0,
       allowOtkFallback: true,
+      tofu: true,
     });
     const aRatchet = initSenderRatchet(init.sessionKey, init.ad, b0.publicBundle.spkPub);
     const enc0 = ratchetEncrypt(aRatchet, new TextEncoder().encode("no-otk-init"));
@@ -677,7 +686,7 @@ describe("M3 Mutation Killers (pushing all 5 core files >= 90%)", () => {
     const opkPrivRef = bWithOtk.secrets.opks.get(bWithOtk.publicBundle.opk?.id ?? -1)?.priv;
     const pqPrivRef = bWithOtk.secrets.pqOts.get(bWithOtk.publicBundle.pqOt?.id ?? -1)?.priv;
     if (!opkPrivRef || !pqPrivRef) throw new Error("expected OTK priv refs");
-    const initOtk = pqxdhInitiate({ senderIdentity: alice, recipientBundle: bWithOtk.publicBundle, nowMs: t0 });
+    const initOtk = pqxdhInitiate({ senderIdentity: alice, recipientBundle: bWithOtk.publicBundle, nowMs: t0, tofu: true });
     const rOtk = initSenderRatchet(initOtk.sessionKey, initOtk.ad, bWithOtk.publicBundle.spkPub);
     const encOtk = ratchetEncrypt(rOtk, new TextEncoder().encode("otk-zero"));
     const envOtk = sealEnvelope({

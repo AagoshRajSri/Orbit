@@ -1,0 +1,405 @@
+# Tool: Proverif 2.05. Cryptographic protocol verifier, by Bruno Blanchet, Vincent Cheval, and Marc Sylvestre
+# Git: 7d3ff0e
+# Model: model/orbit_protocol_replay.pv
+Linear part:
+exp(exp(g,x),y) = exp(exp(g,y),x)
+Completing equations...
+Completed equations:
+exp(exp(g,x),y) = exp(exp(g,y),x)
+Convergent part: No equation.
+Process 0 (that is, the initial process):
+{1}new idA: inbox_id;
+{2}new ikA_sig: ssk;
+{3}new ikA_dh: sk;
+{4}new idB: inbox_id;
+{5}new ikB_sig: ssk;
+{6}new ikB_dh: sk;
+{7}new spkB: sk;
+{8}new k_env: key;
+{9}new opkB: sk;
+{10}new pqB: kem_sk;
+{11}out(c, (idA,vk(ikA_sig),exp(g,ikA_dh),idB,vk(ikB_sig),exp(g,ikB_dh),exp(g,spkB),exp(g,opkB),kem_pub(pqB)));
+(
+    {12}let idA_inbox: inbox_id = idA in
+    {13}let ikA_sig_1: ssk = ikA_sig in
+    {14}let ikA_dh_1: sk = ikA_dh in
+    {15}let idB_inbox: inbox_id = idB in
+    {16}let ikB_sig_pub: spk = vk(ikB_sig) in
+    {17}let ikB_dh_pub: G = exp(g,ikB_dh) in
+    {18}let spkB_pub: G = exp(g,spkB) in
+    {19}let k_env_1: key = k_env in
+    {20}let opkB_pub: G = exp(g,opkB) in
+    {21}let pqB_pub: kem_pk = kem_pub(pqB) in
+    {22}new ekA: sk;
+    {23}new r_pq: seed;
+    {24}new m1: bitstring;
+    {25}let ct_kem: bitstring = kem_encap_ct(pqB_pub,r_pq) in
+    {26}let sk_root: key = kdf_pqxdh(exp(spkB_pub,ikA_dh_1),exp(ikB_dh_pub,ekA),exp(spkB_pub,ekA),exp(opkB_pub,ekA),kem_encap_ss(pqB_pub,r_pq),(vk(ikA_sig_1),exp(g,ikA_dh_1),ikB_sig_pub,ikB_dh_pub,spkB_pub,opkB_pub,pqB_pub,exp(g,ekA),ct_kem)) in
+    {27}let ad: bitstring = (vk(ikA_sig_1),exp(g,ikA_dh_1),ikB_sig_pub,ikB_dh_pub) in
+    {28}new dhsA: sk;
+    {29}let dhsA_pub: G = exp(g,dhsA) in
+    {30}let mk1: key = kdf_ck_mk(kdf_rk_chain(sk_root,exp(spkB_pub,dhsA))) in
+    {31}event SendMsg1(vk(ikA_sig_1),ikB_sig_pub,m1);
+    {32}let inner1: bitstring = aead_enc(mk1,m1,(ad,dhsA_pub)) in
+    {33}new ek_ss: sk;
+    {34}let ek_ss_pub: G = exp(g,ek_ss) in
+    {35}let id_bind_sig: bitstring = sign((vk(ikA_sig_1),exp(g,ikA_dh_1)),ikA_sig_1) in
+    {36}let k_mac: key = kdf_ss_mac(exp(ikB_dh_pub,ikA_dh_1),ek_ss_pub,vk(ikA_sig_1),exp(g,ikA_dh_1),ikB_sig_pub,ikB_dh_pub) in
+    {37}let ss_mac: bitstring = hmac(k_mac,(idB_inbox,ek_ss_pub,idA_inbox,vk(ikA_sig_1),exp(g,ikA_dh_1),id_bind_sig,exp(g,ekA),ct_kem,dhsA_pub,inner1)) in
+    {38}let sealed_ct: bitstring = aead_enc(k_env_1,(idA_inbox,vk(ikA_sig_1),exp(g,ikA_dh_1),id_bind_sig,ss_mac,exp(g,ekA),ct_kem,dhsA_pub,inner1),(idB_inbox,ek_ss_pub)) in
+    {39}out(c, (idB_inbox,ek_ss_pub,sealed_ct))
+) | (
+    {40}let idB_inbox_1: inbox_id = idB in
+    {41}let ikB_sig_1: ssk = ikB_sig in
+    {42}let ikB_dh_1: sk = ikB_dh in
+    {43}let spkB_1: sk = spkB in
+    {44}let k_env_2: key = k_env in
+    {45}let opkB_1: sk = opkB in
+    {46}let pqB_1: kem_sk = pqB in
+    {47}let ikA_sig_pinned: spk = vk(ikA_sig) in
+    {48}let ikA_dh_pinned: G = exp(g,ikA_dh) in
+    {49}in(c, (=idB_inbox_1,ek_ss_pub_1: G,sealed_ct_1: bitstring));
+    {50}let (idA_claim: inbox_id,ikA_sig_pub: spk,ikA_dh_pub: G,id_bind_sig_1: bitstring,ss_mac_1: bitstring,ekA_pub: G,ct_kem_1: bitstring,dhsA_pub_1: G,inner1_1: bitstring) = aead_dec(sealed_ct_1,k_env_2,(idB_inbox_1,ek_ss_pub_1)) in
+    {51}let (=ikA_sig_pub,=ikA_dh_pub) = checksign(id_bind_sig_1,ikA_sig_pub) in
+    {52}if ((ikA_sig_pub = ikA_sig_pinned) && (ikA_dh_pub = ikA_dh_pinned)) then
+    {53}let k_mac_1: key = kdf_ss_mac(exp(ikA_dh_pub,ikB_dh_1),ek_ss_pub_1,ikA_sig_pub,ikA_dh_pub,vk(ikB_sig_1),exp(g,ikB_dh_1)) in
+    {54}if (ss_mac_1 = hmac(k_mac_1,(idB_inbox_1,ek_ss_pub_1,idA_claim,ikA_sig_pub,ikA_dh_pub,id_bind_sig_1,ekA_pub,ct_kem_1,dhsA_pub_1,inner1_1))) then
+    {55}let init_tag: bitstring = (ekA_pub,ct_kem_1) in
+    {62}get seen_init(=init_tag) in
+        0
+    else
+        {56}let sk_root_1: key = kdf_pqxdh(exp(ikA_dh_pub,spkB_1),exp(ekA_pub,ikB_dh_1),exp(ekA_pub,spkB_1),exp(ekA_pub,opkB_1),kem_decap(ct_kem_1,pqB_1),(ikA_sig_pub,ikA_dh_pub,vk(ikB_sig_1),exp(g,ikB_dh_1),exp(g,spkB_1),exp(g,opkB_1),kem_pub(pqB_1),ekA_pub,ct_kem_1)) in
+        {57}let ad_1: bitstring = (ikA_sig_pub,ikA_dh_pub,vk(ikB_sig_1),exp(g,ikB_dh_1)) in
+        {58}let mk1_1: key = kdf_ck_mk(kdf_rk_chain(sk_root_1,exp(dhsA_pub_1,spkB_1))) in
+        {59}let m1_1: bitstring = aead_dec(inner1_1,mk1_1,(ad_1,dhsA_pub_1)) in
+        {60}insert seen_init(init_tag);
+        {61}event RecvMsg1(ikA_sig_pub,vk(ikB_sig_1),m1_1)
+)
+
+--  Process 1 (that is, process 0, with let moved downwards):
+{1}new idA: inbox_id;
+{2}new ikA_sig: ssk;
+{3}new ikA_dh: sk;
+{4}new idB: inbox_id;
+{5}new ikB_sig: ssk;
+{6}new ikB_dh: sk;
+{7}new spkB: sk;
+{8}new k_env: key;
+{9}new opkB: sk;
+{10}new pqB: kem_sk;
+{11}out(c, (idA,vk(ikA_sig),exp(g,ikA_dh),idB,vk(ikB_sig),exp(g,ikB_dh),exp(g,spkB),exp(g,opkB),kem_pub(pqB)));
+(
+    {22}new ekA: sk;
+    {23}new r_pq: seed;
+    {24}new m1: bitstring;
+    {28}new dhsA: sk;
+    {16}let ikB_sig_pub: spk = vk(ikB_sig) in
+    {13}let ikA_sig_1: ssk = ikA_sig in
+    {31}event SendMsg1(vk(ikA_sig_1),ikB_sig_pub,m1);
+    {33}new ek_ss: sk;
+    {34}let ek_ss_pub: G = exp(g,ek_ss) in
+    {17}let ikB_dh_pub: G = exp(g,ikB_dh) in
+    {14}let ikA_dh_1: sk = ikA_dh in
+    {36}let k_mac: key = kdf_ss_mac(exp(ikB_dh_pub,ikA_dh_1),ek_ss_pub,vk(ikA_sig_1),exp(g,ikA_dh_1),ikB_sig_pub,ikB_dh_pub) in
+    {35}let id_bind_sig: bitstring = sign((vk(ikA_sig_1),exp(g,ikA_dh_1)),ikA_sig_1) in
+    {21}let pqB_pub: kem_pk = kem_pub(pqB) in
+    {25}let ct_kem: bitstring = kem_encap_ct(pqB_pub,r_pq) in
+    {20}let opkB_pub: G = exp(g,opkB) in
+    {18}let spkB_pub: G = exp(g,spkB) in
+    {26}let sk_root: key = kdf_pqxdh(exp(spkB_pub,ikA_dh_1),exp(ikB_dh_pub,ekA),exp(spkB_pub,ekA),exp(opkB_pub,ekA),kem_encap_ss(pqB_pub,r_pq),(vk(ikA_sig_1),exp(g,ikA_dh_1),ikB_sig_pub,ikB_dh_pub,spkB_pub,opkB_pub,pqB_pub,exp(g,ekA),ct_kem)) in
+    {30}let mk1: key = kdf_ck_mk(kdf_rk_chain(sk_root,exp(spkB_pub,dhsA))) in
+    {29}let dhsA_pub: G = exp(g,dhsA) in
+    {27}let ad: bitstring = (vk(ikA_sig_1),exp(g,ikA_dh_1),ikB_sig_pub,ikB_dh_pub) in
+    {32}let inner1: bitstring = aead_enc(mk1,m1,(ad,dhsA_pub)) in
+    {15}let idB_inbox: inbox_id = idB in
+    {12}let idA_inbox: inbox_id = idA in
+    {37}let ss_mac: bitstring = hmac(k_mac,(idB_inbox,ek_ss_pub,idA_inbox,vk(ikA_sig_1),exp(g,ikA_dh_1),id_bind_sig,exp(g,ekA),ct_kem,dhsA_pub,inner1)) in
+    {19}let k_env_1: key = k_env in
+    {38}let sealed_ct: bitstring = aead_enc(k_env_1,(idA_inbox,vk(ikA_sig_1),exp(g,ikA_dh_1),id_bind_sig,ss_mac,exp(g,ekA),ct_kem,dhsA_pub,inner1),(idB_inbox,ek_ss_pub)) in
+    {39}out(c, (idB_inbox,ek_ss_pub,sealed_ct))
+) | (
+    {40}let idB_inbox_1: inbox_id = idB in
+    {49}in(c, (=idB_inbox_1,ek_ss_pub_1: G,sealed_ct_1: bitstring));
+    {44}let k_env_2: key = k_env in
+    {50}let (idA_claim: inbox_id,ikA_sig_pub: spk,ikA_dh_pub: G,id_bind_sig_1: bitstring,ss_mac_1: bitstring,ekA_pub: G,ct_kem_1: bitstring,dhsA_pub_1: G,inner1_1: bitstring) = aead_dec(sealed_ct_1,k_env_2,(idB_inbox_1,ek_ss_pub_1)) in
+    {51}let (=ikA_sig_pub,=ikA_dh_pub) = checksign(id_bind_sig_1,ikA_sig_pub) in
+    {48}let ikA_dh_pinned: G = exp(g,ikA_dh) in
+    {47}let ikA_sig_pinned: spk = vk(ikA_sig) in
+    {52}if ((ikA_sig_pub = ikA_sig_pinned) && (ikA_dh_pub = ikA_dh_pinned)) then
+    {42}let ikB_dh_1: sk = ikB_dh in
+    {41}let ikB_sig_1: ssk = ikB_sig in
+    {53}let k_mac_1: key = kdf_ss_mac(exp(ikA_dh_pub,ikB_dh_1),ek_ss_pub_1,ikA_sig_pub,ikA_dh_pub,vk(ikB_sig_1),exp(g,ikB_dh_1)) in
+    {54}if (ss_mac_1 = hmac(k_mac_1,(idB_inbox_1,ek_ss_pub_1,idA_claim,ikA_sig_pub,ikA_dh_pub,id_bind_sig_1,ekA_pub,ct_kem_1,dhsA_pub_1,inner1_1))) then
+    {55}let init_tag: bitstring = (ekA_pub,ct_kem_1) in
+    {62}get seen_init(=init_tag) in
+        0
+    else
+        {46}let pqB_1: kem_sk = pqB in
+        {45}let opkB_1: sk = opkB in
+        {43}let spkB_1: sk = spkB in
+        {56}let sk_root_1: key = kdf_pqxdh(exp(ikA_dh_pub,spkB_1),exp(ekA_pub,ikB_dh_1),exp(ekA_pub,spkB_1),exp(ekA_pub,opkB_1),kem_decap(ct_kem_1,pqB_1),(ikA_sig_pub,ikA_dh_pub,vk(ikB_sig_1),exp(g,ikB_dh_1),exp(g,spkB_1),exp(g,opkB_1),kem_pub(pqB_1),ekA_pub,ct_kem_1)) in
+        {58}let mk1_1: key = kdf_ck_mk(kdf_rk_chain(sk_root_1,exp(dhsA_pub_1,spkB_1))) in
+        {57}let ad_1: bitstring = (ikA_sig_pub,ikA_dh_pub,vk(ikB_sig_1),exp(g,ikB_dh_1)) in
+        {59}let m1_1: bitstring = aead_dec(inner1_1,mk1_1,(ad_1,dhsA_pub_1)) in
+        {60}insert seen_init(init_tag);
+        {61}event RecvMsg1(ikA_sig_pub,vk(ikB_sig_1),m1_1)
+)
+
+-- Query not (event(SendMsg1(a,b,m1_2)) && attacker_bitstring(m1_2)) in process 1.
+Translating the process into Horn clauses...
+Completing...
+200 rules inserted. Base: 200 rules (123 with conclusion selected). Queue: 166 rules.
+400 rules inserted. Base: 305 rules (164 with conclusion selected). Queue: 165 rules.
+600 rules inserted. Base: 497 rules (164 with conclusion selected). Queue: 65 rules.
+800 rules inserted. Base: 697 rules (165 with conclusion selected). Queue: 64 rules.
+1000 rules inserted. Base: 897 rules (165 with conclusion selected). Queue: 85 rules.
+1200 rules inserted. Base: 1003 rules (165 with conclusion selected). Queue: 25 rules.
+1400 rules inserted. Base: 1030 rules (165 with conclusion selected). Queue: 18 rules.
+Starting query not (event(SendMsg1(a,b,m1_2)) && attacker_bitstring(m1_2))
+RESULT not (event(SendMsg1(a,b,m1_2)) && attacker_bitstring(m1_2)) is true.
+-- Query not event(RecvMsg1(a,b,m)) in process 1.
+Translating the process into Horn clauses...
+Completing...
+200 rules inserted. Base: 200 rules (123 with conclusion selected). Queue: 231 rules.
+400 rules inserted. Base: 368 rules (163 with conclusion selected). Queue: 230 rules.
+600 rules inserted. Base: 497 rules (163 with conclusion selected). Queue: 229 rules.
+800 rules inserted. Base: 695 rules (163 with conclusion selected). Queue: 130 rules.
+1000 rules inserted. Base: 895 rules (165 with conclusion selected). Queue: 128 rules.
+1200 rules inserted. Base: 1095 rules (165 with conclusion selected). Queue: 128 rules.
+1400 rules inserted. Base: 1295 rules (165 with conclusion selected). Queue: 128 rules.
+1600 rules inserted. Base: 1495 rules (165 with conclusion selected). Queue: 129 rules.
+1800 rules inserted. Base: 1603 rules (165 with conclusion selected). Queue: 136 rules.
+2000 rules inserted. Base: 1658 rules (165 with conclusion selected). Queue: 36 rules.
+2200 rules inserted. Base: 1642 rules (165 with conclusion selected). Queue: 25 rules.
+Starting query not event(RecvMsg1(a,b,m))
+goal reachable: event(RecvMsg1(vk(ikA_sig[]),vk(ikB_sig[]),m1[]))
+
+Derivation:
+
+1. The message (idB[],exp(g,ek_ss[]),aead_enc(k_env[],(idA[],vk(ikA_sig[]),exp(g,ikA_dh[]),sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[]),hmac(kdf_ss_mac(exp(exp(g,ikB_dh[]),ikA_dh[]),exp(g,ek_ss[]),vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),(idB[],exp(g,ek_ss[]),idA[],vk(ikA_sig[]),exp(g,ikA_dh[]),sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[]),exp(g,ekA[]),kem_encap_ct(kem_pub(pqB[]),r_pq[]),exp(g,dhsA[]),aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(exp(g,ikB_dh[]),ekA[]),exp(exp(g,spkB[]),ekA[]),exp(exp(g,opkB[]),ekA[]),kem_encap_ss(kem_pub(pqB[]),r_pq[]),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,opkB[]),kem_pub(pqB[]),exp(g,ekA[]),kem_encap_ct(kem_pub(pqB[]),r_pq[]))),exp(exp(g,spkB[]),dhsA[]))),m1[],((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),exp(g,dhsA[]))))),exp(g,ekA[]),kem_encap_ct(kem_pub(pqB[]),r_pq[]),exp(g,dhsA[]),aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(exp(g,ikB_dh[]),ekA[]),exp(exp(g,spkB[]),ekA[]),exp(exp(g,opkB[]),ekA[]),kem_encap_ss(kem_pub(pqB[]),r_pq[]),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,opkB[]),kem_pub(pqB[]),exp(g,ekA[]),kem_encap_ct(kem_pub(pqB[]),r_pq[]))),exp(exp(g,spkB[]),dhsA[]))),m1[],((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),exp(g,dhsA[])))),(idB[],exp(g,ek_ss[])))) may be sent to the attacker at output {39}.
+attacker_bitstring((idB[],exp(g,ek_ss[]),aead_enc(k_env[],(idA[],vk(ikA_sig[]),exp(g,ikA_dh[]),sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[]),hmac(kdf_ss_mac(exp(exp(g,ikB_dh[]),ikA_dh[]),exp(g,ek_ss[]),vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),(idB[],exp(g,ek_ss[]),idA[],vk(ikA_sig[]),exp(g,ikA_dh[]),sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[]),exp(g,ekA[]),kem_encap_ct(kem_pub(pqB[]),r_pq[]),exp(g,dhsA[]),aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(exp(g,ikB_dh[]),ekA[]),exp(exp(g,spkB[]),ekA[]),exp(exp(g,opkB[]),ekA[]),kem_encap_ss(kem_pub(pqB[]),r_pq[]),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,opkB[]),kem_pub(pqB[]),exp(g,ekA[]),kem_encap_ct(kem_pub(pqB[]),r_pq[]))),exp(exp(g,spkB[]),dhsA[]))),m1[],((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),exp(g,dhsA[]))))),exp(g,ekA[]),kem_encap_ct(kem_pub(pqB[]),r_pq[]),exp(g,dhsA[]),aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(exp(g,ikB_dh[]),ekA[]),exp(exp(g,spkB[]),ekA[]),exp(exp(g,opkB[]),ekA[]),kem_encap_ss(kem_pub(pqB[]),r_pq[]),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,opkB[]),kem_pub(pqB[]),exp(g,ekA[]),kem_encap_ct(kem_pub(pqB[]),r_pq[]))),exp(exp(g,spkB[]),dhsA[]))),m1[],((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),exp(g,dhsA[])))),(idB[],exp(g,ek_ss[]))))).
+
+2. By 1, the attacker may know (idB[],exp(g,ek_ss[]),aead_enc(k_env[],(idA[],vk(ikA_sig[]),exp(g,ikA_dh[]),sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[]),hmac(kdf_ss_mac(exp(exp(g,ikB_dh[]),ikA_dh[]),exp(g,ek_ss[]),vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),(idB[],exp(g,ek_ss[]),idA[],vk(ikA_sig[]),exp(g,ikA_dh[]),sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[]),exp(g,ekA[]),kem_encap_ct(kem_pub(pqB[]),r_pq[]),exp(g,dhsA[]),aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(exp(g,ikB_dh[]),ekA[]),exp(exp(g,spkB[]),ekA[]),exp(exp(g,opkB[]),ekA[]),kem_encap_ss(kem_pub(pqB[]),r_pq[]),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,opkB[]),kem_pub(pqB[]),exp(g,ekA[]),kem_encap_ct(kem_pub(pqB[]),r_pq[]))),exp(exp(g,spkB[]),dhsA[]))),m1[],((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),exp(g,dhsA[]))))),exp(g,ekA[]),kem_encap_ct(kem_pub(pqB[]),r_pq[]),exp(g,dhsA[]),aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(exp(g,ikB_dh[]),ekA[]),exp(exp(g,spkB[]),ekA[]),exp(exp(g,opkB[]),ekA[]),kem_encap_ss(kem_pub(pqB[]),r_pq[]),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,opkB[]),kem_pub(pqB[]),exp(g,ekA[]),kem_encap_ct(kem_pub(pqB[]),r_pq[]))),exp(exp(g,spkB[]),dhsA[]))),m1[],((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),exp(g,dhsA[])))),(idB[],exp(g,ek_ss[])))).
+Using the function 3-proj-inbox_id-G-bitstring-tuple the attacker may obtain aead_enc(k_env[],(idA[],vk(ikA_sig[]),exp(g,ikA_dh[]),sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[]),hmac(kdf_ss_mac(exp(exp(g,ikB_dh[]),ikA_dh[]),exp(g,ek_ss[]),vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),(idB[],exp(g,ek_ss[]),idA[],vk(ikA_sig[]),exp(g,ikA_dh[]),sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[]),exp(g,ekA[]),kem_encap_ct(kem_pub(pqB[]),r_pq[]),exp(g,dhsA[]),aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(exp(g,ikB_dh[]),ekA[]),exp(exp(g,spkB[]),ekA[]),exp(exp(g,opkB[]),ekA[]),kem_encap_ss(kem_pub(pqB[]),r_pq[]),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,opkB[]),kem_pub(pqB[]),exp(g,ekA[]),kem_encap_ct(kem_pub(pqB[]),r_pq[]))),exp(exp(g,spkB[]),dhsA[]))),m1[],((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),exp(g,dhsA[]))))),exp(g,ekA[]),kem_encap_ct(kem_pub(pqB[]),r_pq[]),exp(g,dhsA[]),aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(exp(g,ikB_dh[]),ekA[]),exp(exp(g,spkB[]),ekA[]),exp(exp(g,opkB[]),ekA[]),kem_encap_ss(kem_pub(pqB[]),r_pq[]),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,opkB[]),kem_pub(pqB[]),exp(g,ekA[]),kem_encap_ct(kem_pub(pqB[]),r_pq[]))),exp(exp(g,spkB[]),dhsA[]))),m1[],((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),exp(g,dhsA[])))),(idB[],exp(g,ek_ss[]))).
+attacker_bitstring(aead_enc(k_env[],(idA[],vk(ikA_sig[]),exp(g,ikA_dh[]),sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[]),hmac(kdf_ss_mac(exp(exp(g,ikB_dh[]),ikA_dh[]),exp(g,ek_ss[]),vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),(idB[],exp(g,ek_ss[]),idA[],vk(ikA_sig[]),exp(g,ikA_dh[]),sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[]),exp(g,ekA[]),kem_encap_ct(kem_pub(pqB[]),r_pq[]),exp(g,dhsA[]),aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(exp(g,ikB_dh[]),ekA[]),exp(exp(g,spkB[]),ekA[]),exp(exp(g,opkB[]),ekA[]),kem_encap_ss(kem_pub(pqB[]),r_pq[]),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,opkB[]),kem_pub(pqB[]),exp(g,ekA[]),kem_encap_ct(kem_pub(pqB[]),r_pq[]))),exp(exp(g,spkB[]),dhsA[]))),m1[],((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),exp(g,dhsA[]))))),exp(g,ekA[]),kem_encap_ct(kem_pub(pqB[]),r_pq[]),exp(g,dhsA[]),aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(exp(g,ikB_dh[]),ekA[]),exp(exp(g,spkB[]),ekA[]),exp(exp(g,opkB[]),ekA[]),kem_encap_ss(kem_pub(pqB[]),r_pq[]),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,opkB[]),kem_pub(pqB[]),exp(g,ekA[]),kem_encap_ct(kem_pub(pqB[]),r_pq[]))),exp(exp(g,spkB[]),dhsA[]))),m1[],((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),exp(g,dhsA[])))),(idB[],exp(g,ek_ss[])))).
+
+3. The message (idB[],exp(g,ek_ss[]),aead_enc(k_env[],(idA[],vk(ikA_sig[]),exp(g,ikA_dh[]),sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[]),hmac(kdf_ss_mac(exp(exp(g,ikA_dh[]),ikB_dh[]),exp(g,ek_ss[]),vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),(idB[],exp(g,ek_ss[]),idA[],vk(ikA_sig[]),exp(g,ikA_dh[]),sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[]),exp(g,ekA[]),kem_encap_ct(kem_pub(pqB[]),r_pq[]),exp(g,dhsA[]),aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,ikA_dh[]),spkB[]),exp(exp(g,ekA[]),ikB_dh[]),exp(exp(g,ekA[]),spkB[]),exp(exp(g,ekA[]),opkB[]),kem_encap_ss(kem_pub(pqB[]),r_pq[]),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,opkB[]),kem_pub(pqB[]),exp(g,ekA[]),kem_encap_ct(kem_pub(pqB[]),r_pq[]))),exp(exp(g,dhsA[]),spkB[]))),m1[],((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),exp(g,dhsA[]))))),exp(g,ekA[]),kem_encap_ct(kem_pub(pqB[]),r_pq[]),exp(g,dhsA[]),aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,ikA_dh[]),spkB[]),exp(exp(g,ekA[]),ikB_dh[]),exp(exp(g,ekA[]),spkB[]),exp(exp(g,ekA[]),opkB[]),kem_encap_ss(kem_pub(pqB[]),r_pq[]),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,opkB[]),kem_pub(pqB[]),exp(g,ekA[]),kem_encap_ct(kem_pub(pqB[]),r_pq[]))),exp(exp(g,dhsA[]),spkB[]))),m1[],((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),exp(g,dhsA[])))),(idB[],exp(g,ek_ss[])))) may be sent to the attacker at output {39}.
+attacker_bitstring((idB[],exp(g,ek_ss[]),aead_enc(k_env[],(idA[],vk(ikA_sig[]),exp(g,ikA_dh[]),sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[]),hmac(kdf_ss_mac(exp(exp(g,ikA_dh[]),ikB_dh[]),exp(g,ek_ss[]),vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),(idB[],exp(g,ek_ss[]),idA[],vk(ikA_sig[]),exp(g,ikA_dh[]),sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[]),exp(g,ekA[]),kem_encap_ct(kem_pub(pqB[]),r_pq[]),exp(g,dhsA[]),aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,ikA_dh[]),spkB[]),exp(exp(g,ekA[]),ikB_dh[]),exp(exp(g,ekA[]),spkB[]),exp(exp(g,ekA[]),opkB[]),kem_encap_ss(kem_pub(pqB[]),r_pq[]),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,opkB[]),kem_pub(pqB[]),exp(g,ekA[]),kem_encap_ct(kem_pub(pqB[]),r_pq[]))),exp(exp(g,dhsA[]),spkB[]))),m1[],((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),exp(g,dhsA[]))))),exp(g,ekA[]),kem_encap_ct(kem_pub(pqB[]),r_pq[]),exp(g,dhsA[]),aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,ikA_dh[]),spkB[]),exp(exp(g,ekA[]),ikB_dh[]),exp(exp(g,ekA[]),spkB[]),exp(exp(g,ekA[]),opkB[]),kem_encap_ss(kem_pub(pqB[]),r_pq[]),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,opkB[]),kem_pub(pqB[]),exp(g,ekA[]),kem_encap_ct(kem_pub(pqB[]),r_pq[]))),exp(exp(g,dhsA[]),spkB[]))),m1[],((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),exp(g,dhsA[])))),(idB[],exp(g,ek_ss[]))))).
+
+4. By 3, the attacker may know (idB[],exp(g,ek_ss[]),aead_enc(k_env[],(idA[],vk(ikA_sig[]),exp(g,ikA_dh[]),sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[]),hmac(kdf_ss_mac(exp(exp(g,ikA_dh[]),ikB_dh[]),exp(g,ek_ss[]),vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),(idB[],exp(g,ek_ss[]),idA[],vk(ikA_sig[]),exp(g,ikA_dh[]),sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[]),exp(g,ekA[]),kem_encap_ct(kem_pub(pqB[]),r_pq[]),exp(g,dhsA[]),aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,ikA_dh[]),spkB[]),exp(exp(g,ekA[]),ikB_dh[]),exp(exp(g,ekA[]),spkB[]),exp(exp(g,ekA[]),opkB[]),kem_encap_ss(kem_pub(pqB[]),r_pq[]),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,opkB[]),kem_pub(pqB[]),exp(g,ekA[]),kem_encap_ct(kem_pub(pqB[]),r_pq[]))),exp(exp(g,dhsA[]),spkB[]))),m1[],((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),exp(g,dhsA[]))))),exp(g,ekA[]),kem_encap_ct(kem_pub(pqB[]),r_pq[]),exp(g,dhsA[]),aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,ikA_dh[]),spkB[]),exp(exp(g,ekA[]),ikB_dh[]),exp(exp(g,ekA[]),spkB[]),exp(exp(g,ekA[]),opkB[]),kem_encap_ss(kem_pub(pqB[]),r_pq[]),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,opkB[]),kem_pub(pqB[]),exp(g,ekA[]),kem_encap_ct(kem_pub(pqB[]),r_pq[]))),exp(exp(g,dhsA[]),spkB[]))),m1[],((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),exp(g,dhsA[])))),(idB[],exp(g,ek_ss[])))).
+Using the function 2-proj-inbox_id-G-bitstring-tuple the attacker may obtain exp(g,ek_ss[]).
+attacker_G(exp(g,ek_ss[])).
+
+5. The message (idA[],vk(ikA_sig[]),exp(g,ikA_dh[]),idB[],vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,opkB[]),kem_pub(pqB[])) may be sent to the attacker at output {11}.
+attacker_bitstring((idA[],vk(ikA_sig[]),exp(g,ikA_dh[]),idB[],vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,opkB[]),kem_pub(pqB[]))).
+
+6. By 5, the attacker may know (idA[],vk(ikA_sig[]),exp(g,ikA_dh[]),idB[],vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,opkB[]),kem_pub(pqB[])).
+Using the function 4-proj-inbox_id-spk-G-inbox_id-spk-G-G-G-kem_pk-tuple the attacker may obtain idB[].
+attacker_inbox_id(idB[]).
+
+7. By 6, the attacker may know idB[].
+By 4, the attacker may know exp(g,ek_ss[]).
+By 2, the attacker may know aead_enc(k_env[],(idA[],vk(ikA_sig[]),exp(g,ikA_dh[]),sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[]),hmac(kdf_ss_mac(exp(exp(g,ikB_dh[]),ikA_dh[]),exp(g,ek_ss[]),vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),(idB[],exp(g,ek_ss[]),idA[],vk(ikA_sig[]),exp(g,ikA_dh[]),sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[]),exp(g,ekA[]),kem_encap_ct(kem_pub(pqB[]),r_pq[]),exp(g,dhsA[]),aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(exp(g,ikB_dh[]),ekA[]),exp(exp(g,spkB[]),ekA[]),exp(exp(g,opkB[]),ekA[]),kem_encap_ss(kem_pub(pqB[]),r_pq[]),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,opkB[]),kem_pub(pqB[]),exp(g,ekA[]),kem_encap_ct(kem_pub(pqB[]),r_pq[]))),exp(exp(g,spkB[]),dhsA[]))),m1[],((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),exp(g,dhsA[]))))),exp(g,ekA[]),kem_encap_ct(kem_pub(pqB[]),r_pq[]),exp(g,dhsA[]),aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(exp(g,ikB_dh[]),ekA[]),exp(exp(g,spkB[]),ekA[]),exp(exp(g,opkB[]),ekA[]),kem_encap_ss(kem_pub(pqB[]),r_pq[]),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,opkB[]),kem_pub(pqB[]),exp(g,ekA[]),kem_encap_ct(kem_pub(pqB[]),r_pq[]))),exp(exp(g,spkB[]),dhsA[]))),m1[],((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),exp(g,dhsA[])))),(idB[],exp(g,ek_ss[]))).
+Using the function inbox_id-G-bitstring-tuple the attacker may obtain (idB[],exp(g,ek_ss[]),aead_enc(k_env[],(idA[],vk(ikA_sig[]),exp(g,ikA_dh[]),sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[]),hmac(kdf_ss_mac(exp(exp(g,ikB_dh[]),ikA_dh[]),exp(g,ek_ss[]),vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),(idB[],exp(g,ek_ss[]),idA[],vk(ikA_sig[]),exp(g,ikA_dh[]),sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[]),exp(g,ekA[]),kem_encap_ct(kem_pub(pqB[]),r_pq[]),exp(g,dhsA[]),aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(exp(g,ikB_dh[]),ekA[]),exp(exp(g,spkB[]),ekA[]),exp(exp(g,opkB[]),ekA[]),kem_encap_ss(kem_pub(pqB[]),r_pq[]),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,opkB[]),kem_pub(pqB[]),exp(g,ekA[]),kem_encap_ct(kem_pub(pqB[]),r_pq[]))),exp(exp(g,spkB[]),dhsA[]))),m1[],((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),exp(g,dhsA[]))))),exp(g,ekA[]),kem_encap_ct(kem_pub(pqB[]),r_pq[]),exp(g,dhsA[]),aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(exp(g,ikB_dh[]),ekA[]),exp(exp(g,spkB[]),ekA[]),exp(exp(g,opkB[]),ekA[]),kem_encap_ss(kem_pub(pqB[]),r_pq[]),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,opkB[]),kem_pub(pqB[]),exp(g,ekA[]),kem_encap_ct(kem_pub(pqB[]),r_pq[]))),exp(exp(g,spkB[]),dhsA[]))),m1[],((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),exp(g,dhsA[])))),(idB[],exp(g,ek_ss[])))).
+attacker_bitstring((idB[],exp(g,ek_ss[]),aead_enc(k_env[],(idA[],vk(ikA_sig[]),exp(g,ikA_dh[]),sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[]),hmac(kdf_ss_mac(exp(exp(g,ikB_dh[]),ikA_dh[]),exp(g,ek_ss[]),vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),(idB[],exp(g,ek_ss[]),idA[],vk(ikA_sig[]),exp(g,ikA_dh[]),sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[]),exp(g,ekA[]),kem_encap_ct(kem_pub(pqB[]),r_pq[]),exp(g,dhsA[]),aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(exp(g,ikB_dh[]),ekA[]),exp(exp(g,spkB[]),ekA[]),exp(exp(g,opkB[]),ekA[]),kem_encap_ss(kem_pub(pqB[]),r_pq[]),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,opkB[]),kem_pub(pqB[]),exp(g,ekA[]),kem_encap_ct(kem_pub(pqB[]),r_pq[]))),exp(exp(g,spkB[]),dhsA[]))),m1[],((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),exp(g,dhsA[]))))),exp(g,ekA[]),kem_encap_ct(kem_pub(pqB[]),r_pq[]),exp(g,dhsA[]),aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(exp(g,ikB_dh[]),ekA[]),exp(exp(g,spkB[]),ekA[]),exp(exp(g,opkB[]),ekA[]),kem_encap_ss(kem_pub(pqB[]),r_pq[]),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,opkB[]),kem_pub(pqB[]),exp(g,ekA[]),kem_encap_ct(kem_pub(pqB[]),r_pq[]))),exp(exp(g,spkB[]),dhsA[]))),m1[],((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),exp(g,dhsA[])))),(idB[],exp(g,ek_ss[]))))).
+
+8. The message (idB[],exp(g,ek_ss[]),aead_enc(k_env[],(idA[],vk(ikA_sig[]),exp(g,ikA_dh[]),sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[]),hmac(kdf_ss_mac(exp(exp(g,ikB_dh[]),ikA_dh[]),exp(g,ek_ss[]),vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),(idB[],exp(g,ek_ss[]),idA[],vk(ikA_sig[]),exp(g,ikA_dh[]),sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[]),exp(g,ekA[]),kem_encap_ct(kem_pub(pqB[]),r_pq[]),exp(g,dhsA[]),aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(exp(g,ikB_dh[]),ekA[]),exp(exp(g,spkB[]),ekA[]),exp(exp(g,opkB[]),ekA[]),kem_encap_ss(kem_pub(pqB[]),r_pq[]),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,opkB[]),kem_pub(pqB[]),exp(g,ekA[]),kem_encap_ct(kem_pub(pqB[]),r_pq[]))),exp(exp(g,spkB[]),dhsA[]))),m1[],((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),exp(g,dhsA[]))))),exp(g,ekA[]),kem_encap_ct(kem_pub(pqB[]),r_pq[]),exp(g,dhsA[]),aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(exp(g,ikB_dh[]),ekA[]),exp(exp(g,spkB[]),ekA[]),exp(exp(g,opkB[]),ekA[]),kem_encap_ss(kem_pub(pqB[]),r_pq[]),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,opkB[]),kem_pub(pqB[]),exp(g,ekA[]),kem_encap_ct(kem_pub(pqB[]),r_pq[]))),exp(exp(g,spkB[]),dhsA[]))),m1[],((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),exp(g,dhsA[])))),(idB[],exp(g,ek_ss[])))) that the attacker may have by 7 may be received at input {49}.
+So event RecvMsg1(vk(ikA_sig[]),vk(ikB_sig[]),m1[]) may be executed at {61}.
+event(RecvMsg1(vk(ikA_sig[]),vk(ikB_sig[]),m1[])).
+
+9. By 8, event(RecvMsg1(vk(ikA_sig[]),vk(ikB_sig[]),m1[])).
+The goal is reached, represented in the following fact:
+event(RecvMsg1(vk(ikA_sig[]),vk(ikB_sig[]),m1[])).
+
+
+A more detailed output of the traces is available with
+  set traceDisplay = long.
+
+new idA: inbox_id creating idA_1 at {1}
+
+new ikA_sig: ssk creating ikA_sig_2 at {2}
+
+new ikA_dh: sk creating ikA_dh_2 at {3}
+
+new idB: inbox_id creating idB_1 at {4}
+
+new ikB_sig: ssk creating ikB_sig_2 at {5}
+
+new ikB_dh: sk creating ikB_dh_2 at {6}
+
+new spkB: sk creating spkB_2 at {7}
+
+new k_env: key creating k_env_3 at {8}
+
+new opkB: sk creating opkB_2 at {9}
+
+new pqB: kem_sk creating pqB_2 at {10}
+
+out(c, (~M,~M_1,~M_2,~M_3,~M_4,~M_5,~M_6,~M_7,~M_8)) with ~M = idA_1, ~M_1 = vk(ikA_sig_2), ~M_2 = exp(g,ikA_dh_2), ~M_3 = idB_1, ~M_4 = vk(ikB_sig_2), ~M_5 = exp(g,ikB_dh_2), ~M_6 = exp(g,spkB_2), ~M_7 = exp(g,opkB_2), ~M_8 = kem_pub(pqB_2) at {11}
+
+new ekA: sk creating ekA_1 at {22}
+
+new r_pq: seed creating r_pq_1 at {23}
+
+new m1: bitstring creating m1_2 at {24}
+
+new dhsA: sk creating dhsA_1 at {28}
+
+event SendMsg1(vk(ikA_sig_2),vk(ikB_sig_2),m1_2) at {31}
+
+new ek_ss: sk creating ek_ss_1 at {33}
+
+out(c, (~M_9,~M_10,~M_11)) with ~M_9 = idB_1, ~M_10 = exp(g,ek_ss_1), ~M_11 = aead_enc(k_env_3,(idA_1,vk(ikA_sig_2),exp(g,ikA_dh_2),sign((vk(ikA_sig_2),exp(g,ikA_dh_2)),ikA_sig_2),hmac(kdf_ss_mac(exp(exp(g,ikB_dh_2),ikA_dh_2),exp(g,ek_ss_1),vk(ikA_sig_2),exp(g,ikA_dh_2),vk(ikB_sig_2),exp(g,ikB_dh_2)),(idB_1,exp(g,ek_ss_1),idA_1,vk(ikA_sig_2),exp(g,ikA_dh_2),sign((vk(ikA_sig_2),exp(g,ikA_dh_2)),ikA_sig_2),exp(g,ekA_1),kem_encap_ct(kem_pub(pqB_2),r_pq_1),exp(g,dhsA_1),aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB_2),ikA_dh_2),exp(exp(g,ikB_dh_2),ekA_1),exp(exp(g,spkB_2),ekA_1),exp(exp(g,opkB_2),ekA_1),kem_encap_ss(kem_pub(pqB_2),r_pq_1),(vk(ikA_sig_2),exp(g,ikA_dh_2),vk(ikB_sig_2),exp(g,ikB_dh_2),exp(g,spkB_2),exp(g,opkB_2),kem_pub(pqB_2),exp(g,ekA_1),kem_encap_ct(kem_pub(pqB_2),r_pq_1))),exp(exp(g,spkB_2),dhsA_1))),m1_2,((vk(ikA_sig_2),exp(g,ikA_dh_2),vk(ikB_sig_2),exp(g,ikB_dh_2)),exp(g,dhsA_1))))),exp(g,ekA_1),kem_encap_ct(kem_pub(pqB_2),r_pq_1),exp(g,dhsA_1),aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB_2),ikA_dh_2),exp(exp(g,ikB_dh_2),ekA_1),exp(exp(g,spkB_2),ekA_1),exp(exp(g,opkB_2),ekA_1),kem_encap_ss(kem_pub(pqB_2),r_pq_1),(vk(ikA_sig_2),exp(g,ikA_dh_2),vk(ikB_sig_2),exp(g,ikB_dh_2),exp(g,spkB_2),exp(g,opkB_2),kem_pub(pqB_2),exp(g,ekA_1),kem_encap_ct(kem_pub(pqB_2),r_pq_1))),exp(exp(g,spkB_2),dhsA_1))),m1_2,((vk(ikA_sig_2),exp(g,ikA_dh_2),vk(ikB_sig_2),exp(g,ikB_dh_2)),exp(g,dhsA_1)))),(idB_1,exp(g,ek_ss_1))) at {39}
+
+in(c, (~M_3,~M_10,~M_11)) with ~M_3 = idB_1, ~M_10 = exp(g,ek_ss_1), ~M_11 = aead_enc(k_env_3,(idA_1,vk(ikA_sig_2),exp(g,ikA_dh_2),sign((vk(ikA_sig_2),exp(g,ikA_dh_2)),ikA_sig_2),hmac(kdf_ss_mac(exp(exp(g,ikB_dh_2),ikA_dh_2),exp(g,ek_ss_1),vk(ikA_sig_2),exp(g,ikA_dh_2),vk(ikB_sig_2),exp(g,ikB_dh_2)),(idB_1,exp(g,ek_ss_1),idA_1,vk(ikA_sig_2),exp(g,ikA_dh_2),sign((vk(ikA_sig_2),exp(g,ikA_dh_2)),ikA_sig_2),exp(g,ekA_1),kem_encap_ct(kem_pub(pqB_2),r_pq_1),exp(g,dhsA_1),aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB_2),ikA_dh_2),exp(exp(g,ikB_dh_2),ekA_1),exp(exp(g,spkB_2),ekA_1),exp(exp(g,opkB_2),ekA_1),kem_encap_ss(kem_pub(pqB_2),r_pq_1),(vk(ikA_sig_2),exp(g,ikA_dh_2),vk(ikB_sig_2),exp(g,ikB_dh_2),exp(g,spkB_2),exp(g,opkB_2),kem_pub(pqB_2),exp(g,ekA_1),kem_encap_ct(kem_pub(pqB_2),r_pq_1))),exp(exp(g,spkB_2),dhsA_1))),m1_2,((vk(ikA_sig_2),exp(g,ikA_dh_2),vk(ikB_sig_2),exp(g,ikB_dh_2)),exp(g,dhsA_1))))),exp(g,ekA_1),kem_encap_ct(kem_pub(pqB_2),r_pq_1),exp(g,dhsA_1),aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB_2),ikA_dh_2),exp(exp(g,ikB_dh_2),ekA_1),exp(exp(g,spkB_2),ekA_1),exp(exp(g,opkB_2),ekA_1),kem_encap_ss(kem_pub(pqB_2),r_pq_1),(vk(ikA_sig_2),exp(g,ikA_dh_2),vk(ikB_sig_2),exp(g,ikB_dh_2),exp(g,spkB_2),exp(g,opkB_2),kem_pub(pqB_2),exp(g,ekA_1),kem_encap_ct(kem_pub(pqB_2),r_pq_1))),exp(exp(g,spkB_2),dhsA_1))),m1_2,((vk(ikA_sig_2),exp(g,ikA_dh_2),vk(ikB_sig_2),exp(g,ikB_dh_2)),exp(g,dhsA_1)))),(idB_1,exp(g,ek_ss_1))) at {49}
+
+get seen_init(=(exp(g,ekA_1),kem_encap_ct(kem_pub(pqB_2),r_pq_1))): else branch taken at {62}
+
+insert seen_init((exp(g,ekA_1),kem_encap_ct(kem_pub(pqB_2),r_pq_1))) at {60}
+
+event RecvMsg1(vk(ikA_sig_2),vk(ikB_sig_2),m1_2) at {61} (goal)
+
+The event RecvMsg1(vk(ikA_sig_2),vk(ikB_sig_2),m1_2) is executed at {61}.
+A trace has been found.
+RESULT not event(RecvMsg1(a,b,m)) is false.
+-- Query inj-event(RecvMsg1(a,b,m)) ==> inj-event(SendMsg1(a,b,m)) in process 1.
+Translating the process into Horn clauses...
+Completing...
+200 rules inserted. Base: 200 rules (123 with conclusion selected). Queue: 231 rules.
+400 rules inserted. Base: 368 rules (163 with conclusion selected). Queue: 293 rules.
+600 rules inserted. Base: 455 rules (163 with conclusion selected). Queue: 293 rules.
+800 rules inserted. Base: 621 rules (163 with conclusion selected). Queue: 193 rules.
+1000 rules inserted. Base: 769 rules (179 with conclusion selected). Queue: 177 rules.
+1200 rules inserted. Base: 969 rules (228 with conclusion selected). Queue: 128 rules.
+1400 rules inserted. Base: 1169 rules (228 with conclusion selected). Queue: 128 rules.
+1600 rules inserted. Base: 1369 rules (228 with conclusion selected). Queue: 128 rules.
+1800 rules inserted. Base: 1563 rules (228 with conclusion selected). Queue: 189 rules.
+2000 rules inserted. Base: 1686 rules (228 with conclusion selected). Queue: 280 rules.
+2200 rules inserted. Base: 1795 rules (228 with conclusion selected). Queue: 515 rules.
+2400 rules inserted. Base: 1873 rules (228 with conclusion selected). Queue: 536 rules.
+2600 rules inserted. Base: 1932 rules (228 with conclusion selected). Queue: 553 rules.
+2800 rules inserted. Base: 2000 rules (228 with conclusion selected). Queue: 558 rules.
+3000 rules inserted. Base: 2048 rules (228 with conclusion selected). Queue: 573 rules.
+3200 rules inserted. Base: 2106 rules (228 with conclusion selected). Queue: 615 rules.
+3400 rules inserted. Base: 2286 rules (228 with conclusion selected). Queue: 989 rules.
+3600 rules inserted. Base: 2472 rules (228 with conclusion selected). Queue: 1399 rules.
+3800 rules inserted. Base: 2641 rules (228 with conclusion selected). Queue: 1714 rules.
+4000 rules inserted. Base: 2803 rules (228 with conclusion selected). Queue: 1714 rules.
+4200 rules inserted. Base: 2976 rules (228 with conclusion selected). Queue: 1714 rules.
+4400 rules inserted. Base: 3131 rules (228 with conclusion selected). Queue: 1714 rules.
+4600 rules inserted. Base: 3297 rules (228 with conclusion selected). Queue: 1714 rules.
+4800 rules inserted. Base: 3453 rules (228 with conclusion selected). Queue: 1714 rules.
+5000 rules inserted. Base: 3622 rules (228 with conclusion selected). Queue: 1714 rules.
+5200 rules inserted. Base: 3777 rules (228 with conclusion selected). Queue: 1714 rules.
+5400 rules inserted. Base: 3948 rules (228 with conclusion selected). Queue: 1714 rules.
+5600 rules inserted. Base: 4008 rules (228 with conclusion selected). Queue: 1714 rules.
+5800 rules inserted. Base: 4008 rules (228 with conclusion selected). Queue: 1714 rules.
+6000 rules inserted. Base: 4008 rules (228 with conclusion selected). Queue: 1714 rules.
+6200 rules inserted. Base: 4008 rules (228 with conclusion selected). Queue: 1714 rules.
+6400 rules inserted. Base: 4008 rules (228 with conclusion selected). Queue: 1714 rules.
+6600 rules inserted. Base: 4008 rules (228 with conclusion selected). Queue: 1714 rules.
+6800 rules inserted. Base: 4008 rules (228 with conclusion selected). Queue: 1714 rules.
+7000 rules inserted. Base: 4008 rules (228 with conclusion selected). Queue: 1714 rules.
+7200 rules inserted. Base: 4008 rules (228 with conclusion selected). Queue: 1714 rules.
+7400 rules inserted. Base: 4008 rules (228 with conclusion selected). Queue: 1714 rules.
+7600 rules inserted. Base: 4008 rules (228 with conclusion selected). Queue: 1714 rules.
+7800 rules inserted. Base: 4010 rules (228 with conclusion selected). Queue: 1718 rules.
+8000 rules inserted. Base: 4010 rules (228 with conclusion selected). Queue: 1718 rules.
+8200 rules inserted. Base: 4011 rules (228 with conclusion selected). Queue: 1720 rules.
+8400 rules inserted. Base: 4011 rules (228 with conclusion selected). Queue: 1720 rules.
+8600 rules inserted. Base: 4012 rules (228 with conclusion selected). Queue: 1722 rules.
+8800 rules inserted. Base: 4012 rules (228 with conclusion selected). Queue: 1722 rules.
+9000 rules inserted. Base: 4013 rules (228 with conclusion selected). Queue: 1724 rules.
+9200 rules inserted. Base: 4013 rules (228 with conclusion selected). Queue: 1720 rules.
+9400 rules inserted. Base: 4022 rules (228 with conclusion selected). Queue: 1728 rules.
+9600 rules inserted. Base: 4022 rules (228 with conclusion selected). Queue: 1724 rules.
+9800 rules inserted. Base: 4028 rules (228 with conclusion selected). Queue: 1729 rules.
+10000 rules inserted. Base: 4028 rules (228 with conclusion selected). Queue: 1729 rules.
+10200 rules inserted. Base: 4033 rules (228 with conclusion selected). Queue: 1738 rules.
+10400 rules inserted. Base: 4034 rules (228 with conclusion selected). Queue: 1734 rules.
+10600 rules inserted. Base: 4034 rules (228 with conclusion selected). Queue: 1734 rules.
+10800 rules inserted. Base: 4040 rules (228 with conclusion selected). Queue: 1738 rules.
+11000 rules inserted. Base: 4040 rules (228 with conclusion selected). Queue: 1734 rules.
+11200 rules inserted. Base: 4044 rules (228 with conclusion selected). Queue: 1734 rules.
+11400 rules inserted. Base: 4044 rules (228 with conclusion selected). Queue: 1730 rules.
+11600 rules inserted. Base: 4047 rules (228 with conclusion selected). Queue: 1732 rules.
+11800 rules inserted. Base: 4047 rules (228 with conclusion selected). Queue: 1732 rules.
+12000 rules inserted. Base: 4050 rules (228 with conclusion selected). Queue: 1734 rules.
+12200 rules inserted. Base: 4050 rules (228 with conclusion selected). Queue: 1734 rules.
+12400 rules inserted. Base: 4053 rules (228 with conclusion selected). Queue: 1734 rules.
+12600 rules inserted. Base: 4053 rules (228 with conclusion selected). Queue: 1737 rules.
+12800 rules inserted. Base: 4059 rules (228 with conclusion selected). Queue: 1751 rules.
+13000 rules inserted. Base: 4059 rules (228 with conclusion selected). Queue: 1753 rules.
+13200 rules inserted. Base: 4059 rules (228 with conclusion selected). Queue: 1756 rules.
+13400 rules inserted. Base: 4064 rules (228 with conclusion selected). Queue: 1770 rules.
+13600 rules inserted. Base: 4064 rules (228 with conclusion selected). Queue: 1774 rules.
+13800 rules inserted. Base: 4069 rules (228 with conclusion selected). Queue: 1788 rules.
+14000 rules inserted. Base: 4069 rules (228 with conclusion selected). Queue: 1791 rules.
+14200 rules inserted. Base: 4074 rules (228 with conclusion selected). Queue: 1806 rules.
+14400 rules inserted. Base: 4074 rules (228 with conclusion selected). Queue: 1829 rules.
+14600 rules inserted. Base: 4076 rules (228 with conclusion selected). Queue: 1850 rules.
+14800 rules inserted. Base: 4076 rules (228 with conclusion selected). Queue: 1879 rules.
+15000 rules inserted. Base: 4078 rules (228 with conclusion selected). Queue: 1902 rules.
+15200 rules inserted. Base: 4078 rules (228 with conclusion selected). Queue: 1923 rules.
+15400 rules inserted. Base: 4078 rules (228 with conclusion selected). Queue: 1941 rules.
+15600 rules inserted. Base: 4080 rules (228 with conclusion selected). Queue: 1963 rules.
+15800 rules inserted. Base: 4080 rules (228 with conclusion selected). Queue: 1988 rules.
+16000 rules inserted. Base: 4084 rules (228 with conclusion selected). Queue: 2006 rules.
+16200 rules inserted. Base: 4090 rules (228 with conclusion selected). Queue: 2017 rules.
+16400 rules inserted. Base: 4096 rules (228 with conclusion selected). Queue: 2029 rules.
+16600 rules inserted. Base: 4102 rules (228 with conclusion selected). Queue: 2040 rules.
+16800 rules inserted. Base: 4110 rules (228 with conclusion selected). Queue: 2053 rules.
+17000 rules inserted. Base: 4116 rules (228 with conclusion selected). Queue: 2066 rules.
+17200 rules inserted. Base: 4122 rules (228 with conclusion selected). Queue: 2079 rules.
+17400 rules inserted. Base: 4130 rules (228 with conclusion selected). Queue: 2095 rules.
+17600 rules inserted. Base: 4134 rules (228 with conclusion selected). Queue: 2102 rules.
+17800 rules inserted. Base: 4142 rules (228 with conclusion selected). Queue: 2117 rules.
+18000 rules inserted. Base: 4146 rules (228 with conclusion selected). Queue: 2127 rules.
+18200 rules inserted. Base: 4146 rules (228 with conclusion selected). Queue: 2127 rules.
+18400 rules inserted. Base: 4146 rules (228 with conclusion selected). Queue: 2127 rules.
+18600 rules inserted. Base: 4146 rules (228 with conclusion selected). Queue: 2127 rules.
+18800 rules inserted. Base: 4146 rules (228 with conclusion selected). Queue: 2127 rules.
+19000 rules inserted. Base: 4146 rules (228 with conclusion selected). Queue: 2127 rules.
+19200 rules inserted. Base: 4146 rules (228 with conclusion selected). Queue: 2127 rules.
+19400 rules inserted. Base: 4146 rules (228 with conclusion selected). Queue: 2127 rules.
+19600 rules inserted. Base: 4146 rules (228 with conclusion selected). Queue: 2127 rules.
+19800 rules inserted. Base: 4146 rules (228 with conclusion selected). Queue: 2127 rules.
+20000 rules inserted. Base: 4146 rules (228 with conclusion selected). Queue: 2127 rules.
+20200 rules inserted. Base: 4203 rules (228 with conclusion selected). Queue: 2071 rules.
+20400 rules inserted. Base: 4240 rules (228 with conclusion selected). Queue: 2031 rules.
+20600 rules inserted. Base: 4294 rules (228 with conclusion selected). Queue: 1964 rules.
+20800 rules inserted. Base: 4342 rules (228 with conclusion selected). Queue: 1925 rules.
+21000 rules inserted. Base: 4398 rules (228 with conclusion selected). Queue: 1867 rules.
+21200 rules inserted. Base: 4445 rules (228 with conclusion selected). Queue: 1821 rules.
+21400 rules inserted. Base: 4490 rules (228 with conclusion selected). Queue: 1772 rules.
+21600 rules inserted. Base: 4534 rules (228 with conclusion selected). Queue: 1713 rules.
+21800 rules inserted. Base: 4590 rules (228 with conclusion selected). Queue: 1662 rules.
+22000 rules inserted. Base: 4638 rules (228 with conclusion selected). Queue: 1607 rules.
+22200 rules inserted. Base: 4692 rules (228 with conclusion selected). Queue: 1526 rules.
+22400 rules inserted. Base: 4790 rules (228 with conclusion selected). Queue: 1371 rules.
+22600 rules inserted. Base: 4887 rules (228 with conclusion selected). Queue: 1225 rules.
+22800 rules inserted. Base: 4983 rules (228 with conclusion selected). Queue: 1071 rules.
+23000 rules inserted. Base: 5070 rules (228 with conclusion selected). Queue: 928 rules.
+23200 rules inserted. Base: 5162 rules (228 with conclusion selected). Queue: 774 rules.
+23400 rules inserted. Base: 5262 rules (228 with conclusion selected). Queue: 628 rules.
+23600 rules inserted. Base: 5348 rules (228 with conclusion selected). Queue: 477 rules.
+23800 rules inserted. Base: 5494 rules (228 with conclusion selected). Queue: 314 rules.
+24000 rules inserted. Base: 5694 rules (228 with conclusion selected). Queue: 114 rules.
+Starting query inj-event(RecvMsg1(a,b,m)) ==> inj-event(SendMsg1(a,b,m))
+goal reachable: b-inj-event(SendMsg1(vk(ikA_sig[]),vk(ikB_sig[]),m1[]),@occ31[]) -> inj-event(RecvMsg1(vk(ikA_sig[]),vk(ikB_sig[]),m1[]),@occ61_1)
+The hypothesis occurs strictly before the conclusion.
+Abbreviations:
+@occ61_1 = @occ61[sealed_ct_1 = aead_enc(k_env[],(idA[],vk(ikA_sig[]),exp(g,ikA_dh[]),sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[]),hmac(kdf_ss_mac(exp(exp(g,ikA_dh[]),ikB_dh[]),exp(g,ek_ss[]),vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),(idB[],exp(g,ek_ss[]),idA[],vk(ikA_sig[]),exp(g,ikA_dh[]),sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[]),exp(g,ekA[]),kem_encap_ct(kem_pub(pqB[]),r_pq[]),exp(g,dhsA[]),aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,ikA_dh[]),spkB[]),exp(exp(g,ekA[]),ikB_dh[]),exp(exp(g,ekA[]),spkB[]),exp(exp(g,ekA[]),opkB[]),kem_encap_ss(kem_pub(pqB[]),r_pq[]),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,opkB[]),kem_pub(pqB[]),exp(g,ekA[]),kem_encap_ct(kem_pub(pqB[]),r_pq[]))),exp(exp(g,dhsA[]),spkB[]))),m1[],((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),exp(g,dhsA[]))))),exp(g,ekA[]),kem_encap_ct(kem_pub(pqB[]),r_pq[]),exp(g,dhsA[]),aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,ikA_dh[]),spkB[]),exp(exp(g,ekA[]),ikB_dh[]),exp(exp(g,ekA[]),spkB[]),exp(exp(g,ekA[]),opkB[]),kem_encap_ss(kem_pub(pqB[]),r_pq[]),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,opkB[]),kem_pub(pqB[]),exp(g,ekA[]),kem_encap_ct(kem_pub(pqB[]),r_pq[]))),exp(exp(g,dhsA[]),spkB[]))),m1[],((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),exp(g,dhsA[])))),(idB[],exp(g,ek_ss[]))),ek_ss_pub_1 = exp(g,ek_ss[])]
+RESULT inj-event(RecvMsg1(a,b,m)) ==> inj-event(SendMsg1(a,b,m)) is true.
+
+--------------------------------------------------------------
+Verification summary:
+
+Query not (event(SendMsg1(a,b,m1_2)) && attacker_bitstring(m1_2)) is true.
+
+Query not event(RecvMsg1(a,b,m)) is false.
+
+Query inj-event(RecvMsg1(a,b,m)) ==> inj-event(SendMsg1(a,b,m)) is true.
+
+--------------------------------------------------------------
+

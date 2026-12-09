@@ -94,4 +94,8 @@ Query not event(RecvHybridPqLeak(m1_2)) is false.
 | **Key-Compromise Impersonation (KCI)** | **NOT Modelled** | Compromise of the recipient's own `IK_B_dh` allowing an attacker to forge `ss_mac` toward that recipient (documented in ADR 0003) is not queried in ProVerif. |
 | **Unknown-Key-Share (UKS)** | **NOT Modelled** | Multi-party identity confusion / UKS attacks across >2 honest principals are not modelled in ProVerif. |
 | **TOFU Path (`unverified_tofu`)** | **NOT Modelled** | ProVerif models pinned identity verification (`ikA_sig_pinned`, `ikA_dh_pinned`) only; TOFU onboarding and `UNVERIFIED_CLAIM` quarantine are tested in `@orbit/core` (`p2d_hardening.test.ts`, `p2e_hardening.test.ts`). |
+| **Rotating `EPK_env` Distribution (`EPK_UPDATE`)** | **NOT Modelled** | In-band signed `EPK_UPDATE` (`Orbit-EpkUpdate-v1`) rotation, `record_seq` monotonicity, and directory `/envelope-key/:inboxId` fetch are verified in `@orbit/core` (`p2f_hardening.test.ts`, `p2g_freeze.test.ts`, `vectors.test.ts`, `verify_vectors.py`). |
+| **Recovery-Phrase Restore Flow** | **NOT Modelled** | Recovery-phrase derivation (`mnemonicToMasterSeed`), `restorePrekeyBundle` / `nextMonotonicSeq`, and post-restore contact acceptance are verified in `@orbit/core` (`p2g_freeze.test.ts`, ADR 0010). |
 | **Bit-level encodings, `u16`/`u32` framing, `MKSKIPPED` bounds** | **NOT Modelled** | Verified by `fast-check`, fuzzing, Python KAT cross-checks, and WSL2 `OpenSSL 3.5.0` interop tests in `@orbit/core`. |
+
+Raw ProVerif 2.05 outputs (with tool version and git hash) are committed under [`model/results/`](results/).

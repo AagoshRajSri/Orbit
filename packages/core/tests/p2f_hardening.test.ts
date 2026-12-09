@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import * as core from "../src/index.js";
+import * as internal from "../src/internal.js";
 import * as primitives from "../src/primitives.js";
 import * as codec from "../src/codec.js";
 
@@ -82,10 +83,10 @@ describe("P2f Hardening Suite (N1–N10, Tests First)", () => {
     expect((core as Record<string, unknown>).completeInitialHandshake).toBeUndefined();
 
     // 1. Normal initial handshake -> kind: "message", keyed by identityHash
-    const init = core.pqxdhInitiate({ senderIdentity: alice, recipientBundle: bobGen.publicBundle, nowMs: t0 });
-    const a0 = core.initSenderRatchet(init.sessionKey, init.ad, bobGen.publicBundle.spkPub);
-    const enc0 = core.ratchetEncrypt(a0, new TextEncoder().encode("hello-n2"));
-    const env0 = core.sealEnvelope({
+    const init = internal.pqxdhInitiate({ senderIdentity: alice, recipientBundle: bobGen.publicBundle, nowMs: t0, tofu: true });
+    const a0 = internal.initSenderRatchet(init.sessionKey, init.ad, bobGen.publicBundle.spkPub);
+    const enc0 = internal.ratchetEncrypt(a0, new TextEncoder().encode("hello-n2"));
+    const env0 = internal.sealEnvelope({
       envelopeId: core.randomBytes(16),
       recipientInboxId: bob.inboxId,
       recipientEpkId: bobGen.publicBundle.epkId,
@@ -142,10 +143,10 @@ describe("P2f Hardening Suite (N1–N10, Tests First)", () => {
 
     // 3. Attacker claiming Alice's inboxId -> kind: "quarantined"
     const forgedSender: core.LongTermIdentity = { ...eve, inboxId: alice.inboxId.slice() };
-    const atkInit = core.pqxdhInitiate({ senderIdentity: forgedSender, recipientBundle: bobGen.publicBundle, nowMs: t0 });
-    const atkR = core.initSenderRatchet(atkInit.sessionKey, atkInit.ad, bobGen.publicBundle.spkPub);
-    const atkEnc = core.ratchetEncrypt(atkR, new TextEncoder().encode("atk"));
-    const atkEnv = core.sealEnvelope({
+    const atkInit = internal.pqxdhInitiate({ senderIdentity: forgedSender, recipientBundle: bobGen.publicBundle, nowMs: t0, tofu: true });
+    const atkR = internal.initSenderRatchet(atkInit.sessionKey, atkInit.ad, bobGen.publicBundle.spkPub);
+    const atkEnc = internal.ratchetEncrypt(atkR, new TextEncoder().encode("atk"));
+    const atkEnv = internal.sealEnvelope({
       envelopeId: core.randomBytes(16),
       recipientInboxId: bob.inboxId,
       recipientEpkId: bobGen.publicBundle.epkId,
@@ -170,7 +171,7 @@ describe("P2f Hardening Suite (N1–N10, Tests First)", () => {
 
     // 4. Non-init message without a session (unknown sender charlie) -> kind: "needs_handshake"
     const charlie = id(1);
-    const nonInitEnv = core.sealEnvelope({
+    const nonInitEnv = internal.sealEnvelope({
       envelopeId: core.randomBytes(16),
       recipientInboxId: bob.inboxId,
       recipientEpkId: bobGen.publicBundle.epkId,
@@ -195,10 +196,10 @@ describe("P2f Hardening Suite (N1–N10, Tests First)", () => {
     // 5. Session break (> MAX_SKIP_PER_CALL gap) -> kind: "session_break"
     let aCur = enc0.state;
     for (let i = 0; i <= core.MAX_SKIP_PER_CALL + 1; i++) {
-      aCur = core.ratchetEncrypt(aCur, new TextEncoder().encode(`skip-${String(i)}`)).state;
+      aCur = internal.ratchetEncrypt(aCur, new TextEncoder().encode(`skip-${String(i)}`)).state;
     }
-    const encBreak = core.ratchetEncrypt(aCur, new TextEncoder().encode("way-ahead"));
-    const envBreak = core.sealEnvelope({
+    const encBreak = internal.ratchetEncrypt(aCur, new TextEncoder().encode("way-ahead"));
+    const envBreak = internal.sealEnvelope({
       envelopeId: core.randomBytes(16),
       recipientInboxId: bob.inboxId,
       recipientEpkId: bobGen.publicBundle.epkId,
@@ -228,8 +229,8 @@ describe("P2f Hardening Suite (N1–N10, Tests First)", () => {
     const alice = id(1);
     const bob = id(1);
     const bobGen = core.generatePrekeyBundle(bob, { nowMs: t0, ttlMs: core.MAX_BUNDLE_EXPIRY_MS });
-    const init = core.pqxdhInitiate({ senderIdentity: alice, recipientBundle: bobGen.publicBundle, nowMs: t0 });
-    const resp = core.pqxdhRespond({
+    const init = internal.pqxdhInitiate({ senderIdentity: alice, recipientBundle: bobGen.publicBundle, nowMs: t0, tofu: true });
+    const resp = internal.pqxdhRespond({
       recipientIdentity: bob,
       bundleSecrets: bobGen.secrets,
       senderIdentityPub: alice,
@@ -237,23 +238,23 @@ describe("P2f Hardening Suite (N1–N10, Tests First)", () => {
       replayCache: core.createSeenInitCache(),
       nowMs: t0,
     });
-    const a0 = core.initSenderRatchet(init.sessionKey, init.ad, bobGen.publicBundle.spkPub);
-    const b0 = core.initResponderRatchet(resp.sessionKey, resp.ad, resp.usedSpkPriv, resp.usedSpkPub);
+    const a0 = internal.initSenderRatchet(init.sessionKey, init.ad, bobGen.publicBundle.spkPub);
+    const b0 = internal.initResponderRatchet(resp.sessionKey, resp.ad, resp.usedSpkPriv, resp.usedSpkPub);
 
     // Turn 1: Alice -> Bob (DH_A0)
-    const aM0 = core.ratchetEncrypt(a0, new TextEncoder().encode("t1"));
-    const b1 = core.ratchetDecrypt(b0, aM0.packet, { nowMs: t0 }).state;
+    const aM0 = internal.ratchetEncrypt(a0, new TextEncoder().encode("t1"));
+    const b1 = internal.ratchetDecrypt(b0, aM0.packet, { nowMs: t0 }).state;
     // Turn 2: Bob -> Alice
-    const bM0 = core.ratchetEncrypt(b1, new TextEncoder().encode("t2"));
-    const a1 = core.ratchetDecrypt(aM0.state, bM0.packet, { nowMs: t0 }).state;
+    const bM0 = internal.ratchetEncrypt(b1, new TextEncoder().encode("t2"));
+    const a1 = internal.ratchetDecrypt(aM0.state, bM0.packet, { nowMs: t0 }).state;
     // Turn 3: Alice -> Bob (new DH_A1 -> DH_A0 becomes retired!)
-    const aM1 = core.ratchetEncrypt(a1, new TextEncoder().encode("t3"));
-    const b2 = core.ratchetDecrypt(bM0.state, aM1.packet, { nowMs: t0 }).state;
+    const aM1 = internal.ratchetEncrypt(a1, new TextEncoder().encode("t3"));
+    const b2 = internal.ratchetDecrypt(bM0.state, aM1.packet, { nowMs: t0 }).state;
 
     // Replay old-chain packet aM0 (with retired DH_A0): must fail BEFORE any x25519SharedSecret call!
     const dhSpy = vi.spyOn(primitives, "x25519SharedSecret");
     try {
-      expect(() => core.ratchetDecrypt(b2, aM0.packet, { nowMs: t0 })).toThrow(/STALE_OR_REPLAYED_COUNTER/);
+      expect(() => internal.ratchetDecrypt(b2, aM0.packet, { nowMs: t0 })).toThrow(/STALE_OR_REPLAYED_COUNTER/);
       expect(dhSpy).not.toHaveBeenCalled();
     } finally {
       dhSpy.mockRestore();
@@ -270,8 +271,8 @@ describe("P2f Hardening Suite (N1–N10, Tests First)", () => {
     const alice = id(1);
     const bob = id(1);
     const bobGen = core.generatePrekeyBundle(bob, { nowMs: t0, ttlMs: core.MAX_BUNDLE_EXPIRY_MS });
-    const init = core.pqxdhInitiate({ senderIdentity: alice, recipientBundle: bobGen.publicBundle, nowMs: t0 });
-    const a0 = core.initSenderRatchet(init.sessionKey, init.ad, bobGen.publicBundle.spkPub);
+    const init = internal.pqxdhInitiate({ senderIdentity: alice, recipientBundle: bobGen.publicBundle, nowMs: t0, tofu: true });
+    const a0 = internal.initSenderRatchet(init.sessionKey, init.ad, bobGen.publicBundle.spkPub);
 
     // Invalid combination: DHr === null while CKr !== null
     const badCombo: core.RatchetState = { ...a0, DHr: null, CKr: new Uint8Array(32).fill(5) };
@@ -302,7 +303,7 @@ describe("P2f Hardening Suite (N1–N10, Tests First)", () => {
     const alice = id(1);
     const bob = id(1);
     const bobGen = core.generatePrekeyBundle(bob, { nowMs: t0, ttlMs: core.MAX_BUNDLE_EXPIRY_MS });
-    const env = core.sealEnvelope({
+    const env = internal.sealEnvelope({
       envelopeId: core.randomBytes(16),
       recipientInboxId: bob.inboxId,
       recipientEpkId: bobGen.publicBundle.epkId,
@@ -353,7 +354,7 @@ describe("P2f Hardening Suite (N1–N10, Tests First)", () => {
     const b2 = core.rotatePrekeyBundle(bob, b1.secrets, { nowMs: t0 + 10 * DAY, ttlMs: core.MAX_BUNDLE_EXPIRY_MS });
 
     // Alice sends using b0 (gen 0) and b1 (gen 1) at day 13 — BOTH still open against b2.secrets!
-    const env0 = core.sealEnvelope({
+    const env0 = internal.sealEnvelope({
       envelopeId: core.randomBytes(16),
       recipientInboxId: bob.inboxId,
       recipientEpkId: b0.publicBundle.epkId,
@@ -363,7 +364,7 @@ describe("P2f Hardening Suite (N1–N10, Tests First)", () => {
       isInit: false,
       ratchetBytes: new Uint8Array(16),
     });
-    const env1 = core.sealEnvelope({
+    const env1 = internal.sealEnvelope({
       envelopeId: core.randomBytes(16),
       recipientInboxId: bob.inboxId,
       recipientEpkId: b1.publicBundle.epkId,
@@ -374,20 +375,20 @@ describe("P2f Hardening Suite (N1–N10, Tests First)", () => {
       ratchetBytes: new Uint8Array(16),
     });
     expect(
-      core.openSealedEnvelope({ recipientIdentity: bob, bundleSecrets: b2.secrets, envelope: env0, nowMs: t0 + 13 * DAY })
+      internal.openSealedEnvelope({ recipientIdentity: bob, bundleSecrets: b2.secrets, envelope: env0, nowMs: t0 + 13 * DAY })
         .senderDeviceId
     ).toBe(1);
     expect(
-      core.openSealedEnvelope({ recipientIdentity: bob, bundleSecrets: b2.secrets, envelope: env1, nowMs: t0 + 13 * DAY })
+      internal.openSealedEnvelope({ recipientIdentity: bob, bundleSecrets: b2.secrets, envelope: env1, nowMs: t0 + 13 * DAY })
         .senderDeviceId
     ).toBe(1);
 
     // Past gen 0's expiry + skew (day 15), gen 0 fails while gen 1 still succeeds!
     expect(() =>
-      core.openSealedEnvelope({ recipientIdentity: bob, bundleSecrets: b2.secrets, envelope: env0, nowMs: t0 + 15 * DAY })
+      internal.openSealedEnvelope({ recipientIdentity: bob, bundleSecrets: b2.secrets, envelope: env0, nowMs: t0 + 15 * DAY })
     ).toThrow(/ROTATION_WINDOW_EXPIRED/);
     expect(
-      core.openSealedEnvelope({ recipientIdentity: bob, bundleSecrets: b2.secrets, envelope: env1, nowMs: t0 + 15 * DAY })
+      internal.openSealedEnvelope({ recipientIdentity: bob, bundleSecrets: b2.secrets, envelope: env1, nowMs: t0 + 15 * DAY })
         .senderDeviceId
     ).toBe(1);
   });

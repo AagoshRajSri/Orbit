@@ -1,18 +1,20 @@
 import { describe, expect, it } from "vitest";
 import fc from "fast-check";
 import * as core from "../src/index.js";
+import * as internal from "../src/internal.js";
 
 function setupPair() {
   const alice = core.deriveLongTermIdentity(core.generateMasterSeed());
   const bob = core.deriveLongTermIdentity(core.generateMasterSeed());
   const bobBundle = core.generatePrekeyBundle(bob, { nowMs: 1_000_000 });
 
-  const init = core.pqxdhInitiate({
+  const init = internal.pqxdhInitiate({
     senderIdentity: alice,
     recipientBundle: bobBundle.publicBundle,
     nowMs: 1_000_000,
-  });
-  const resp = core.pqxdhRespond({
+      tofu: true,
+    });
+  const resp = internal.pqxdhRespond({
     recipientIdentity: bob,
     bundleSecrets: bobBundle.secrets,
     senderIdentityPub: { ikSigPub: alice.ikSigPub, ikDhPub: alice.ikDhPub, deviceId: alice.deviceId },
@@ -21,8 +23,8 @@ function setupPair() {
     nowMs: 1_000_000,
   });
 
-  const aliceRatchet = core.initSenderRatchet(init.sessionKey, init.ad, bobBundle.publicBundle.spkPub);
-  const bobRatchet = core.initResponderRatchet(resp.sessionKey, resp.ad, bobBundle.secrets.spkPriv, bobBundle.secrets.spkPub);
+  const aliceRatchet = internal.initSenderRatchet(init.sessionKey, init.ad, bobBundle.publicBundle.spkPub);
+  const bobRatchet = internal.initResponderRatchet(resp.sessionKey, resp.ad, bobBundle.secrets.spkPriv, bobBundle.secrets.spkPub);
   return { alice, bob, aliceRatchet, bobRatchet };
 }
 
@@ -47,20 +49,20 @@ describe("@orbit/core property-based tests (fast-check)", () => {
 
           for (const op of ops) {
             if (op.sender === "A") {
-              const enc = core.ratchetEncrypt(aState, new TextEncoder().encode(op.msg));
+              const enc = internal.ratchetEncrypt(aState, new TextEncoder().encode(op.msg));
               aState = enc.state;
               if (op.deliverImmediately) {
-                const dec = core.ratchetDecrypt(bState, enc.packet);
+                const dec = internal.ratchetDecrypt(bState, enc.packet);
                 bState = dec.state;
                 expect(new TextDecoder().decode(dec.plaintext)).toBe(op.msg);
               } else {
                 bPending.push({ packet: enc.packet, expected: op.msg });
               }
             } else if (bState.CKs !== null) {
-              const enc = core.ratchetEncrypt(bState, new TextEncoder().encode(op.msg));
+              const enc = internal.ratchetEncrypt(bState, new TextEncoder().encode(op.msg));
               bState = enc.state;
               if (op.deliverImmediately) {
-                const dec = core.ratchetDecrypt(aState, enc.packet);
+                const dec = internal.ratchetDecrypt(aState, enc.packet);
                 aState = dec.state;
                 expect(new TextDecoder().decode(dec.plaintext)).toBe(op.msg);
               } else {
@@ -71,15 +73,15 @@ describe("@orbit/core property-based tests (fast-check)", () => {
 
           // Deliver delayed out-of-order messages in reverse order and test serialization roundtrip
           for (const item of bPending.reverse()) {
-            const dec = core.ratchetDecrypt(bState, item.packet);
+            const dec = internal.ratchetDecrypt(bState, item.packet);
             bState = dec.state;
             expect(new TextDecoder().decode(dec.plaintext)).toBe(item.expected);
             // Duplicate delivery must fail (replayed)
-            expect(() => core.ratchetDecrypt(bState, item.packet)).toThrowError(core.OrbitCryptoError);
+            expect(() => internal.ratchetDecrypt(bState, item.packet)).toThrowError(core.OrbitCryptoError);
           }
 
           for (const item of aPending.reverse()) {
-            const dec = core.ratchetDecrypt(aState, item.packet);
+            const dec = internal.ratchetDecrypt(aState, item.packet);
             aState = dec.state;
             expect(new TextDecoder().decode(dec.plaintext)).toBe(item.expected);
           }

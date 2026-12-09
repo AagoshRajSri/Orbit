@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as core from "../src/index.js";
+import * as internal from "../src/internal.js";
 
 describe("M1 Mutation Killers (identity, bundles, pqxdh, ratchet, sealedSender)", () => {
   it("identity: mnemonic validation, recovery words, bounds, and sorting", () => {
@@ -131,11 +132,11 @@ describe("M1 Mutation Killers (identity, bundles, pqxdh, ratchet, sealedSender)"
     const bob = core.deriveLongTermIdentity(core.randomBytes(32));
     const now = 20_000_000;
     const b1 = core.generatePrekeyBundle(bob, { nowMs: now });
-    const init = core.pqxdhInitiate({ senderIdentity: alice, recipientBundle: b1.publicBundle, nowMs: now });
+    const init = internal.pqxdhInitiate({ senderIdentity: alice, recipientBundle: b1.publicBundle, nowMs: now, tofu: true });
 
     // Retained SPK + PQ_LR works after rotation within grace window
     const b2 = core.rotatePrekeyBundle(bob, b1.secrets, { nowMs: now + 1000 });
-    const respRetained = core.pqxdhRespond({
+    const respRetained = internal.pqxdhRespond({
       recipientIdentity: bob,
       bundleSecrets: b2.secrets,
       senderIdentityPub: alice,
@@ -147,7 +148,7 @@ describe("M1 Mutation Killers (identity, bundles, pqxdh, ratchet, sealedSender)"
 
     // Expired retained SPK rejects
     expect(() =>
-      core.pqxdhRespond({
+      internal.pqxdhRespond({
         recipientIdentity: bob,
         bundleSecrets: b2.secrets,
         senderIdentityPub: alice,
@@ -187,7 +188,7 @@ describe("M1 Mutation Killers (identity, bundles, pqxdh, ratchet, sealedSender)"
     const alice = core.deriveLongTermIdentity(core.randomBytes(32));
     const bob = core.deriveLongTermIdentity(core.randomBytes(32));
     const { publicBundle, secrets } = core.generatePrekeyBundle(bob);
-    const nonInit = core.sealEnvelope({
+    const nonInit = internal.sealEnvelope({
       senderIdentity: alice,
       recipientIdentity: bob,
       recipientInboxId: bob.inboxId,

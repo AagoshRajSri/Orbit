@@ -67,7 +67,7 @@ Single source of truth: `@orbit/core`'s `SealedEnvelope` does **not** carry `tok
    - `auth_sig = Ed25519_Sign(auth_priv, lp("Orbit-Relay-AuthSig-v1") || lp(dialed_origin) || has_tls_exporter || tls_exporter || inbox_id || device_id || nonce || server_ts_ms || client_ts_ms)`.
    - Relay verifies `SHA-256(auth_pub) == auth_pub_hash`, `|server_ts_ms - client_ts_ms| <= 300_000 ms`, `tls_exporter` match whenever `has_tls_exporter == 1`, and `Ed25519_Verify(auth_pub, ..., auth_sig)` against its own canonical `relay_origin`. **A challenge forwarded from another relay fails origin verification.**
 3. **`0x03` `AUTH_OK` (Relay -> Client):** `session_ttl_ms (u32) || active_queue_count (u32) || active_queue_bytes (u64)`
-   - **`OWNER` Multi-Session Rule (Single Device):** For any `(inbox_id, device_id)`, **newest authenticated `OWNER` connection wins** — upon `AUTH_OK`, the relay immediately closes any prior active `OWNER` WebSocket for that `(inbox_id, device_id)` with WebSocket close code `4001` (`SUPERSEDED_BY_NEW_SESSION`).
+   - **`OWNER` Multi-Session Rule (Single Device & Cross-Instance Supersede):** For any `(inbox_id, device_id)`, **newest authenticated `OWNER` connection wins** — upon `AUTH_OK`, the relay closes any local prior `OWNER` WebSocket AND publishes `(inbox_id, device_id, new_conn_id)` on Redis `PUB/SUB` channel `orbit:owner:supersede` so any other relay instance holding a prior `OWNER` socket immediately closes it with WebSocket close code `4001` (`SUPERSEDED`). **Clients MUST NOT auto-reconnect after receiving close code `4001`.**
 
 ### 3.2 `ANONYMOUS SEND` Challenge & Envelope Routing (`0x04`, `0x10` – `0x13`)
 
@@ -78,6 +78,7 @@ Single source of truth: `@orbit/core`'s `SealedEnvelope` does **not** carry `tok
    - `auth_mode = 0x01` (`DELIVERY_TOKEN`): `delivery_token (32 B)`
    - `auth_mode = 0x02` (`REQUEST_TOKEN_AND_POW`): `request_token (32 B) || pow_epoch_bucket (u64) || pow_nonce (u64)`
    - `sealed_len <= MAX_SEALED_PAYLOAD_BYTES` (`70,656 B`).
+   - **Optional Early Consistency Check:** Relay MAY validate that `dest_inbox_id` in the `SEND` frame matches `dest_inbox_id` in the `SealedEnvelope` outer header and reject malformed/mismatched `envelope_id` (all-zero) at ingress with `ERROR(BAD_FRAME)`.
    - **Per-Inbox `envelope_id` Deduplication (Reject-When-Full):** Relay maintains a bounded per-`dest_inbox_id` `envelope_id` dedup set (`72h` TTL, capped at `2,000` IDs, tied to active queue retention); duplicate `envelope_id`s return `RELAY_ACCEPT_ACK` idempotently without re-enqueueing. **When the dedup set reaches `2,000` IDs, new non-duplicate `SEND`s MUST BE REJECTED with `ERROR(QUEUE_FULL)`** rather than evicting older `envelope_id`s.
    - **Token-Cache Revocation Staleness Bound:** Relay nodes cache token validity for at most **`5,000 ms` (`5 s`)** and subscribe to immediate Redis `PUB/SUB` revocation (`orbit:token:revoke`) on `DELETE /v1/directory/tokens/:tokenHash`. A revoked token MUST fail with `ERROR(INVALID_TOKEN)` within **`<= 5,000 ms`** worst-case (typically `< 1 s`).
 3. **`0x11` `RELAY_ACCEPT_ACK` (Relay -> Client):** `envelope_id (16 B) || status (u8 = 0x00)`
@@ -87,7 +88,7 @@ Single source of truth: `@orbit/core`'s `SealedEnvelope` does **not** carry `tok
 ### 3.3 Keepalive & Errors (`0x20`, `0x21`, `0x7F`)
 
 - **`0x20` `PING` / `0x21` `PONG`:** `ts_ms (u64)`
-- **`0x7F` `ERROR`:** `error_code (u16) || ref_id (16 B) || retry_after_ms (u32)` (`0x0001` `BAD_FRAME`, `0x0002` `UNAUTHORIZED`, `0x0003` `INVALID_TOKEN`, `0x0004` `POW_REQUIRED`, `0x0005` `QUEUE_FULL`, `0x0006` `RETRY_LATER`, `0x0007` `PAYLOAD_TOO_LARGE`, `0x0008` `RATE_LIMITED`).
+- **`0x7F` `ERROR`:** `error_code (u16) || ref_id (16 B) || retry_after_ms (u32)` (`0x0001` `BAD_FRAME`, `0x0002` `UNAUTHORIZED`, `0x0003` `INVALID_TOKEN`, `0x0004` `POW_REQUIRED`, `0x0005` `QUEUE_FULL`, `0x0006` `RETRY_LATER`, `0x0007` `PAYLOAD_TOO_LARGE`, `0x0008` `RATE_LIMITED`, `0x0009` `SUPERSEDED`, `0x000A` `UNSUPPORTED_VERSION`). WebSocket close `4001` = `SUPERSEDED` (no auto-reconnect), `4002` = `UNSUPPORTED_VERSION`.
 
 ---
 
@@ -103,8 +104,10 @@ Single source of truth: `@orbit/core`'s `SealedEnvelope` does **not** carry `tok
 
 ---
 
-## 5. Adaptive Light Proof-of-Work (`Orbit-PoW-v1`)
+## 5. Adaptive Light Proof-of-Work (`Orbit-PoW-v1` — Speed Bump Only)
 
+- **Role:** `Orbit-PoW-v1` is a **client-side speed bump only** (not Sybil-proof against GPU/ASIC farms); abuse resistance relies primarily on token quotas, per-inbox queue partitioning, and owner revocation.
+- **Stateless HTTP Challenge:** HTTP endpoints requiring PoW (`POST /v1/directory/register`, `GET /v1/directory/bundle/:inboxId` with `request_token`) issue/verify a stateless HMAC-SHA-256 challenge token (`HMAC(relay_pow_secret, pow_epoch_bucket || dest_inbox_id || client_bucket)`).
 - **Binding:** `SHA-256(lp("Orbit-PoW-v1") || dest_inbox_id || envelope_id || pow_epoch_bucket (u64) || server_pow_nonce (16 B) || pow_nonce (u64))`.
 - **Empirical Desktop Measurement & Interactive Cap:**
   - Measured on Node `v22.13.1` (`i7-1360P`): `@noble/hashes` synchronous `sha256` achieves **`305,405 hashes/sec`** (vs WebCrypto `subtle.digest` per-call async `21,773 hashes/sec`).
@@ -121,9 +124,11 @@ Single source of truth: `@orbit/core`'s `SealedEnvelope` does **not** carry `tok
    - **`delivery_token` Callers:** Atomically pop at most one `opk` and one `pqOt` (`DELETE ... FOR UPDATE SKIP LOCKED RETURNING ...`).
    - **Non-Consuming Envelope-Key Fetch (`GET /v1/directory/envelope-key/:inboxId`):** Token-gated (`delivery_token` or `request_token`, no caller identity auth), returns the latest signed `EPK_UPDATE` record (`inbox_id`, `epk_id`, `epk_pub`, `expires_at_ms`, `record_seq`, `sig`) without consuming any one-time keys, and MUST set `Cache-Control: no-store`.
    - **Burned-Key-on-Lost-Response Tradeoff:** If PostgreSQL pops an `opk`/`pqOt` and the HTTP response is lost before reaching the caller, that OTK is **permanently burned** (never re-issued). The caller retries and either pops the next OTK or falls back to `(SPK, PQ_PK_lr)`.
+   - **All Directory HTTP Responses:** MUST set `Cache-Control: no-store`.
+   - **Directory Retention (Idle Expiry):** Inboxes with no authenticated `OWNER` activity and no bundle/prekey refresh for `90 days` are eligible for idle expiry cleanup.
 2. **Owner-Authenticated & Registration Endpoints:**
-   - `POST /v1/directory/register`: Register inbox (`inbox_id`, `device_id`, `auth_pub_hash`, signed `PublicPrekeyBundle`, initial `opk`/`pqOt` batches); **requires `Orbit-PoW-v1`** to deter sybil registration.
-   - `PUT /v1/directory/bundle`: Upload rotated signed `PublicPrekeyBundle` (owner Ed25519 signature; enforces strictly monotonic `bundle_seq > current_seq`).
+   - `POST /v1/directory/register`: Register inbox (`inbox_id`, `device_id`, `auth_pub_hash`, signed `PublicPrekeyBundle`, initial `opk`/`pqOt` batches); **requires `Orbit-PoW-v1`** (stateless HMAC challenge) to deter casual sybil registration.
+   - `PUT /v1/directory/bundle`: Upload rotated signed `PublicPrekeyBundle` (owner Ed25519 signature; enforces strictly monotonic `bundle_seq > current_seq`, supporting restore-safe `max(prev+1, issued_at_ms)` and returning `409` with `current_seq` on stale seq).
    - `POST /v1/directory/prekeys`: Replenish `opk` / `pqOt` pools (owner-authenticated; on bundle rotation, OTKs MUST be **re-signed** under the new `expires_at_ms`).
    - `POST /v1/directory/tokens` & `DELETE /v1/directory/tokens/:tokenHash`: Issue or revoke `delivery_token` / `request_token` (owner-authenticated; revocation publishes `orbit:token:revoke`).
    - `DELETE /v1/directory/inbox`: Delete inbox, cascade tokens/OTKs, and purge Redis queue (owner-authenticated).
@@ -139,7 +144,7 @@ Single source of truth: `@orbit/core`'s `SealedEnvelope` does **not** carry `tok
 3. `relay_owner_auth_rejects_forwarded_challenge_with_mismatched_dialed_origin_or_tls_exporter`.
 4. `relay_owner_auth_allows_web_client_without_tls_exporter_when_dialed_origin_matches`.
 5. `relay_rejects_tls_exporter_when_direct_tls_disabled_and_canonicalizes_origin_equivalence` (lowercase, punycode, explicit port, no trailing slash).
-6. `relay_owner_newest_connection_wins_and_closes_prior_session_with_4001`.
+6. `relay_owner_newest_connection_wins_and_closes_prior_session_with_4001` (including cross-instance supersede via Redis `orbit:owner:supersede` channel and no-auto-reconnect client rule).
 7. `relay_rejects_nonzero_reserved_byte_or_unknown_flags_with_BAD_FRAME`.
 8. `relay_frame_accepts_max_padded_69745_byte_sealed_envelope_end_to_end`.
 9. `relay_deduplicates_duplicate_envelope_id_and_rejects_when_dedupe_set_full`.

@@ -9,6 +9,7 @@ import {
   F32_DOMAIN_PREFIX,
   GLARE_RETIRE_MAX_MESSAGES,
   GLARE_RETIRE_TIMEOUT_MS,
+  MAX_INIT_TAGS_PER_IDENTITY_PER_SPK,
   MAX_INIT_TAGS_PER_SPK,
   MLKEM768_CT_BYTES,
   PROTOCOL_VERSION,
@@ -33,7 +34,6 @@ import {
   type RatchetPacket,
   type RatchetState,
   ratchetDecrypt,
-  zeroizeRatchetState,
 } from "./ratchet.js";
 
 const AD_PREFIX = UTF8_ENCODER.encode("Orbit-AD-v1");
@@ -89,10 +89,15 @@ export function computeIdentityTupleHash(tuple: PublicIdentityTuple): string {
  */
 export class PartitionedReplayCache {
   private readonly partitions = new Map<number, Map<string, ReplayCacheEntry>>();
+  private readonly identityCounts = new Map<number, Map<string, number>>();
   private readonly maxTagsPerSpk: number;
+  private readonly maxTagsPerIdentityPerSpk: number;
 
-  public constructor(options: { readonly maxTagsPerSpk?: number } = {}) {
+  public constructor(
+    options: { readonly maxTagsPerSpk?: number; readonly maxTagsPerIdentityPerSpk?: number } = {}
+  ) {
     this.maxTagsPerSpk = options.maxTagsPerSpk ?? MAX_INIT_TAGS_PER_SPK;
+    this.maxTagsPerIdentityPerSpk = options.maxTagsPerIdentityPerSpk ?? MAX_INIT_TAGS_PER_IDENTITY_PER_SPK;
   }
 
   public has(spkId: number, initTag: Uint8Array): boolean {
@@ -109,12 +114,21 @@ export class PartitionedReplayCache {
     return this.partitions.get(spkId)?.get(bytesToHex(initTag))?.sessionId;
   }
 
-  public checkWritable(spkId: number, initTag: Uint8Array): void {
+  public checkWritable(spkId: number, initTag: Uint8Array, identityHash?: string): void {
     const hex = bytesToHex(initTag);
     const part = this.partitions.get(spkId);
     if (!part) return;
     if (part.has(hex)) {
       throw new OrbitCryptoError("INITIAL_REPLAY_DETECTED", "Initial handshake message replay rejected");
+    }
+    if (identityHash !== undefined) {
+      const count = this.identityCounts.get(spkId)?.get(identityHash) ?? 0;
+      if (count >= this.maxTagsPerIdentityPerSpk) {
+        throw new OrbitCryptoError(
+          "IDENTITY_INIT_QUOTA_EXCEEDED",
+          `Per-identity init quota exceeded for spkId ${String(spkId)} (cap ${String(this.maxTagsPerIdentityPerSpk)})`
+        );
+      }
     }
     if (part.size >= this.maxTagsPerSpk) {
       throw new OrbitCryptoError(
@@ -129,17 +143,24 @@ export class PartitionedReplayCache {
     if (!entry.sessionId || !entry.identityHash) {
       throw new OrbitCryptoError("INVALID_STATE", "Replay cache commit requires non-empty sessionId and identityHash");
     }
-    this.checkWritable(spkId, initTag);
+    this.checkWritable(spkId, initTag, entry.identityHash);
     let part = this.partitions.get(spkId);
     if (!part) {
       part = new Map<string, ReplayCacheEntry>();
       this.partitions.set(spkId, part);
     }
     part.set(bytesToHex(initTag), entry);
+    let counts = this.identityCounts.get(spkId);
+    if (!counts) {
+      counts = new Map<string, number>();
+      this.identityCounts.set(spkId, counts);
+    }
+    counts.set(entry.identityHash, (counts.get(entry.identityHash) ?? 0) + 1);
   }
 
   public dropPartition(spkId: number): void {
     this.partitions.delete(spkId);
+    this.identityCounts.delete(spkId);
   }
 
   public partitionSize(spkId: number): number {
@@ -302,29 +323,48 @@ export function decodePQXDHHeader(bytes: Uint8Array): PQXDHHeader {
   };
 }
 
-export interface InitiateOptions {
+export type InitiateTargetOptions =
+  | {
+      readonly expectedIdentity: PublicIdentityTuple;
+      readonly expectedInboxId: Uint8Array;
+      readonly tofu?: false | undefined;
+    }
+  | {
+      readonly tofu: true;
+      readonly expectedIdentity?: undefined;
+      readonly expectedInboxId?: undefined;
+    };
+
+export type InitiateOptions = InitiateTargetOptions & {
   readonly senderIdentity: LongTermIdentity;
   readonly recipientBundle: PublicPrekeyBundle;
-  readonly pinnedPeer?: PublicIdentityTuple | undefined;
   readonly nowMs?: number | undefined;
   readonly minBundleSeq?: number | undefined;
   readonly allowOtkFallback?: boolean | undefined;
-}
+};
 
 /** Initiator side of fail-closed PQXDH handshake. */
 export function pqxdhInitiate(options: InitiateOptions): PQXDHInitResult {
-  const { senderIdentity, recipientBundle, pinnedPeer } = options;
+  const { senderIdentity, recipientBundle } = options;
   const verifiedBundle = verifyPrekeyBundle(recipientBundle, options.nowMs ?? Date.now(), {
     minBundleSeq: options.minBundleSeq,
     allowOtkFallback: options.allowOtkFallback,
   });
 
-  if (pinnedPeer) {
-    const matchesSig = constantTimeEqual(pinnedPeer.ikSigPub, verifiedBundle.ikSigPub);
-    const matchesDh = constantTimeEqual(pinnedPeer.ikDhPub, verifiedBundle.ikDhPub);
-    const matchesDev = pinnedPeer.deviceId === verifiedBundle.deviceId;
+  if (!options.tofu) {
+    const maybeTarget = options as { expectedIdentity?: PublicIdentityTuple; expectedInboxId?: Uint8Array };
+    if (!maybeTarget.expectedIdentity || !maybeTarget.expectedInboxId) {
+      throw new OrbitCryptoError("INVALID_STATE", "pqxdhInitiate requires expectedIdentity + expectedInboxId or { tofu: true }");
+    }
+    const { expectedIdentity, expectedInboxId } = maybeTarget;
+    if (expectedInboxId.length !== verifiedBundle.inboxId.length || !constantTimeEqual(expectedInboxId, verifiedBundle.inboxId)) {
+      throw new OrbitCryptoError("KEY_CHANGED", "Recipient inboxId does not match expected contact");
+    }
+    const matchesSig = constantTimeEqual(expectedIdentity.ikSigPub, verifiedBundle.ikSigPub);
+    const matchesDh = constantTimeEqual(expectedIdentity.ikDhPub, verifiedBundle.ikDhPub);
+    const matchesDev = expectedIdentity.deviceId === verifiedBundle.deviceId;
     if (!matchesSig || !matchesDh || !matchesDev) {
-      throw new OrbitCryptoError("KEY_CHANGED", "Recipient identity key does not match pinned contact");
+      throw new OrbitCryptoError("KEY_CHANGED", "Recipient identity key does not match expected contact");
     }
   }
 
@@ -399,7 +439,8 @@ export function pqxdhRespond(options: RespondOptions): PQXDHRespondResult {
     opkId: header.opkId,
     pqKeyId: header.pqKeyId,
   });
-  replayCache.checkWritable(header.spkId, initTag);
+  const identityHash = computeIdentityTupleHash(senderIdentityPub);
+  replayCache.checkWritable(header.spkId, initTag, identityHash);
 
   // Lookup active or retained SPK (active SPK has bounded CLOCK_SKEW_TOLERANCE_MS; retained SPKs use retainUntilMs)
   let spkPriv: Uint8Array | undefined;
@@ -513,19 +554,25 @@ export function createGlareSessionPair(options: {
 }
 
 /**
- * Retire and zeroize the losing glare session once GLARE_RETIRE_TIMEOUT_MS
- * or GLARE_RETIRE_MAX_MESSAGES has elapsed.
+ * Pure glare-pair pruning (Item 3c):
+ * Returns `{ pair, retiredStates }` without mutating/zeroizing `losingState` in place,
+ * so the caller can persist `pair` first and then zeroize `retiredStates`.
  */
-export function pruneGlarePair(pair: GlareSessionPair, nowMs: number = Date.now()): GlareSessionPair {
-  if (!pair.losingState) return pair;
+export function pruneGlarePair(
+  pair: GlareSessionPair,
+  nowMs: number = Date.now()
+): { readonly pair: GlareSessionPair; readonly retiredStates: readonly RatchetState[] } {
+  if (!pair.losingState) return { pair, retiredStates: [] };
   if (
     nowMs - pair.createdAtMs > GLARE_RETIRE_TIMEOUT_MS ||
     pair.losingMessagesReceived >= GLARE_RETIRE_MAX_MESSAGES
   ) {
-    zeroizeRatchetState(pair.losingState);
-    return { ...pair, losingState: null };
+    return {
+      pair: { ...pair, losingState: null },
+      retiredStates: [pair.losingState],
+    };
   }
-  return pair;
+  return { pair, retiredStates: [] };
 }
 
 /**
@@ -537,22 +584,30 @@ export function receiveOnGlarePair(
   pair: GlareSessionPair,
   packet: RatchetPacket,
   options: { readonly nowMs?: number | undefined } = {}
-): { readonly plaintext: Uint8Array; readonly from: "canonical" | "losing"; readonly pair: GlareSessionPair } {
+): {
+  readonly plaintext: Uint8Array;
+  readonly from: "canonical" | "losing";
+  readonly pair: GlareSessionPair;
+  readonly retiredStates: readonly RatchetState[];
+} {
   const nowMs = options.nowMs ?? Date.now();
-  const active = pruneGlarePair(pair, nowMs);
+  const pruned0 = pruneGlarePair(pair, nowMs);
+  const active = pruned0.pair;
+  const retiredStates: RatchetState[] = [...pruned0.retiredStates];
   try {
     const dec = ratchetDecrypt(active.canonicalState, packet, { nowMs });
     return {
       plaintext: dec.plaintext,
       from: "canonical",
       pair: { ...active, canonicalState: dec.state },
+      retiredStates,
     };
   } catch (canonicalErr) {
     if (!active.losingState) {
       throw canonicalErr;
     }
     const dec = ratchetDecrypt(active.losingState, packet, { nowMs });
-    const nextPair = pruneGlarePair(
+    const pruned1 = pruneGlarePair(
       {
         ...active,
         losingState: dec.state,
@@ -560,15 +615,20 @@ export function receiveOnGlarePair(
       },
       nowMs
     );
+    retiredStates.push(...pruned1.retiredStates);
     return {
       plaintext: dec.plaintext,
       from: "losing",
-      pair: nextPair,
+      pair: pruned1.pair,
+      retiredStates,
     };
   }
 }
 
-export function createSeenInitCache(options?: { readonly maxTagsPerSpk?: number }): PartitionedReplayCache {
+export function createSeenInitCache(options?: {
+  readonly maxTagsPerSpk?: number;
+  readonly maxTagsPerIdentityPerSpk?: number;
+}): PartitionedReplayCache {
   return new PartitionedReplayCache(options);
 }
 

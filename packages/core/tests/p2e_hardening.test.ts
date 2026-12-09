@@ -1,4 +1,7 @@
-import { describe, expect, it } from "vitest";
+import {
+  describe,
+  expect,
+  it } from "vitest";
 import { BinaryWriter } from "../src/codec.js";
 import {
   AEAD_TAG_BYTES,
@@ -22,16 +25,10 @@ import {
   encodeRatchetState,
   encodeSealedEnvelope,
   generatePrekeyBundle,
-  initSenderRatchet,
   markSessionNeedsResync,
-  openSealedEnvelope,
   padPlaintext,
-  pqxdhInitiate,
   randomBytes,
-  ratchetDecrypt,
-  ratchetEncrypt,
   rotatePrekeyBundle,
-  sealEnvelope,
   verifyPrekeyBundle,
   type ContactRecord,
   type LongTermIdentity,
@@ -39,6 +36,14 @@ import {
   type PublicIdentityTuple,
   type PublicPrekeyBundle,
 } from "../src/index.js";
+import {
+  initSenderRatchet,
+  openSealedEnvelope,
+  pqxdhInitiate,
+  ratchetDecrypt,
+  ratchetEncrypt,
+  sealEnvelope,
+} from "../src/internal.js";
 
 function createTestIdentity(deviceId = 1): LongTermIdentity {
   return deriveLongTermIdentity(randomBytes(32), { deviceId });
@@ -98,7 +103,7 @@ describe("P2e #1: Initial-message loss, duplication, and seen_init_cache -> sess
     const seenInitCache = new PartitionedReplayCache();
 
     // Alice initiates PQXDH and sends msg0 (init) and msg1 (still carrying init header before reply arrives)
-    const init = pqxdhInitiate({ senderIdentity: alice, recipientBundle: bobBundle.publicBundle, nowMs });
+    const init = pqxdhInitiate({ senderIdentity: alice, recipientBundle: bobBundle.publicBundle, nowMs, tofu: true });
     const aliceRatchet0 = initSenderRatchet(init.sessionKey, init.ad, bobBundle.publicBundle.spkPub);
     const enc0 = ratchetEncrypt(aliceRatchet0, new TextEncoder().encode("init-0"));
     const enc1 = ratchetEncrypt(enc0.state, new TextEncoder().encode("init-1-repeated-header"));
@@ -179,7 +184,7 @@ describe("P2e #1: Initial-message loss, duplication, and seen_init_cache -> sess
     const seenInitCache = new PartitionedReplayCache();
 
     // Suppose Alice's initial envelope is lost on the wire and a non-init message arrives first
-    const init = pqxdhInitiate({ senderIdentity: alice, recipientBundle: bobBundle.publicBundle, nowMs });
+    const init = pqxdhInitiate({ senderIdentity: alice, recipientBundle: bobBundle.publicBundle, nowMs, tofu: true });
     const aliceRatchet0 = initSenderRatchet(init.sessionKey, init.ad, bobBundle.publicBundle.spkPub);
     const enc0 = ratchetEncrypt(aliceRatchet0, new TextEncoder().encode("lost-init"));
     const enc1 = ratchetEncrypt(enc0.state, new TextEncoder().encode("later-non-init"));
@@ -203,7 +208,7 @@ describe("P2e #1: Initial-message loss, duplication, and seen_init_cache -> sess
     expect(nonInitRes.kind).toBe("needs_handshake");
 
     // Recovery: Alice sends a fresh handshake init envelope
-    const init2 = pqxdhInitiate({ senderIdentity: alice, recipientBundle: bobBundle.publicBundle, nowMs: nowMs + 5000 });
+    const init2 = pqxdhInitiate({ senderIdentity: alice, recipientBundle: bobBundle.publicBundle, nowMs: nowMs + 5000, tofu: true });
     const aliceRecovery = initSenderRatchet(init2.sessionKey, init2.ad, bobBundle.publicBundle.spkPub);
     const encRecovery = ratchetEncrypt(aliceRecovery, new TextEncoder().encode("recovery-init"));
     const envRecovery = sealFromBundle(alice, bobBundle.publicBundle, {
@@ -248,7 +253,7 @@ describe("P2e #2 & #5: Required contacts + UNVERIFIED_CLAIM quarantine before OP
       ...attacker,
       inboxId: contactC.inboxId.slice(),
     };
-    const atkInit = pqxdhInitiate({ senderIdentity: spoofedAttacker, recipientBundle: bobBundle.publicBundle, nowMs });
+    const atkInit = pqxdhInitiate({ senderIdentity: spoofedAttacker, recipientBundle: bobBundle.publicBundle, nowMs, tofu: true });
     const atkRatchet = initSenderRatchet(atkInit.sessionKey, atkInit.ad, bobBundle.publicBundle.spkPub);
     const atkEnc = ratchetEncrypt(atkRatchet, new TextEncoder().encode("spoofed-claim"));
     const atkEnv = sealFromBundle(spoofedAttacker, bobBundle.publicBundle, {
@@ -275,7 +280,7 @@ describe("P2e #2 & #5: Required contacts + UNVERIFIED_CLAIM quarantine before OP
     expect(seenInitCache.partitionSize(bobBundle.publicBundle.spkId)).toBe(0);
 
     // Real contactC's subsequent handshake using the same bundle succeeds
-    const realInit = pqxdhInitiate({ senderIdentity: contactC, recipientBundle: bobBundle.publicBundle, nowMs: nowMs + 1000 });
+    const realInit = pqxdhInitiate({ senderIdentity: contactC, recipientBundle: bobBundle.publicBundle, nowMs: nowMs + 1000, tofu: true });
     const realRatchet = initSenderRatchet(realInit.sessionKey, realInit.ad, bobBundle.publicBundle.spkPub);
     const realEnc = ratchetEncrypt(realRatchet, new TextEncoder().encode("real-charlie"));
     const realEnv = sealFromBundle(contactC, bobBundle.publicBundle, {
@@ -306,7 +311,7 @@ describe("P2e #2 & #5: Required contacts + UNVERIFIED_CLAIM quarantine before OP
     const seenInitCache = new PartitionedReplayCache();
 
     // Establish valid session and mark it needsResync
-    const init = pqxdhInitiate({ senderIdentity: alice, recipientBundle: bobBundle.publicBundle, nowMs });
+    const init = pqxdhInitiate({ senderIdentity: alice, recipientBundle: bobBundle.publicBundle, nowMs, tofu: true });
     const aliceRatchet = initSenderRatchet(init.sessionKey, init.ad, bobBundle.publicBundle.spkPub);
     const enc0 = ratchetEncrypt(aliceRatchet, new TextEncoder().encode("valid-0"));
     const env0 = sealFromBundle(alice, bobBundle.publicBundle, {
@@ -331,7 +336,7 @@ describe("P2e #2 & #5: Required contacts + UNVERIFIED_CLAIM quarantine before OP
 
     // Attacker sends a forged init claiming Alice's inboxId
     const forgedSender: LongTermIdentity = { ...attacker, inboxId: alice.inboxId.slice() };
-    const atkInit = pqxdhInitiate({ senderIdentity: forgedSender, recipientBundle: bobBundle.publicBundle, nowMs: nowMs + 1000 });
+    const atkInit = pqxdhInitiate({ senderIdentity: forgedSender, recipientBundle: bobBundle.publicBundle, nowMs: nowMs + 1000, tofu: true });
     const atkRatchet = initSenderRatchet(atkInit.sessionKey, atkInit.ad, bobBundle.publicBundle.spkPub);
     const atkEnc = ratchetEncrypt(atkRatchet, new TextEncoder().encode("forged-init"));
     const atkEnv = sealFromBundle(forgedSender, bobBundle.publicBundle, {
@@ -357,7 +362,7 @@ describe("P2e #2 & #5: Required contacts + UNVERIFIED_CLAIM quarantine before OP
 
     // Only a genuine authenticated receiveEnvelope from Alice (using rotated bundle) clears needsResync on the new state
     const bobBundle2 = rotatePrekeyBundle(bob, bobBundle.secrets, { nowMs: nowMs + 2000 });
-    const init2 = pqxdhInitiate({ senderIdentity: alice, recipientBundle: bobBundle2.publicBundle, nowMs: nowMs + 2000 });
+    const init2 = pqxdhInitiate({ senderIdentity: alice, recipientBundle: bobBundle2.publicBundle, nowMs: nowMs + 2000, tofu: true });
     const aliceRatchet2 = initSenderRatchet(init2.sessionKey, init2.ad, bobBundle2.publicBundle.spkPub);
     const enc2 = ratchetEncrypt(aliceRatchet2, new TextEncoder().encode("resync-ok"));
     const env2 = sealFromBundle(alice, bobBundle2.publicBundle, {
@@ -401,7 +406,7 @@ describe("P2e #3: Bundle 30-day validity, 7-day rotation, and 8-day offline EPK/
 
     // Alice sends using b0 at day 8 (1 day after rotation, within b0's 14-day expiry window)
     const tSend = t0 + 8 * DAY;
-    const init = pqxdhInitiate({ senderIdentity: alice, recipientBundle: b0.publicBundle, nowMs: tSend });
+    const init = pqxdhInitiate({ senderIdentity: alice, recipientBundle: b0.publicBundle, nowMs: tSend, tofu: true });
     const aliceRatchet = initSenderRatchet(init.sessionKey, init.ad, b0.publicBundle.spkPub);
     const enc = ratchetEncrypt(aliceRatchet, new TextEncoder().encode("offline-8-days"));
     const env = sealFromBundle(alice, b0.publicBundle, {
@@ -456,7 +461,7 @@ describe("P2e #3: Bundle 30-day validity, 7-day rotation, and 8-day offline EPK/
 describe("P2e #4: commitRatchetTransitionAsync preserves old state on async failure", () => {
   it("preserves old state and zeroizes newState when async persistence fails", async () => {
     const { alice, bobBundle, nowMs } = setupPair();
-    const init = pqxdhInitiate({ senderIdentity: alice, recipientBundle: bobBundle.publicBundle, nowMs });
+    const init = pqxdhInitiate({ senderIdentity: alice, recipientBundle: bobBundle.publicBundle, nowMs, tofu: true });
     const s0 = initSenderRatchet(init.sessionKey, init.ad, bobBundle.publicBundle.spkPub);
     const s1 = ratchetEncrypt(s0, new TextEncoder().encode("msg")).state;
 
@@ -478,7 +483,7 @@ describe("P2e #6: First-message size (short handshake message + follow-up conten
     const seenInitCache = new PartitionedReplayCache();
 
     // Oversized init payload (padded > 512 B inner bucket -> 1024 B -> exceeds 2048 B outer init bucket)
-    const init = pqxdhInitiate({ senderIdentity: alice, recipientBundle: bobBundle.publicBundle, nowMs });
+    const init = pqxdhInitiate({ senderIdentity: alice, recipientBundle: bobBundle.publicBundle, nowMs, tofu: true });
     const aliceRatchet = initSenderRatchet(init.sessionKey, init.ad, bobBundle.publicBundle.spkPub);
     const oversizedInitEnc = ratchetEncrypt(aliceRatchet, padPlaintext(new Uint8Array(MAX_INIT_INNER_BUCKET + 1)));
     expect(() =>
@@ -544,7 +549,7 @@ describe("P2e #7: Tightened decodeSealedEnvelope cap and duplicate skipped-key r
 
   it("rejects duplicate skipped-key entries in decodeRatchetState", () => {
     const { alice, bobBundle, nowMs } = setupPair();
-    const init = pqxdhInitiate({ senderIdentity: alice, recipientBundle: bobBundle.publicBundle, nowMs });
+    const init = pqxdhInitiate({ senderIdentity: alice, recipientBundle: bobBundle.publicBundle, nowMs, tofu: true });
     const state = initSenderRatchet(init.sessionKey, init.ad, bobBundle.publicBundle.spkPub);
     const dhHex = Array.from(state.DHsPub)
       .map((b) => b.toString(16).padStart(2, "0"))

@@ -296,9 +296,44 @@ def main() -> None:
     ss_mac = hmac.new(k_mac, mac_data, hashlib.sha256).digest()
     assert ss_mac.hex() == ss["ssMacHex"]
 
+    # 6b. Sealed-box KDF k_ss (Orbit-SealedSender-v1)
+    epk_pub_bytes = bytes.fromhex(b["epkPubHex"])
+    opk_pub_bytes = bytes.fromhex(b["opkPubHex"])
+    dh_ss = x25519_dh(bytes.fromhex(ss["ekSsSeedHex"]), epk_pub_bytes)
+    ss_info = lp(b"Orbit-SealedSender-v1") + struct.pack(">H", suite_id) + bob0["inbox_id"] + struct.pack(">I", b["epkId"]) + ek_ss_pub
+    k_ss = hkdf_sha256(dh_ss, b"\x00" * 32, ss_info, 32)
+    assert k_ss.hex() == ss["kSsHex"]
+
+    # 6c. OTK signature (Orbit-OTK-v1)
+    otk_auth = (
+        lp(b"Orbit-OTK-v1")
+        + struct.pack(">BHI", proto_ver, suite_id, device_id)
+        + bob0["inbox_id"]
+        + bob0["ik_sig_pub"]
+        + bob0["ik_dh_pub"]
+        + struct.pack(">BI", 1, b["opkId"])
+        + opk_pub_bytes
+        + struct.pack(">Q", b["expiresAtMs"])
+    )
+    bob0["ik_sig_key"].public_key().verify(bytes.fromhex(b["opkSigHex"]), otk_auth)
+
+    # 7. EPK_UPDATE (Orbit-EpkUpdate-v1)
+    eu = vec["epkUpdate"]
+    eu_bytes = (
+        lp(b"Orbit-EpkUpdate-v1")
+        + struct.pack(">BHI", proto_ver, suite_id, device_id)
+        + bob0["inbox_id"]
+        + struct.pack(">I", b["epkId"])
+        + epk_pub_bytes
+        + struct.pack(">QQ", b["expiresAtMs"], eu["recordSeq"])
+    )
+    assert eu_bytes.hex() == eu["signBytesHex"]
+    bob0["ik_sig_key"].public_key().verify(bytes.fromhex(eu["sigHex"]), eu_bytes)
+
     print(
-        "PYTHON_CROSSCHECK_OK: verified seed(epoch 0/1), id_bind, bundle_sig(inboxId+seq), "
-        "pqxdh(H_t,DH1..4,SK,AD), dr(KDF_RK,KDF_CK,XChaCha20-Poly1305), safetyNumber(5200x SHA-512), sealedSender(ss_mac)"
+        "PYTHON_CROSSCHECK_OK: verified seed(epoch 0/1), id_bind, bundle_sig(inboxId+seq), otk_sig, "
+        "pqxdh(H_t,DH1..4,SK,AD), dr(KDF_RK,KDF_CK,XChaCha20-Poly1305), safetyNumber(5200x SHA-512), "
+        "sealedSender(k_ss,ss_mac), epkUpdate(sig)"
     )
 
 

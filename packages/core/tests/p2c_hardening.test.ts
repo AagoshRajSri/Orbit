@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { BinaryWriter } from "../src/codec.js";
 import * as core from "../src/index.js";
+import * as internal from "../src/internal.js";
 import * as coreTesting from "../src/testing.js";
 
 describe("P2c Hardening Suite (Tests First)", () => {
@@ -9,11 +10,11 @@ describe("P2c Hardening Suite (Tests First)", () => {
     const bob = core.deriveLongTermIdentity(core.randomBytes(32));
     const { publicBundle, secrets } = core.generatePrekeyBundle(bob);
 
-    const init = core.pqxdhInitiate({ senderIdentity: alice, recipientBundle: publicBundle });
-    const aliceState = core.initSenderRatchet(init.sessionKey, init.ad, publicBundle.spkPub);
-    const enc = core.ratchetEncrypt(aliceState, new TextEncoder().encode("option-b-mac"));
+    const init = internal.pqxdhInitiate({ senderIdentity: alice, recipientBundle: publicBundle, tofu: true });
+    const aliceState = internal.initSenderRatchet(init.sessionKey, init.ad, publicBundle.spkPub);
+    const enc = internal.ratchetEncrypt(aliceState, new TextEncoder().encode("option-b-mac"));
 
-    const env = core.sealEnvelope({
+    const env = internal.sealEnvelope({
       senderIdentity: alice,
       recipientIdentity: { ikSigPub: bob.ikSigPub, ikDhPub: bob.ikDhPub, deviceId: bob.deviceId },
       recipientInboxId: bob.inboxId,
@@ -26,7 +27,7 @@ describe("P2c Hardening Suite (Tests First)", () => {
     });
 
     // Opened via Bob's LongTermIdentity (static DH with Alice's IK_dh)
-    const opened = core.openSealedEnvelope({
+    const opened = internal.openSealedEnvelope({
       recipientIdentity: bob,
       bundleSecrets: secrets,
       envelope: env,
@@ -36,7 +37,7 @@ describe("P2c Hardening Suite (Tests First)", () => {
     // Tampering outer envelopeId must fail ss_mac verification
     const tamperedEnv = { ...env, envelopeId: core.randomBytes(16) };
     expect(() =>
-      core.openSealedEnvelope({
+      internal.openSealedEnvelope({
         recipientIdentity: bob,
         bundleSecrets: secrets,
         envelope: tamperedEnv,
@@ -45,7 +46,7 @@ describe("P2c Hardening Suite (Tests First)", () => {
 
     // Pinning check MUST run BEFORE ML-KEM decapsulation: corrupting ctKem with mismatched pinnedSender must throw KEY_CHANGED
     const corruptInitHeader = { ...init.header, ctKem: new Uint8Array(init.header.ctKem.length).fill(0xff) };
-    const envCorruptKem = core.sealEnvelope({
+    const envCorruptKem = internal.sealEnvelope({
       senderIdentity: alice,
       recipientIdentity: { ikSigPub: bob.ikSigPub, ikDhPub: bob.ikDhPub, deviceId: bob.deviceId },
       recipientInboxId: bob.inboxId,
@@ -99,10 +100,11 @@ describe("P2c Hardening Suite (Tests First)", () => {
     expect(() => core.verifyPrekeyBundle(tamperedBundle)).toThrow(/INVALID_SIGNATURE/);
 
     // With fallback enabled, handshake MUST NOT encapsulate to attackerKem.pub — falls back to Bob's signed PQ_PK_lr
-    const initFallback = core.pqxdhInitiate({
+    const initFallback = internal.pqxdhInitiate({
       senderIdentity: alice,
       recipientBundle: tamperedBundle,
       allowOtkFallback: true,
+      tofu: true,
     });
     expect(initFallback.header.pqIsOneTime).toBe(false);
     expect(initFallback.header.pqKeyId).toBe(publicBundle.pqLrId);
@@ -121,19 +123,19 @@ describe("P2c Hardening Suite (Tests First)", () => {
       expect(rotated.secrets.pqOts.has(rotated.publicBundle.pqOt.id)).toBe(true);
     }
 
-    const init = core.pqxdhInitiate({ senderIdentity: alice, recipientBundle: rotated.publicBundle });
-    const aliceState = core.initSenderRatchet(init.sessionKey, init.ad, rotated.publicBundle.spkPub);
-    const enc = core.ratchetEncrypt(aliceState, new TextEncoder().encode("after-rotate"));
+    const init = internal.pqxdhInitiate({ senderIdentity: alice, recipientBundle: rotated.publicBundle, tofu: true });
+    const aliceState = internal.initSenderRatchet(init.sessionKey, init.ad, rotated.publicBundle.spkPub);
+    const enc = internal.ratchetEncrypt(aliceState, new TextEncoder().encode("after-rotate"));
 
-    const resp = core.pqxdhRespond({
+    const resp = internal.pqxdhRespond({
       recipientIdentity: bob,
       bundleSecrets: rotated.secrets,
       senderIdentityPub: alice,
       header: init.header,
       replayCache: core.createSeenInitCache(),
     });
-    const bobState = core.initResponderRatchet(resp.sessionKey, resp.ad, resp.usedSpkPriv, resp.usedSpkPub);
-    const dec = core.ratchetDecrypt(bobState, enc.packet);
+    const bobState = internal.initResponderRatchet(resp.sessionKey, resp.ad, resp.usedSpkPriv, resp.usedSpkPub);
+    const dec = internal.ratchetDecrypt(bobState, enc.packet);
     expect(new TextDecoder().decode(dec.plaintext)).toBe("after-rotate");
   });
 

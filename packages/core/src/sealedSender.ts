@@ -1,4 +1,4 @@
-import { type BundleSecrets } from "./bundles.js";
+import { type BundleSecrets, type PublicPrekeyBundle } from "./bundles.js";
 import {
   AEAD_TAG_BYTES,
   CLOCK_SKEW_TOLERANCE_MS,
@@ -7,8 +7,13 @@ import {
   ENVELOPE_ID_BYTES,
   HMAC_SHA256_BYTES,
   INBOX_ID_BYTES,
+  MAX_INIT_INNER_BUCKET,
+  MAX_PENDING_NON_INIT_PER_IDENTITY,
+  MAX_QUARANTINE_ENTRIES,
   MAX_SEALED_OUTER_FRAME,
+  PENDING_NON_INIT_TTL_MS,
   PROTOCOL_VERSION,
+  QUARANTINE_UI_RATE_LIMIT_MS,
   SEALED_INIT_OUTER_BUCKET,
   SEALED_OUTER_BUCKETS,
   SUITE_ID,
@@ -17,9 +22,14 @@ import {
   XCHACHA_NONCE_BYTES,
   ZERO_SALT_32,
 } from "./constants.js";
-import { BinaryReader, BinaryWriter, assertExactLength, constantTimeEqual, lengthPrefixLabel, zeroize } from "./codec.js";
+import { BinaryReader, BinaryWriter, assertExactLength, bytesToHex, constantTimeEqual, lengthPrefixLabel, zeroize } from "./codec.js";
 import { OrbitCryptoError, OrbitEnvelopeError } from "./errors.js";
 import { type LongTermIdentity, type PublicIdentityTuple, assertValidDeviceId, verifyIdentityBinding } from "./identity.js";
+import {
+  type SignedEpkUpdate,
+  padPlaintext,
+  verifyEpkUpdateRecord,
+} from "./payload.js";
 import {
   type PartitionedReplayCache,
   type PQXDHHeader,
@@ -27,13 +37,16 @@ import {
   computeInitialReplayTag,
   decodePQXDHHeader,
   encodePQXDHHeader,
+  pqxdhInitiate,
   pqxdhRespond,
 } from "./pqxdh.js";
 import {
   decodeRatchetPacket,
   initResponderRatchet,
+  initSenderRatchet,
   markSessionNeedsResync,
   ratchetDecrypt,
+  ratchetEncrypt,
   type RatchetState,
 } from "./ratchet.js";
 import {
@@ -469,6 +482,114 @@ export interface SessionEntry {
   readonly identity: PublicIdentityTuple;
 }
 
+export interface PendingNonInitEntry {
+  readonly envelope: SealedEnvelope;
+  readonly receivedAtMs: number;
+}
+
+/**
+ * Bounded buffer for non-init (`isInit = false`) envelopes arriving from an
+ * unknown/unestablished identity before the initial handshake completes (Item 4).
+ */
+export class PendingNonInitBuffer {
+  private readonly byIdentity = new Map<string, PendingNonInitEntry[]>();
+  private readonly maxPerIdentity: number;
+  private readonly ttlMs: number;
+
+  public constructor(options: { readonly maxPerIdentity?: number; readonly ttlMs?: number } = {}) {
+    this.maxPerIdentity = options.maxPerIdentity ?? MAX_PENDING_NON_INIT_PER_IDENTITY;
+    this.ttlMs = options.ttlMs ?? PENDING_NON_INIT_TTL_MS;
+  }
+
+  public add(identityHash: string, envelope: SealedEnvelope, nowMs: number = Date.now()): void {
+    this.prune(identityHash, nowMs);
+    const list = this.byIdentity.get(identityHash) ?? [];
+    if (list.length >= this.maxPerIdentity) {
+      list.shift();
+    }
+    list.push({ envelope, receivedAtMs: nowMs });
+    this.byIdentity.set(identityHash, list);
+  }
+
+  public drain(identityHash: string, nowMs: number = Date.now()): readonly SealedEnvelope[] {
+    this.prune(identityHash, nowMs);
+    const list = this.byIdentity.get(identityHash) ?? [];
+    this.byIdentity.delete(identityHash);
+    return list.map((e) => e.envelope);
+  }
+
+  public countForIdentity(identityHash: string, nowMs: number = Date.now()): number {
+    this.prune(identityHash, nowMs);
+    return this.byIdentity.get(identityHash)?.length ?? 0;
+  }
+
+  private prune(identityHash: string, nowMs: number): void {
+    const list = this.byIdentity.get(identityHash);
+    if (!list) return;
+    const kept = list.filter((e) => nowMs - e.receivedAtMs <= this.ttlMs);
+    if (kept.length === 0) {
+      this.byIdentity.delete(identityHash);
+    } else {
+      this.byIdentity.set(identityHash, kept);
+    }
+  }
+}
+
+export function createPendingNonInitBuffer(options?: {
+  readonly maxPerIdentity?: number;
+  readonly ttlMs?: number;
+}): PendingNonInitBuffer {
+  return new PendingNonInitBuffer(options);
+}
+
+/**
+ * Bounded quarantine store + UI notification rate-limiter (Item 6).
+ * Prevents unbounded memory growth and UI spam from spoofed-inbox claims.
+ */
+export class QuarantineStore {
+  private readonly entries = new Map<string, { readonly claimedInboxHex: string; readonly senderHash: string; readonly recordedAtMs: number }>();
+  private readonly lastUiNotifyByInbox = new Map<string, number>();
+  private readonly maxEntries: number;
+  private readonly uiRateLimitMs: number;
+
+  public constructor(options: { readonly maxEntries?: number; readonly uiRateLimitMs?: number } = {}) {
+    this.maxEntries = options.maxEntries ?? MAX_QUARANTINE_ENTRIES;
+    this.uiRateLimitMs = options.uiRateLimitMs ?? QUARANTINE_UI_RATE_LIMIT_MS;
+  }
+
+  public record(
+    claimedInboxHex: string,
+    senderHash: string,
+    nowMs: number = Date.now()
+  ): { readonly notifyUi: boolean; readonly size: number } {
+    const key = `${claimedInboxHex}:${senderHash}`;
+    if (!this.entries.has(key) && this.entries.size >= this.maxEntries) {
+      const oldestKey = this.entries.keys().next().value;
+      if (oldestKey !== undefined) {
+        this.entries.delete(oldestKey);
+      }
+    }
+    this.entries.set(key, { claimedInboxHex, senderHash, recordedAtMs: nowMs });
+    const lastNotify = this.lastUiNotifyByInbox.get(claimedInboxHex);
+    const notifyUi = lastNotify === undefined || nowMs - lastNotify >= this.uiRateLimitMs;
+    if (notifyUi) {
+      this.lastUiNotifyByInbox.set(claimedInboxHex, nowMs);
+    }
+    return { notifyUi, size: this.entries.size };
+  }
+
+  public get size(): number {
+    return this.entries.size;
+  }
+}
+
+export function createQuarantineStore(options?: {
+  readonly maxEntries?: number;
+  readonly uiRateLimitMs?: number;
+}): QuarantineStore {
+  return new QuarantineStore(options);
+}
+
 export interface ReceiveEnvelopeOptions {
   readonly recipientIdentity: LongTermIdentity;
   readonly bundleSecrets: BundleSecrets;
@@ -477,6 +598,8 @@ export interface ReceiveEnvelopeOptions {
   readonly contacts: readonly ContactRecord[];
   readonly existingSessions: ReadonlyMap<string, SessionEntry>;
   readonly sessionId: string;
+  readonly pendingNonInitBuffer?: PendingNonInitBuffer | undefined;
+  readonly quarantineStore?: QuarantineStore | undefined;
   readonly nowMs?: number | undefined;
 }
 
@@ -612,6 +735,14 @@ export function receiveEnvelope(options: ReceiveEnvelopeOptions): ReceiveEnvelop
 
   const resolution = resolveSealedSenderContact(opened, options.contacts);
   if (resolution.quarantined) {
+    if (options.quarantineStore) {
+      const senderHash = computeIdentityTupleHash({
+        ikSigPub: opened.senderIkSigPub,
+        ikDhPub: opened.senderIkDhPub,
+        deviceId: opened.senderDeviceId,
+      });
+      options.quarantineStore.record(bytesToHex(opened.senderInboxId), senderHash, nowMs);
+    }
     return {
       kind: "quarantined",
       reason: "unverified_claim",
@@ -664,6 +795,9 @@ export function receiveEnvelope(options: ReceiveEnvelopeOptions): ReceiveEnvelop
 
   if (!opened.isInit || !opened.pqxdhHeader) {
     if (!existingSession) {
+      if (options.pendingNonInitBuffer) {
+        options.pendingNonInitBuffer.add(identityHash, options.envelope, nowMs);
+      }
       return { kind: "needs_handshake", reason: "no_session", identityHash, opened };
     }
     return decryptOnExisting(existingSession);
@@ -701,6 +835,185 @@ export function receiveEnvelope(options: ReceiveEnvelopeOptions): ReceiveEnvelop
     sessionId: options.sessionId,
     nowMs,
   });
+}
+
+export type PrepareOutboundOptions =
+  | {
+      readonly senderIdentity: LongTermIdentity;
+      readonly recipientBundle: PublicPrekeyBundle;
+      readonly expectedIdentity: PublicIdentityTuple;
+      readonly expectedInboxId: Uint8Array;
+      readonly tofu?: false | undefined;
+      readonly latestEpkUpdate?: SignedEpkUpdate | undefined;
+      readonly sessionState?: RatchetState | undefined;
+      readonly pqxdhHeader?: PQXDHHeader | undefined;
+      readonly awaitingFirstReply: boolean;
+      readonly plaintext: Uint8Array;
+      readonly envelopeId?: Uint8Array | undefined;
+      readonly minBundleSeq?: number | undefined;
+      readonly allowOtkFallback?: boolean | undefined;
+      readonly nowMs?: number | undefined;
+    }
+  | {
+      readonly senderIdentity: LongTermIdentity;
+      readonly recipientBundle: PublicPrekeyBundle;
+      readonly tofu: true;
+      readonly expectedIdentity?: undefined;
+      readonly expectedInboxId?: undefined;
+      readonly latestEpkUpdate?: SignedEpkUpdate | undefined;
+      readonly sessionState?: RatchetState | undefined;
+      readonly pqxdhHeader?: PQXDHHeader | undefined;
+      readonly awaitingFirstReply: boolean;
+      readonly plaintext: Uint8Array;
+      readonly envelopeId?: Uint8Array | undefined;
+      readonly minBundleSeq?: number | undefined;
+      readonly allowOtkFallback?: boolean | undefined;
+      readonly nowMs?: number | undefined;
+    }
+  | {
+      readonly senderIdentity: LongTermIdentity;
+      readonly sessionState: RatchetState;
+      readonly recipientIdentity: PublicIdentityTuple;
+      readonly recipientInboxId: Uint8Array;
+      readonly latestEpkUpdate: SignedEpkUpdate;
+      readonly pqxdhHeader?: PQXDHHeader | undefined;
+      readonly awaitingFirstReply: boolean;
+      readonly plaintext: Uint8Array;
+      readonly envelopeId?: Uint8Array | undefined;
+      readonly nowMs?: number | undefined;
+    };
+
+export interface PrepareOutboundResult {
+  readonly envelope: SealedEnvelope;
+  readonly wireBytes: Uint8Array;
+  readonly nextState: RatchetState;
+  readonly envelopeId: Uint8Array;
+  readonly pqxdhHeader?: PQXDHHeader | undefined;
+  readonly needsCommit: true;
+}
+
+/**
+ * High-level outbound mirror of `receiveEnvelope` (Item 5):
+ * - Enforces pinned identity + inbox (unless `{ tofu: true }`),
+ * - Verifies latest `SignedEpkUpdate` (expiry & signature),
+ * - Enforces `awaitingFirstReply` init-attach rule and `512 B` init cap,
+ * - Returns `{ envelope, wireBytes, nextState, envelopeId, needsCommit: true }` for `commitRatchetTransitionAsync`.
+ */
+export function prepareOutbound(options: PrepareOutboundOptions): PrepareOutboundResult {
+  const nowMs = options.nowMs ?? Date.now();
+  const envelopeId = options.envelopeId ? options.envelopeId.slice() : randomBytes(ENVELOPE_ID_BYTES);
+
+  let recipientIdentity: PublicIdentityTuple;
+  let recipientInboxId: Uint8Array;
+  let epkId: number;
+  let epkPub: Uint8Array;
+  let activeState: RatchetState;
+  let pqxdhHeader = options.pqxdhHeader;
+
+  if ("recipientBundle" in options) {
+    recipientIdentity = options.tofu
+      ? {
+          ikSigPub: options.recipientBundle.ikSigPub,
+          ikDhPub: options.recipientBundle.ikDhPub,
+          deviceId: options.recipientBundle.deviceId,
+        }
+      : options.expectedIdentity;
+    recipientInboxId = options.tofu ? options.recipientBundle.inboxId : options.expectedInboxId;
+    epkId = options.recipientBundle.epkId;
+    epkPub = options.recipientBundle.epkEnvPub;
+
+    if (options.latestEpkUpdate) {
+      if (
+        !verifyEpkUpdateRecord(options.latestEpkUpdate, recipientIdentity.ikSigPub, nowMs, {
+          deviceId: recipientIdentity.deviceId,
+        })
+      ) {
+        throw new OrbitCryptoError("BUNDLE_EXPIRED", "Latest EPK_UPDATE record is invalid or expired");
+      }
+      if (!constantTimeEqual(options.latestEpkUpdate.inboxId, recipientInboxId)) {
+        throw new OrbitCryptoError("KEY_CHANGED", "EPK_UPDATE inboxId does not match recipient");
+      }
+      epkId = options.latestEpkUpdate.epkId;
+      epkPub = options.latestEpkUpdate.epkPub;
+    }
+
+    if (!options.sessionState) {
+      const initRes = options.tofu
+        ? pqxdhInitiate({
+            senderIdentity: options.senderIdentity,
+            recipientBundle: options.recipientBundle,
+            tofu: true,
+            minBundleSeq: options.minBundleSeq,
+            allowOtkFallback: options.allowOtkFallback,
+            nowMs,
+          })
+        : pqxdhInitiate({
+            senderIdentity: options.senderIdentity,
+            recipientBundle: options.recipientBundle,
+            expectedIdentity: options.expectedIdentity,
+            expectedInboxId: options.expectedInboxId,
+            minBundleSeq: options.minBundleSeq,
+            allowOtkFallback: options.allowOtkFallback,
+            nowMs,
+          });
+      activeState = initSenderRatchet(initRes.sessionKey, initRes.ad, options.recipientBundle.spkPub);
+      pqxdhHeader = initRes.header;
+      zeroize(initRes.sessionKey);
+    } else {
+      activeState = options.sessionState;
+    }
+  } else {
+    recipientIdentity = options.recipientIdentity;
+    recipientInboxId = options.recipientInboxId;
+    if (
+      !verifyEpkUpdateRecord(options.latestEpkUpdate, recipientIdentity.ikSigPub, nowMs, {
+        deviceId: recipientIdentity.deviceId,
+      })
+    ) {
+      throw new OrbitCryptoError("BUNDLE_EXPIRED", "Latest EPK_UPDATE record is invalid or expired");
+    }
+    if (!constantTimeEqual(options.latestEpkUpdate.inboxId, recipientInboxId)) {
+      throw new OrbitCryptoError("KEY_CHANGED", "EPK_UPDATE inboxId does not match recipient");
+    }
+    epkId = options.latestEpkUpdate.epkId;
+    epkPub = options.latestEpkUpdate.epkPub;
+    activeState = options.sessionState;
+  }
+
+  const isInit = options.awaitingFirstReply;
+  if (isInit) {
+    if (!pqxdhHeader) {
+      throw new OrbitCryptoError("INVALID_PAYLOAD", "pqxdhHeader is required while awaitingFirstReply");
+    }
+    const padded = padPlaintext(options.plaintext, { isInit: true });
+    if (padded.length > MAX_INIT_INNER_BUCKET) {
+      throw new OrbitCryptoError("INVALID_PAYLOAD", "Initial message exceeds 512 B inner bucket");
+    }
+  }
+
+  const paddedPlaintext = padPlaintext(options.plaintext, { isInit });
+  const enc = ratchetEncrypt(activeState, paddedPlaintext);
+  const envelope = sealEnvelope({
+    senderIdentity: options.senderIdentity,
+    recipientIdentity,
+    recipientInboxId,
+    recipientEpkId: epkId,
+    recipientEpkPub: epkPub,
+    envelopeId,
+    isInit,
+    pqxdhHeader: isInit ? pqxdhHeader : undefined,
+    ratchetBytes: enc.packetBytes,
+  });
+  const wireBytes = encodeSealedEnvelope(envelope);
+
+  return {
+    envelope,
+    wireBytes,
+    nextState: enc.state,
+    envelopeId,
+    pqxdhHeader: isInit ? pqxdhHeader : undefined,
+    needsCommit: true,
+  };
 }
 
 /** Outward error wrapper (N7): collapses all envelope-open failure stages into OrbitEnvelopeError. */

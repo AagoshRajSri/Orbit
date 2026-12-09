@@ -1,4 +1,5 @@
 import {
+  BUNDLE_VALIDITY_MS,
   CLOCK_SKEW_TOLERANCE_MS,
   DEFAULT_OPK_POOL_SIZE,
   DEFAULT_PQ_OT_POOL_SIZE,
@@ -8,7 +9,6 @@ import {
   MAX_BUNDLE_EXPIRY_MS,
   MLKEM768_PK_BYTES,
   PROTOCOL_VERSION,
-  SPK_ROTATION_INTERVAL_MS,
   SUITE_ID,
   UTF8_ENCODER,
   X25519_KEY_BYTES,
@@ -220,13 +220,21 @@ export function encodeBundleAuthBytes(bundle: Omit<PublicPrekeyBundle, "bundleSi
     .toBytes();
 }
 
+/** Monotonic restore-safe sequence helper: max(prevSeq + 1, floor(nowMs)). */
+export function nextMonotonicSeq(prevSeq: number, nowMs: number = Date.now()): number {
+  if (!Number.isFinite(nowMs) || nowMs < 0) {
+    throw new OrbitCryptoError("INVALID_PAYLOAD", "nowMs must be a non-negative finite timestamp");
+  }
+  return Math.max(prevSeq + 1, Math.floor(nowMs));
+}
+
 /** Generate a fresh CSPRNG prekey bundle (never derived from seed). */
 export function generatePrekeyBundle(
   identity: LongTermIdentity,
   options: GenerateBundleOptions = {}
 ): GeneratedBundleResult {
   const nowMs = options.nowMs ?? Date.now();
-  const ttlMs = Math.min(options.ttlMs ?? SPK_ROTATION_INTERVAL_MS, MAX_BUNDLE_EXPIRY_MS);
+  const ttlMs = Math.min(options.ttlMs ?? BUNDLE_VALIDITY_MS, MAX_BUNDLE_EXPIRY_MS);
   const expiresAtMs = nowMs + ttlMs;
   const numOpks = options.numOpks ?? DEFAULT_OPK_POOL_SIZE;
   const numPqOt = options.numPqOt ?? DEFAULT_PQ_OT_POOL_SIZE;
@@ -246,7 +254,6 @@ export function generatePrekeyBundle(
 
   const opks = new Map<number, X25519KeyPair>();
   let firstOpk: PublicOneTimeX25519 | undefined;
-  // Stryker disable next-line UpdateOperator,ConditionalExpression: infinite loop mutant
   for (const i of Array.from({ length: numOpks }, (_, idx) => idx)) {
     const id = (baseId + 100 + i) >>> 0;
     const kp = generateRandomX25519KeyPair();
@@ -262,7 +269,6 @@ export function generatePrekeyBundle(
 
   const pqOts = new Map<number, MlKemKeyPair>();
   let firstPqOt: PublicOneTimeKem | undefined;
-  // Stryker disable next-line UpdateOperator,ConditionalExpression: infinite loop mutant
   for (const i of Array.from({ length: numPqOt }, (_, idx) => idx)) {
     const id = (baseId + 10_000 + i) >>> 0;
     const kp = generateRandomMlKem768KeyPair();
@@ -320,6 +326,16 @@ export function generatePrekeyBundle(
       pqOts,
     },
   };
+}
+
+/** Restore-safe bundle generation after recovery-phrase wipe: uses nextMonotonicSeq(minBundleSeq, nowMs). */
+export function restorePrekeyBundle(
+  identity: LongTermIdentity,
+  options: GenerateBundleOptions & { readonly minBundleSeq?: number | undefined } = {}
+): GeneratedBundleResult {
+  const nowMs = options.nowMs ?? Date.now();
+  const bundleSeq = nextMonotonicSeq(options.minBundleSeq ?? 0, nowMs);
+  return generatePrekeyBundle(identity, { ...options, nowMs, bundleSeq });
 }
 
 /**
@@ -417,6 +433,15 @@ export function rotatePrekeyBundle(
     }
     : undefined;
 
+  const clonedOpks = new Map<number, X25519KeyPair>();
+  for (const [id, kp] of currentSecrets.opks) {
+    clonedOpks.set(id, { pub: kp.pub.slice(), priv: kp.priv.slice() });
+  }
+  const clonedPqOts = new Map<number, MlKemKeyPair>();
+  for (const [id, kp] of currentSecrets.pqOts) {
+    clonedPqOts.set(id, { pub: kp.pub.slice(), priv: kp.priv.slice() });
+  }
+
   return {
     publicBundle: {
       ...next.publicBundle,
@@ -431,8 +456,8 @@ export function rotatePrekeyBundle(
       previousSpk: keptSpks[0],
       previousEpk: keptEpks[0],
       previousPqLr: keptPqLrs[0],
-      opks: currentSecrets.opks,
-      pqOts: currentSecrets.pqOts,
+      opks: clonedOpks,
+      pqOts: clonedPqOts,
     },
   };
 }

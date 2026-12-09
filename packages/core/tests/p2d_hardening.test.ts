@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as core from "../src/index.js";
+import * as internal from "../src/internal.js";
 
 function setupPair(nowMs = 1_700_000_000_000) {
   const alice = core.deriveLongTermIdentity(core.generateMasterSeed(), { deviceId: 1 });
@@ -11,9 +12,9 @@ function setupPair(nowMs = 1_700_000_000_000) {
 describe("P2d Hardening Suite (Tests First)", () => {
   it("H1: commitRatchetTransitionAsync awaits persist before zeroizing oldState; sync variant rejects promises", async () => {
     const { alice, bobGen, nowMs } = setupPair();
-    const init = core.pqxdhInitiate({ senderIdentity: alice, recipientBundle: bobGen.publicBundle, nowMs });
-    const s0 = core.initSenderRatchet(init.sessionKey, init.ad, init.header.ekAPub);
-    const enc1 = core.ratchetEncrypt(s0, core.UTF8_ENCODER.encode("msg1"));
+    const init = internal.pqxdhInitiate({ senderIdentity: alice, recipientBundle: bobGen.publicBundle, nowMs, tofu: true });
+    const s0 = internal.initSenderRatchet(init.sessionKey, init.ad, init.header.ekAPub);
+    const enc1 = internal.ratchetEncrypt(s0, core.UTF8_ENCODER.encode("msg1"));
 
     // Delayed async persist: oldState MUST NOT be zeroized until promise resolves
     let resolvePersist!: () => void;
@@ -32,7 +33,7 @@ describe("P2d Hardening Suite (Tests First)", () => {
     expect(s0.RK.every((b) => b === 0)).toBe(true);
 
     // Rejected async persist: oldState MUST survive, newState MUST be zeroized
-    const enc2 = core.ratchetEncrypt(enc1.state, core.UTF8_ENCODER.encode("msg2"));
+    const enc2 = internal.ratchetEncrypt(enc1.state, core.UTF8_ENCODER.encode("msg2"));
     const rk1Snapshot = enc1.state.RK.slice();
     await expect(
       core.commitRatchetTransitionAsync(enc1.state, enc2.state, () => Promise.reject(new Error("disk full")))
@@ -41,7 +42,7 @@ describe("P2d Hardening Suite (Tests First)", () => {
     expect(enc2.state.RK.every((b) => b === 0)).toBe(true);
 
     // Async commitRatchetTransitionAsync rejects when persistence fails and preserves old state
-    const enc3 = core.ratchetEncrypt(enc1.state, core.UTF8_ENCODER.encode("msg3"));
+    const enc3 = internal.ratchetEncrypt(enc1.state, core.UTF8_ENCODER.encode("msg3"));
     await expect(
       core.commitRatchetTransitionAsync(enc1.state, enc3.state, async () => {
         await Promise.resolve();
@@ -57,9 +58,9 @@ describe("P2d Hardening Suite (Tests First)", () => {
     const attacker = core.deriveLongTermIdentity(core.generateMasterSeed(), { deviceId: 1 });
 
     // Attacker creates a valid identity, seals an envelope, and claims contactC's inboxId
-    const init = core.pqxdhInitiate({ senderIdentity: attacker, recipientBundle: bobGen.publicBundle, nowMs });
-    const sAttacker = core.initSenderRatchet(init.sessionKey, init.ad, init.header.ekAPub);
-    const enc = core.ratchetEncrypt(sAttacker, core.UTF8_ENCODER.encode("spoofed claim"));
+    const init = internal.pqxdhInitiate({ senderIdentity: attacker, recipientBundle: bobGen.publicBundle, nowMs, tofu: true });
+    const sAttacker = internal.initSenderRatchet(init.sessionKey, init.ad, init.header.ekAPub);
+    const enc = internal.ratchetEncrypt(sAttacker, core.UTF8_ENCODER.encode("spoofed claim"));
     const packetBytes = core.encodeRatchetPacket(enc.packet);
 
     // Build a forged identity object with attacker's keys + contactC's inboxId
@@ -68,7 +69,7 @@ describe("P2d Hardening Suite (Tests First)", () => {
       inboxId: contactC.inboxId.slice(),
     };
 
-    const env = core.sealEnvelope({
+    const env = internal.sealEnvelope({
       senderIdentity: spoofedIdentity,
       recipientIdentity: bob,
       recipientInboxId: bob.inboxId,
@@ -81,7 +82,7 @@ describe("P2d Hardening Suite (Tests First)", () => {
     });
 
     // openSealedEnvelope verifies MAC & idBindingSig without pre-open pinnedSender
-    const opened = core.openSealedEnvelope({
+    const opened = internal.openSealedEnvelope({
       recipientIdentity: bob,
       bundleSecrets: bobGen.secrets,
       envelope: env,
@@ -113,8 +114,8 @@ describe("P2d Hardening Suite (Tests First)", () => {
 
   it("M3: ratchetDecrypt preserves needsResync across decrypts until an authenticated new session replaces it", () => {
     const { alice, bob, bobGen, nowMs } = setupPair();
-    const init = core.pqxdhInitiate({ senderIdentity: alice, recipientBundle: bobGen.publicBundle, nowMs });
-    const resp = core.pqxdhRespond({
+    const init = internal.pqxdhInitiate({ senderIdentity: alice, recipientBundle: bobGen.publicBundle, nowMs, tofu: true });
+    const resp = internal.pqxdhRespond({
       recipientIdentity: bob,
       bundleSecrets: bobGen.secrets,
       senderIdentityPub: alice,
@@ -123,40 +124,40 @@ describe("P2d Hardening Suite (Tests First)", () => {
       nowMs,
     });
 
-    let aliceState = core.initSenderRatchet(init.sessionKey, init.ad, bobGen.publicBundle.spkPub);
-    let bobState = core.initResponderRatchet(resp.sessionKey, resp.ad, resp.usedSpkPriv, resp.usedSpkPub);
+    let aliceState = internal.initSenderRatchet(init.sessionKey, init.ad, bobGen.publicBundle.spkPub);
+    let bobState = internal.initResponderRatchet(resp.sessionKey, resp.ad, resp.usedSpkPriv, resp.usedSpkPub);
 
-    const m1 = core.ratchetEncrypt(aliceState, core.UTF8_ENCODER.encode("hello"));
+    const m1 = internal.ratchetEncrypt(aliceState, core.UTF8_ENCODER.encode("hello"));
     aliceState = m1.state;
-    bobState = core.ratchetDecrypt(bobState, m1.packet, { nowMs }).state;
+    bobState = internal.ratchetDecrypt(bobState, m1.packet, { nowMs }).state;
 
     // Trigger SESSION_BREAK and mark needsResync
-    const m2 = core.ratchetEncrypt(aliceState, core.UTF8_ENCODER.encode("follow-up"));
+    const m2 = internal.ratchetEncrypt(aliceState, core.UTF8_ENCODER.encode("follow-up"));
     aliceState = m2.state;
     const tamperedHighCounter: core.RatchetPacket = {
       ...m2.packet,
       header: { ...m2.packet.header, n: m2.packet.header.n + core.MAX_SKIP_PER_CALL + 10 },
     };
-    expect(() => core.ratchetDecrypt(bobState, tamperedHighCounter, { nowMs })).toThrow(/MAX_SKIP_PER_CALL/);
+    expect(() => internal.ratchetDecrypt(bobState, tamperedHighCounter, { nowMs })).toThrow(/MAX_SKIP_PER_CALL/);
     bobState = core.markSessionNeedsResync(bobState);
     expect(bobState.needsResync).toBe(true);
 
     // Valid decrypt on existing session MUST preserve needsResync = true
-    const dec2 = core.ratchetDecrypt(bobState, m2.packet, { nowMs });
+    const dec2 = internal.ratchetDecrypt(bobState, m2.packet, { nowMs });
     expect(core.UTF8_DECODER.decode(dec2.plaintext)).toBe("follow-up");
     expect(dec2.state.needsResync).toBe(true);
 
     // Out-of-order skipped key decrypt MUST also preserve needsResync = true
-    const m3 = core.ratchetEncrypt(aliceState, core.UTF8_ENCODER.encode("m3"));
-    const m4 = core.ratchetEncrypt(m3.state, core.UTF8_ENCODER.encode("m4"));
-    const dec4 = core.ratchetDecrypt(dec2.state, m4.packet, { nowMs });
+    const m3 = internal.ratchetEncrypt(aliceState, core.UTF8_ENCODER.encode("m3"));
+    const m4 = internal.ratchetEncrypt(m3.state, core.UTF8_ENCODER.encode("m4"));
+    const dec4 = internal.ratchetDecrypt(dec2.state, m4.packet, { nowMs });
     expect(dec4.state.needsResync).toBe(true);
-    const dec3 = core.ratchetDecrypt(dec4.state, m3.packet, { nowMs });
+    const dec3 = internal.ratchetDecrypt(dec4.state, m3.packet, { nowMs });
     expect(dec3.state.needsResync).toBe(true);
 
     // Only an authenticated new session clears needsResync
-    const initNew = core.pqxdhInitiate({ senderIdentity: alice, recipientBundle: bobGen.publicBundle, nowMs: nowMs + 1000 });
-    const respNew = core.pqxdhRespond({
+    const initNew = internal.pqxdhInitiate({ senderIdentity: alice, recipientBundle: bobGen.publicBundle, nowMs: nowMs + 1000, tofu: true });
+    const respNew = internal.pqxdhRespond({
       recipientIdentity: bob,
       bundleSecrets: bobGen.secrets,
       senderIdentityPub: alice,
@@ -164,7 +165,7 @@ describe("P2d Hardening Suite (Tests First)", () => {
       replayCache: core.createSeenInitCache(),
       nowMs: nowMs + 1000,
     });
-    const replaced = core.initResponderRatchet(respNew.sessionKey, respNew.ad, respNew.usedSpkPriv, respNew.usedSpkPub);
+    const replaced = internal.initResponderRatchet(respNew.sessionKey, respNew.ad, respNew.usedSpkPriv, respNew.usedSpkPub);
     expect(replaced.needsResync).toBe(false);
   });
 
@@ -173,13 +174,13 @@ describe("P2d Hardening Suite (Tests First)", () => {
     const aliceGen = core.generatePrekeyBundle(alice, { nowMs, numOpks: 2, numPqOt: 2 });
 
     // Both Alice and Bob initiate simultaneously
-    const aInit = core.pqxdhInitiate({ senderIdentity: alice, recipientBundle: bobGen.publicBundle, nowMs });
-    const bInit = core.pqxdhInitiate({ senderIdentity: bob, recipientBundle: aliceGen.publicBundle, nowMs });
+    const aInit = internal.pqxdhInitiate({ senderIdentity: alice, recipientBundle: bobGen.publicBundle, nowMs, tofu: true });
+    const bInit = internal.pqxdhInitiate({ senderIdentity: bob, recipientBundle: aliceGen.publicBundle, nowMs, tofu: true });
 
-    const aOutState = core.initSenderRatchet(aInit.sessionKey, aInit.ad, bobGen.publicBundle.spkPub);
-    const bOutState = core.initSenderRatchet(bInit.sessionKey, bInit.ad, aliceGen.publicBundle.spkPub);
+    const aOutState = internal.initSenderRatchet(aInit.sessionKey, aInit.ad, bobGen.publicBundle.spkPub);
+    const bOutState = internal.initSenderRatchet(bInit.sessionKey, bInit.ad, aliceGen.publicBundle.spkPub);
 
-    const aResp = core.pqxdhRespond({
+    const aResp = internal.pqxdhRespond({
       recipientIdentity: alice,
       bundleSecrets: aliceGen.secrets,
       senderIdentityPub: bob,
@@ -187,7 +188,7 @@ describe("P2d Hardening Suite (Tests First)", () => {
       replayCache: core.createSeenInitCache(),
       nowMs,
     });
-    const bResp = core.pqxdhRespond({
+    const bResp = internal.pqxdhRespond({
       recipientIdentity: bob,
       bundleSecrets: bobGen.secrets,
       senderIdentityPub: alice,
@@ -195,8 +196,8 @@ describe("P2d Hardening Suite (Tests First)", () => {
       replayCache: core.createSeenInitCache(),
       nowMs,
     });
-    const aInState = core.initResponderRatchet(aResp.sessionKey, aResp.ad, aResp.usedSpkPriv, aResp.usedSpkPub);
-    const bInState = core.initResponderRatchet(bResp.sessionKey, bResp.ad, bResp.usedSpkPriv, bResp.usedSpkPub);
+    const aInState = internal.initResponderRatchet(aResp.sessionKey, aResp.ad, aResp.usedSpkPriv, aResp.usedSpkPub);
+    const bInState = internal.initResponderRatchet(bResp.sessionKey, bResp.ad, bResp.usedSpkPriv, bResp.usedSpkPub);
 
     const aResolves = core.resolveHandshakeGlare(alice.ikSigPub, bob.ikSigPub);
     const winnerIsAliceOutbound = aResolves === "keep_outbound";
@@ -215,7 +216,7 @@ describe("P2d Hardening Suite (Tests First)", () => {
     // Losing side sends an in-flight message on its losing outbound session before retiring
     const loserSendState = winnerIsAliceOutbound ? bOutState : aOutState;
     const receiverPair = winnerIsAliceOutbound ? alicePair : bobPair;
-    const losingSend = core.ratchetEncrypt(loserSendState, core.UTF8_ENCODER.encode("in-flight from loser"));
+    const losingSend = internal.ratchetEncrypt(loserSendState, core.UTF8_ENCODER.encode("in-flight from loser"));
     const decFromLoser = core.receiveOnGlarePair(receiverPair, losingSend.packet, { nowMs: nowMs + 100 });
     expect(decFromLoser.from).toBe("losing");
     expect(core.UTF8_DECODER.decode(decFromLoser.plaintext)).toBe("in-flight from loser");
@@ -226,19 +227,20 @@ describe("P2d Hardening Suite (Tests First)", () => {
 
     // Retire loser after GLARE_RETIRE_TIMEOUT_MS
     const retired = core.pruneGlarePair(receiverPair, nowMs + core.GLARE_RETIRE_TIMEOUT_MS + 1);
-    expect(retired.losingState).toBeNull();
+    expect(retired.pair.losingState).toBeNull();
+    expect(retired.retiredStates.length).toBe(1);
   });
 
   it("M5: initial message inner payload bucket is capped at 512 B so outer init sealed box always lands in 2048 B", () => {
     const { alice, bob, bobGen, nowMs } = setupPair();
-    const init = core.pqxdhInitiate({ senderIdentity: alice, recipientBundle: bobGen.publicBundle, nowMs });
-    const s0 = core.initSenderRatchet(init.sessionKey, init.ad, init.header.ekAPub);
+    const init = internal.pqxdhInitiate({ senderIdentity: alice, recipientBundle: bobGen.publicBundle, nowMs, tofu: true });
+    const s0 = internal.initSenderRatchet(init.sessionKey, init.ad, init.header.ekAPub);
 
     // 512 B padded inner payload -> must fit inside 2048 B outer bucket
     const padded512 = core.padPlaintext(new Uint8Array(400), { isInit: true });
     expect(padded512.length).toBe(512);
-    const encOk = core.ratchetEncrypt(s0, padded512);
-    const envOk = core.sealEnvelope({
+    const encOk = internal.ratchetEncrypt(s0, padded512);
+    const envOk = internal.sealEnvelope({
       senderIdentity: alice,
       recipientIdentity: bob,
       recipientInboxId: bob.inboxId,
@@ -253,9 +255,9 @@ describe("P2d Hardening Suite (Tests First)", () => {
 
     // Oversized inner payload on isInit must throw INVALID_PAYLOAD instead of spilling to 4096 B
     expect(() => core.padPlaintext(new Uint8Array(600), { isInit: true })).toThrow(/512/);
-    const encBig = core.ratchetEncrypt(s0, new Uint8Array(1024));
+    const encBig = internal.ratchetEncrypt(s0, new Uint8Array(1024));
     expect(() =>
-      core.sealEnvelope({
+      internal.sealEnvelope({
         senderIdentity: alice,
         recipientIdentity: bob,
         recipientInboxId: bob.inboxId,
@@ -323,8 +325,8 @@ describe("P2d Hardening Suite (Tests First)", () => {
 
   it("P3a-6a: maximum-size 65,534 B inner payload seals and opens end-to-end within 73,728 B relay frame cap", () => {
     const { alice, bob, bobGen, nowMs } = setupPair();
-    const init = core.pqxdhInitiate({ senderIdentity: alice, recipientBundle: bobGen.publicBundle, nowMs });
-    const resp = core.pqxdhRespond({
+    const init = internal.pqxdhInitiate({ senderIdentity: alice, recipientBundle: bobGen.publicBundle, nowMs, tofu: true });
+    const resp = internal.pqxdhRespond({
       recipientIdentity: bob,
       bundleSecrets: bobGen.secrets,
       senderIdentityPub: alice,
@@ -332,15 +334,15 @@ describe("P2d Hardening Suite (Tests First)", () => {
       replayCache: core.createSeenInitCache(),
       nowMs,
     });
-    const aliceState = core.initSenderRatchet(init.sessionKey, init.ad, bobGen.publicBundle.spkPub);
-    const bobState = core.initResponderRatchet(resp.sessionKey, resp.ad, resp.usedSpkPriv, resp.usedSpkPub);
+    const aliceState = internal.initSenderRatchet(init.sessionKey, init.ad, bobGen.publicBundle.spkPub);
+    const bobState = internal.initResponderRatchet(resp.sessionKey, resp.ad, resp.usedSpkPriv, resp.usedSpkPub);
 
     const maxRaw = core.randomBytes(core.MAX_PLAINTEXT_FRAME - 2);
     const paddedInner = core.padPlaintext(maxRaw);
     expect(paddedInner.length).toBe(core.MAX_PLAINTEXT_FRAME);
 
-    const enc = core.ratchetEncrypt(aliceState, paddedInner);
-    const env = core.sealEnvelope({
+    const enc = internal.ratchetEncrypt(aliceState, paddedInner);
+    const env = internal.sealEnvelope({
       senderIdentity: alice,
       recipientIdentity: bob,
       recipientInboxId: bob.inboxId,
@@ -358,13 +360,13 @@ describe("P2d Hardening Suite (Tests First)", () => {
     expect(8 + 16 + 16 + 1 + 1 + 48 + 4 + wireBytes.length).toBeLessThanOrEqual(73_728); // MAX_WS_FRAME_BYTES
 
     const decoded = core.decodeSealedEnvelope(wireBytes);
-    const opened = core.openSealedEnvelope({
+    const opened = internal.openSealedEnvelope({
       recipientIdentity: bob,
       bundleSecrets: bobGen.secrets,
       envelope: decoded,
       nowMs,
     });
-    const dec = core.ratchetDecrypt(bobState, core.decodeRatchetPacket(opened.ratchetBytes), { nowMs });
+    const dec = internal.ratchetDecrypt(bobState, core.decodeRatchetPacket(opened.ratchetBytes), { nowMs });
     expect(core.unpadPlaintext(dec.plaintext)).toEqual(maxRaw);
   });
 
@@ -373,10 +375,10 @@ describe("P2d Hardening Suite (Tests First)", () => {
 
     // 1. sealedSender: previousEpk grace window + tokenType 0x02 + pinned_verified + bad isInit byte
     const rotated = core.rotatePrekeyBundle(bob, bobGen.secrets, { nowMs: nowMs + 1000 });
-    const init = core.pqxdhInitiate({ senderIdentity: alice, recipientBundle: bobGen.publicBundle, nowMs });
-    const s0 = core.initSenderRatchet(init.sessionKey, init.ad, bobGen.publicBundle.spkPub);
-    const enc = core.ratchetEncrypt(s0, core.padPlaintext(core.UTF8_ENCODER.encode("grace"), { isInit: true }));
-    const envPrevEpk = core.sealEnvelope({
+    const init = internal.pqxdhInitiate({ senderIdentity: alice, recipientBundle: bobGen.publicBundle, nowMs, tofu: true });
+    const s0 = internal.initSenderRatchet(init.sessionKey, init.ad, bobGen.publicBundle.spkPub);
+    const enc = internal.ratchetEncrypt(s0, core.padPlaintext(core.UTF8_ENCODER.encode("grace"), { isInit: true }));
+    const envPrevEpk = internal.sealEnvelope({
       senderIdentity: alice,
       recipientIdentity: bob,
       recipientInboxId: bob.inboxId,
@@ -407,7 +409,7 @@ describe("P2d Hardening Suite (Tests First)", () => {
       expect(completedPinned.peerVerificationStatus).toBe("pinned_verified");
     }
     expect(() =>
-      core.openSealedEnvelope({
+      internal.openSealedEnvelope({
         recipientIdentity: bob,
         bundleSecrets: rotated.secrets,
         envelope: decodedPrev,
@@ -416,14 +418,15 @@ describe("P2d Hardening Suite (Tests First)", () => {
     ).toThrow(/ROTATION_WINDOW_EXPIRED/);
 
     // 2. pqxdh: previousPqLr grace window, missing opkId/pqOt, canonical glare path, and max-message retirement
-    const initLr = core.pqxdhInitiate({
+    const initLr = internal.pqxdhInitiate({
       senderIdentity: alice,
       recipientBundle: { ...bobGen.publicBundle, opk: undefined, pqOt: undefined },
       nowMs,
       allowOtkFallback: true,
+      tofu: true,
     });
     expect(() =>
-      core.pqxdhRespond({
+      internal.pqxdhRespond({
         recipientIdentity: bob,
         bundleSecrets: bobGen.secrets,
         senderIdentityPub: alice,
@@ -432,7 +435,7 @@ describe("P2d Hardening Suite (Tests First)", () => {
         nowMs: nowMs + 2000,
       })
     ).toThrow(/INVALID_PREKEY_ID/);
-    const lrResp = core.pqxdhRespond({
+    const lrResp = internal.pqxdhRespond({
       recipientIdentity: bob,
       bundleSecrets: rotated.secrets,
       senderIdentityPub: alice,
@@ -442,7 +445,7 @@ describe("P2d Hardening Suite (Tests First)", () => {
     });
     expect(lrResp.sessionKey.length).toBe(32);
     expect(() =>
-      core.pqxdhRespond({
+      internal.pqxdhRespond({
         recipientIdentity: bob,
         bundleSecrets: rotated.secrets,
         senderIdentityPub: alice,
@@ -452,7 +455,7 @@ describe("P2d Hardening Suite (Tests First)", () => {
       })
     ).toThrow(/MLKEM_FAILURE/);
     expect(() =>
-      core.pqxdhRespond({
+      internal.pqxdhRespond({
         recipientIdentity: bob,
         bundleSecrets: rotated.secrets,
         senderIdentityPub: alice,
@@ -463,15 +466,16 @@ describe("P2d Hardening Suite (Tests First)", () => {
     ).toThrow(/MLKEM_FAILURE/);
 
     // Glare canonical receive + GLARE_RETIRE_MAX_MESSAGES retirement
-    const bobInit = core.pqxdhInitiate({
+    const bobInit = internal.pqxdhInitiate({
       senderIdentity: bob,
       recipientBundle: { ...bobGen.publicBundle, opk: undefined, pqOt: undefined },
       nowMs,
       allowOtkFallback: true,
+      tofu: true,
     });
-    const aCanon = core.initSenderRatchet(initLr.sessionKey, initLr.ad, bobGen.publicBundle.spkPub);
-    const bCanon = core.initResponderRatchet(
-      core.pqxdhRespond({
+    const aCanon = internal.initSenderRatchet(initLr.sessionKey, initLr.ad, bobGen.publicBundle.spkPub);
+    const bCanon = internal.initResponderRatchet(
+      internal.pqxdhRespond({
         recipientIdentity: bob,
         bundleSecrets: bobGen.secrets,
         senderIdentityPub: alice,
@@ -483,9 +487,9 @@ describe("P2d Hardening Suite (Tests First)", () => {
       bobGen.secrets.spkPriv,
       bobGen.secrets.spkPub
     );
-    const bLose = core.initSenderRatchet(bobInit.sessionKey, bobInit.ad, bobGen.publicBundle.spkPub);
-    const aLoseRecv = core.initResponderRatchet(
-      core.pqxdhRespond({
+    const bLose = internal.initSenderRatchet(bobInit.sessionKey, bobInit.ad, bobGen.publicBundle.spkPub);
+    const aLoseRecv = internal.initResponderRatchet(
+      internal.pqxdhRespond({
         recipientIdentity: bob,
         bundleSecrets: bobGen.secrets,
         senderIdentityPub: bob,
@@ -499,21 +503,21 @@ describe("P2d Hardening Suite (Tests First)", () => {
     );
 
     let pair = core.createGlareSessionPair({ canonicalState: bCanon, losingState: aLoseRecv, createdAtMs: nowMs });
-    const canonMsg = core.ratchetEncrypt(aCanon, core.UTF8_ENCODER.encode("canon"));
+    const canonMsg = internal.ratchetEncrypt(aCanon, core.UTF8_ENCODER.encode("canon"));
     const decCanon = core.receiveOnGlarePair(pair, canonMsg.packet, { nowMs });
     expect(decCanon.from).toBe("canonical");
     pair = decCanon.pair;
 
     let loseSend = bLose;
     for (let i = 0; i < core.GLARE_RETIRE_MAX_MESSAGES; i++) {
-      const lm = core.ratchetEncrypt(loseSend, core.UTF8_ENCODER.encode(`lose-${String(i)}`));
+      const lm = internal.ratchetEncrypt(loseSend, core.UTF8_ENCODER.encode(`lose-${String(i)}`));
       loseSend = lm.state;
       const dl = core.receiveOnGlarePair(pair, lm.packet, { nowMs });
       expect(dl.from).toBe("losing");
       pair = dl.pair;
     }
     expect(pair.losingState).toBeNull();
-    const afterRetire = core.ratchetEncrypt(loseSend, core.UTF8_ENCODER.encode("too-late"));
+    const afterRetire = internal.ratchetEncrypt(loseSend, core.UTF8_ENCODER.encode("too-late"));
     expect(() => core.receiveOnGlarePair(pair, afterRetire.packet, { nowMs })).toThrow();
 
     if (completedPinned.kind !== "message") throw new Error("expected message");
@@ -521,11 +525,11 @@ describe("P2d Hardening Suite (Tests First)", () => {
     let sAlice = enc.state;
     let sBob = completedPinned.state;
     // Skip 2 messages so sBob stores skippedKeys
-    const sk1 = core.ratchetEncrypt(sAlice, core.UTF8_ENCODER.encode("s1"));
-    const sk2 = core.ratchetEncrypt(sk1.state, core.UTF8_ENCODER.encode("s2"));
-    const sk3 = core.ratchetEncrypt(sk2.state, core.UTF8_ENCODER.encode("s3"));
+    const sk1 = internal.ratchetEncrypt(sAlice, core.UTF8_ENCODER.encode("s1"));
+    const sk2 = internal.ratchetEncrypt(sk1.state, core.UTF8_ENCODER.encode("s2"));
+    const sk3 = internal.ratchetEncrypt(sk2.state, core.UTF8_ENCODER.encode("s3"));
     sAlice = sk3.state;
-    sBob = core.ratchetDecrypt(sBob, sk3.packet, { nowMs }).state;
+    sBob = internal.ratchetDecrypt(sBob, sk3.packet, { nowMs }).state;
     sBob = core.markSessionNeedsResync(sBob);
     const encState = core.encodeRatchetState(sBob);
     const decState = core.decodeRatchetState(encState);
@@ -533,7 +537,7 @@ describe("P2d Hardening Suite (Tests First)", () => {
     expect(decState.skippedKeys.size).toBe(2);
 
     // Encode/decode initial responder state (DHr === null)
-    const freshResp = core.initResponderRatchet(init.sessionKey, init.ad, bobGen.secrets.spkPriv, bobGen.secrets.spkPub);
+    const freshResp = internal.initResponderRatchet(init.sessionKey, init.ad, bobGen.secrets.spkPriv, bobGen.secrets.spkPub);
     const decFresh = core.decodeRatchetState(core.encodeRatchetState(freshResp));
     expect(decFresh.DHr).toBeNull();
     expect(decFresh.needsResync).toBe(false);
@@ -552,21 +556,21 @@ describe("P2d Hardening Suite (Tests First)", () => {
 
   it("M1-survivors: kills ratchet, bundles, and sealedSender boundary survivors", () => {
     const { alice, bob, bobGen, nowMs } = setupPair();
-    const init = core.pqxdhInitiate({ senderIdentity: alice, recipientBundle: bobGen.publicBundle, nowMs });
+    const init = internal.pqxdhInitiate({ senderIdentity: alice, recipientBundle: bobGen.publicBundle, nowMs, tofu: true });
 
     // ratchet: initSenderRatchet copy isolation
     const adCopy = init.ad.slice();
     const spkCopy = bobGen.publicBundle.spkPub.slice();
-    const senderState = core.initSenderRatchet(init.sessionKey, adCopy, spkCopy);
+    const senderState = internal.initSenderRatchet(init.sessionKey, adCopy, spkCopy);
     adCopy.fill(0);
     spkCopy.fill(0);
     expect(senderState.ad).toEqual(init.ad);
     expect(senderState.DHr).toEqual(bobGen.publicBundle.spkPub);
 
     // ratchet: cloneState isolation via ratchetEncrypt + ratchetDecrypt
-    const m1 = core.ratchetEncrypt(senderState, core.UTF8_ENCODER.encode("m1"));
-    const m2 = core.ratchetEncrypt(m1.state, core.UTF8_ENCODER.encode("m2"));
-    const resp = core.pqxdhRespond({
+    const m1 = internal.ratchetEncrypt(senderState, core.UTF8_ENCODER.encode("m1"));
+    const m2 = internal.ratchetEncrypt(m1.state, core.UTF8_ENCODER.encode("m2"));
+    const resp = internal.pqxdhRespond({
       recipientIdentity: bob,
       bundleSecrets: bobGen.secrets,
       senderIdentityPub: alice,
@@ -574,24 +578,24 @@ describe("P2d Hardening Suite (Tests First)", () => {
       replayCache: core.createSeenInitCache(),
       nowMs,
     });
-    const recv0 = core.initResponderRatchet(resp.sessionKey, resp.ad, resp.usedSpkPriv, resp.usedSpkPub);
-    const recvAfterM2 = core.ratchetDecrypt(recv0, m2.packet, { nowMs }).state;
+    const recv0 = internal.initResponderRatchet(resp.sessionKey, resp.ad, resp.usedSpkPriv, resp.usedSpkPub);
+    const recvAfterM2 = internal.ratchetDecrypt(recv0, m2.packet, { nowMs }).state;
     // Mutating recvAfterM2 buffers must not corrupt recv0 or subsequent decrypts of m1
     recv0.RK.fill(0);
-    const decM1 = core.ratchetDecrypt(recvAfterM2, m1.packet, { nowMs });
+    const decM1 = internal.ratchetDecrypt(recvAfterM2, m1.packet, { nowMs });
     expect(core.UTF8_DECODER.decode(decM1.plaintext)).toBe("m1");
 
     // ratchet: pn - Nr > MAX_SKIP_PER_CALL throws SESSION_BREAK (after receiving chain exists)
-    const bobReply = core.ratchetEncrypt(decM1.state, core.UTF8_ENCODER.encode("reply"));
-    const aliceAfterReply = core.ratchetDecrypt(m2.state, bobReply.packet, { nowMs }).state;
-    const aliceTurn2 = core.ratchetEncrypt(aliceAfterReply, core.UTF8_ENCODER.encode("turn2"));
-    const bobAfterTurn2 = core.ratchetDecrypt(bobReply.state, aliceTurn2.packet, { nowMs }).state;
-    const bobReply2 = core.ratchetEncrypt(bobAfterTurn2, core.UTF8_ENCODER.encode("reply2"));
+    const bobReply = internal.ratchetEncrypt(decM1.state, core.UTF8_ENCODER.encode("reply"));
+    const aliceAfterReply = internal.ratchetDecrypt(m2.state, bobReply.packet, { nowMs }).state;
+    const aliceTurn2 = internal.ratchetEncrypt(aliceAfterReply, core.UTF8_ENCODER.encode("turn2"));
+    const bobAfterTurn2 = internal.ratchetDecrypt(bobReply.state, aliceTurn2.packet, { nowMs }).state;
+    const bobReply2 = internal.ratchetEncrypt(bobAfterTurn2, core.UTF8_ENCODER.encode("reply2"));
     const badPnPacket: core.RatchetPacket = {
       ...bobReply2.packet,
       header: { ...bobReply2.packet.header, pn: core.MAX_SKIP_PER_CALL + 2 },
     };
-    expect(() => core.ratchetDecrypt(aliceTurn2.state, badPnPacket, { nowMs })).toThrow(/MAX_SKIP_PER_CALL/);
+    expect(() => internal.ratchetDecrypt(aliceTurn2.state, badPnPacket, { nowMs })).toThrow(/MAX_SKIP_PER_CALL/);
 
     // ratchet: decodeRatchetState bad needsResyncByte=2 & skipCount > MAX_SKIPPED_GLOBAL
     const encodedState = core.encodeRatchetState(recvAfterM2);
@@ -629,14 +633,15 @@ describe("P2d Hardening Suite (Tests First)", () => {
 
     const rotated = core.rotatePrekeyBundle(bob, bobGen.secrets, { nowMs: nowMs + 1000 });
     const exactRetain = rotated.secrets.previousSpk?.retainUntilMs ?? 0;
-    const initPrev = core.pqxdhInitiate({
+    const initPrev = internal.pqxdhInitiate({
       senderIdentity: alice,
       recipientBundle: { ...bobGen.publicBundle, opk: undefined, pqOt: undefined },
       nowMs,
       allowOtkFallback: true,
+      tofu: true,
     });
     expect(
-      core.pqxdhRespond({
+      internal.pqxdhRespond({
         recipientIdentity: bob,
         bundleSecrets: rotated.secrets,
         senderIdentityPub: alice,
@@ -652,7 +657,7 @@ describe("P2d Hardening Suite (Tests First)", () => {
     expect(() => core.decodePrekeyBundle(badVersionBundle)).toThrow(/version/i);
 
     // sealedSender: decodeSealedEnvelope bad version & buildSealedMacData sensitivity
-    const env = core.sealEnvelope({
+    const env = internal.sealEnvelope({
       senderIdentity: alice,
       recipientIdentity: bob,
       recipientInboxId: bob.inboxId,

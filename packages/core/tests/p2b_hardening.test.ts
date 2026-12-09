@@ -1,11 +1,14 @@
-import { readFileSync } from "node:fs";
+import {
+  readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe,
+  expect,
+  it } from "vitest";
 import * as core from "../src/index.js";
 import {
   mlKem768EncapsulateDeterministic,
   mlKem768KeygenFromSeed,
-} from "../src/testing.js";
+  } from "../src/testing.js";
 import {
   DEFAULT_DEVICE_ID,
   MAX_SKIP_PER_CALL,
@@ -22,23 +25,25 @@ import {
   generatePrekeyBundle,
   generateRecoveryPhrase,
   hexToBytes,
-  initSenderRatchet,
-  initResponderRatchet,
   markSessionNeedsResync,
   mlKem768Decapsulate,
-  openSealedEnvelope,
   padSealedPlaintext,
   pickRecoveryVerificationIndices,
-  pqxdhInitiate,
-  pqxdhRespond,
   randomBytes,
-  ratchetDecrypt,
-  ratchetEncrypt,
   resolveHandshakeGlare,
   resolveSealedSenderContact,
-  sealEnvelope,
   unpadSealedPlaintext,
 } from "../src/index.js";
+import {
+  initSenderRatchet,
+  initResponderRatchet,
+  openSealedEnvelope,
+  pqxdhInitiate,
+  pqxdhRespond,
+  ratchetDecrypt,
+  ratchetEncrypt,
+  sealEnvelope,
+} from "../src/internal.js";
 
 describe("P2b Hardening Suite (Tests First)", () => {
   it("1. SESSION_BREAK on unauthenticated counter gap preserves old state and supports non-destructive needsResync", () => {
@@ -48,7 +53,7 @@ describe("P2b Hardening Suite (Tests First)", () => {
     const bob = deriveLongTermIdentity(bobSeed);
     const { publicBundle, secrets } = generatePrekeyBundle(bob);
 
-    const init = pqxdhInitiate({ senderIdentity: alice, recipientBundle: publicBundle });
+    const init = pqxdhInitiate({ senderIdentity: alice, recipientBundle: publicBundle, tofu: true });
     let aliceState = initSenderRatchet(init.sessionKey, init.ad, publicBundle.spkPub);
     const enc1 = ratchetEncrypt(aliceState, new TextEncoder().encode("msg-1"));
     aliceState = enc1.state;
@@ -98,7 +103,7 @@ describe("P2b Hardening Suite (Tests First)", () => {
     const alice = deriveLongTermIdentity(randomBytes(32));
     const bob = deriveLongTermIdentity(randomBytes(32));
     const { publicBundle } = generatePrekeyBundle(bob);
-    const init = pqxdhInitiate({ senderIdentity: alice, recipientBundle: publicBundle });
+    const init = pqxdhInitiate({ senderIdentity: alice, recipientBundle: publicBundle, tofu: true });
     const aliceState = initSenderRatchet(init.sessionKey, init.ad, publicBundle.spkPub);
     const { packetBytes } = ratchetEncrypt(aliceState, new TextEncoder().encode("hello"));
 
@@ -123,7 +128,7 @@ describe("P2b Hardening Suite (Tests First)", () => {
     // Real receiver bundle secrets:
     const bob2 = deriveLongTermIdentity(randomBytes(32));
     const bundle2 = generatePrekeyBundle(bob2);
-    const init2 = pqxdhInitiate({ senderIdentity: alice, recipientBundle: bundle2.publicBundle });
+    const init2 = pqxdhInitiate({ senderIdentity: alice, recipientBundle: bundle2.publicBundle, tofu: true });
     const aliceState2 = initSenderRatchet(init2.sessionKey, init2.ad, bundle2.publicBundle.spkPub);
     const enc2 = ratchetEncrypt(aliceState2, new TextEncoder().encode("pinned-check"));
 
@@ -185,7 +190,7 @@ describe("P2b Hardening Suite (Tests First)", () => {
     const bob = deriveLongTermIdentity(randomBytes(32));
     const { publicBundle } = generatePrekeyBundle(bob);
 
-    const init = pqxdhInitiate({ senderIdentity: alice, recipientBundle: publicBundle });
+    const init = pqxdhInitiate({ senderIdentity: alice, recipientBundle: publicBundle, tofu: true });
     let aliceState = initSenderRatchet(init.sessionKey, init.ad, publicBundle.spkPub);
     const msg1 = ratchetEncrypt(aliceState, new TextEncoder().encode("short init"));
     aliceState = msg1.state;
@@ -236,7 +241,7 @@ describe("P2b Hardening Suite (Tests First)", () => {
     const bob = deriveLongTermIdentity(randomBytes(32));
     const { publicBundle, secrets } = generatePrekeyBundle(bob, { numOpks: 2, numPqOt: 2 });
 
-    const init = pqxdhInitiate({ senderIdentity: alice, recipientBundle: publicBundle });
+    const init = pqxdhInitiate({ senderIdentity: alice, recipientBundle: publicBundle, tofu: true });
     const aliceState = initSenderRatchet(init.sessionKey, init.ad, publicBundle.spkPub);
     const enc = ratchetEncrypt(aliceState, new TextEncoder().encode("atomic-hello"));
 
@@ -328,7 +333,7 @@ describe("P2b Hardening Suite (Tests First)", () => {
     const alice = deriveLongTermIdentity(randomBytes(32));
     const bob = deriveLongTermIdentity(randomBytes(32));
     const { publicBundle } = generatePrekeyBundle(bob);
-    const init = pqxdhInitiate({ senderIdentity: alice, recipientBundle: publicBundle });
+    const init = pqxdhInitiate({ senderIdentity: alice, recipientBundle: publicBundle, tofu: true });
     const s0 = initSenderRatchet(init.sessionKey, init.ad, publicBundle.spkPub);
     const s0RkCopy = s0.RK.slice();
     const s0DhsCopy = s0.DHsPriv.slice();
@@ -373,7 +378,7 @@ describe("P2b Hardening Suite (Tests First)", () => {
     const alice = deriveLongTermIdentity(randomBytes(32));
     const bob = deriveLongTermIdentity(randomBytes(32));
     const { publicBundle } = generatePrekeyBundle(bob);
-    const init = pqxdhInitiate({ senderIdentity: alice, recipientBundle: publicBundle });
+    const init = pqxdhInitiate({ senderIdentity: alice, recipientBundle: publicBundle, tofu: true });
     const state = initSenderRatchet(init.sessionKey, init.ad, publicBundle.spkPub);
     const corruptedState = {
       ...state,

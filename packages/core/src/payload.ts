@@ -1,5 +1,6 @@
 import {
   CLOCK_SKEW_TOLERANCE_MS,
+  DEFAULT_DEVICE_ID,
   ED25519_KEY_BYTES,
   ED25519_SIG_BYTES,
   ENVELOPE_ID_BYTES,
@@ -7,17 +8,17 @@ import {
   MAX_INIT_INNER_BUCKET,
   MAX_PLAINTEXT_FRAME,
   PADDING_BUCKETS,
+  PROTOCOL_VERSION,
+  SUITE_ID,
   UTF8_DECODER,
   UTF8_ENCODER,
   X25519_KEY_BYTES,
 } from "./constants.js";
-import { BinaryReader, BinaryWriter, assertExactLength, bytesToHex } from "./codec.js";
+import { BinaryReader, BinaryWriter, assertExactLength, bytesToHex, lengthPrefixLabel } from "./codec.js";
 import { OrbitCryptoError } from "./errors.js";
 import { type LongTermIdentity } from "./identity.js";
 import { ed25519Sign, ed25519Verify } from "./primitives.js";
 import { type BundleSecrets } from "./bundles.js";
-
-const EPK_UPDATE_PREFIX = UTF8_ENCODER.encode("Orbit-EpkUpdate-v1");
 
 export interface SignedEpkUpdate {
   readonly inboxId: Uint8Array;
@@ -37,9 +38,24 @@ const TYPE_TEXT = 0x01;
 const TYPE_DELIVERY_RECEIPT = 0x02;
 const TYPE_EPK_UPDATE = 0x03;
 
-function encodeEpkUpdateSignBytes(record: Omit<SignedEpkUpdate, "sig">): Uint8Array {
+export interface EpkUpdateSignContext {
+  readonly protocolVersion?: number | undefined;
+  readonly suiteId?: number | undefined;
+  readonly deviceId?: number | undefined;
+}
+
+export function encodeEpkUpdateSignBytes(
+  record: Omit<SignedEpkUpdate, "sig">,
+  context: EpkUpdateSignContext = {}
+): Uint8Array {
+  const protocolVersion = context.protocolVersion ?? PROTOCOL_VERSION;
+  const suiteId = context.suiteId ?? SUITE_ID;
+  const deviceId = context.deviceId ?? DEFAULT_DEVICE_ID;
   return new BinaryWriter()
-    .writeFixed(EPK_UPDATE_PREFIX)
+    .writeFixed(lengthPrefixLabel("Orbit-EpkUpdate-v1"))
+    .writeU8(protocolVersion)
+    .writeU16(suiteId)
+    .writeU32(deviceId)
     .writeFixed(record.inboxId, INBOX_ID_BYTES, "epkUpdate.inboxId")
     .writeU32(record.epkId)
     .writeFixed(record.epkPub, X25519_KEY_BYTES, "epkUpdate.epkPub")
@@ -67,14 +83,22 @@ export function createSignedEpkUpdate(
     expiresAtMs: bundleSecrets.expiresAtMs,
     recordSeq,
   };
-  const sig = ed25519Sign(encodeEpkUpdateSignBytes(unsigned), identity.ikSigPriv);
+  const sig = ed25519Sign(
+    encodeEpkUpdateSignBytes(unsigned, {
+      protocolVersion: PROTOCOL_VERSION,
+      suiteId: SUITE_ID,
+      deviceId: identity.deviceId,
+    }),
+    identity.ikSigPriv
+  );
   return { ...unsigned, sig };
 }
 
 export function verifyEpkUpdateRecord(
   record: SignedEpkUpdate,
   pinnedIkSigPub: Uint8Array,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  context: EpkUpdateSignContext = {}
 ): boolean {
   assertExactLength(pinnedIkSigPub, ED25519_KEY_BYTES, "pinnedIkSigPub");
   if (
@@ -86,7 +110,7 @@ export function verifyEpkUpdateRecord(
   ) {
     return false;
   }
-  if (!ed25519Verify(record.sig, encodeEpkUpdateSignBytes(record), pinnedIkSigPub)) {
+  if (!ed25519Verify(record.sig, encodeEpkUpdateSignBytes(record, context), pinnedIkSigPub)) {
     return false;
   }
   return nowMs <= record.expiresAtMs + CLOCK_SKEW_TOLERANCE_MS;
@@ -96,9 +120,10 @@ export function applyEpkUpdate(
   store: Map<string, SignedEpkUpdate>,
   record: SignedEpkUpdate,
   pinnedIkSigPub: Uint8Array,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  context: EpkUpdateSignContext = {}
 ): SignedEpkUpdate {
-  if (!ed25519Verify(record.sig, encodeEpkUpdateSignBytes(record), pinnedIkSigPub)) {
+  if (!ed25519Verify(record.sig, encodeEpkUpdateSignBytes(record, context), pinnedIkSigPub)) {
     throw new OrbitCryptoError("INVALID_SIGNATURE", "EPK_UPDATE signature invalid");
   }
   if (nowMs > record.expiresAtMs + CLOCK_SKEW_TOLERANCE_MS) {

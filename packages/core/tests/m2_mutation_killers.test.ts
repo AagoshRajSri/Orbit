@@ -1,4 +1,7 @@
-import { describe, expect, it } from "vitest";
+import {
+  describe,
+  expect,
+  it } from "vitest";
 import { BinaryWriter } from "../src/codec.js";
 import {
   AEAD_TAG_BYTES,
@@ -27,20 +30,12 @@ import {
   encodeRatchetState,
   generatePrekeyBundle,
   generateRecoveryPhrase,
-  initResponderRatchet,
-  initSenderRatchet,
-  openSealedEnvelope,
   padSealedPlaintext,
-  pqxdhInitiate,
-  pqxdhRespond,
   pruneGlarePair,
   randomBytes,
-  ratchetDecrypt,
-  ratchetEncrypt,
   receiveOnGlarePair,
   resolveHandshakeGlare,
   rotatePrekeyBundle,
-  sealEnvelope,
   unpadSealedPlaintext,
   verifyIdentityBinding,
   verifyPrekeyBundle,
@@ -48,6 +43,16 @@ import {
   type ContactRecord,
   type LongTermIdentity,
 } from "../src/index.js";
+import {
+  initResponderRatchet,
+  initSenderRatchet,
+  openSealedEnvelope,
+  pqxdhInitiate,
+  pqxdhRespond,
+  ratchetDecrypt,
+  ratchetEncrypt,
+  sealEnvelope,
+} from "../src/internal.js";
 
 function id(deviceId = 1): LongTermIdentity {
   return deriveLongTermIdentity(randomBytes(32), { deviceId });
@@ -197,7 +202,7 @@ describe("M2 Mutation Killers (>= 90% target across identity, pqxdh, bundles, ra
     const alice = id(1);
     const bob = id(1);
     const b0 = generatePrekeyBundle(bob, { nowMs: t0, ttlMs: 10_000, numOpks: 2, numPqOt: 2 });
-    const init = pqxdhInitiate({ senderIdentity: alice, recipientBundle: b0.publicBundle, nowMs: t0 });
+    const init = pqxdhInitiate({ senderIdentity: alice, recipientBundle: b0.publicBundle, nowMs: t0, tofu: true });
 
     const enc = encodePQXDHHeader(init.header);
     expect(decodePQXDHHeader(enc).spkId).toBe(init.header.spkId);
@@ -245,7 +250,7 @@ describe("M2 Mutation Killers (>= 90% target across identity, pqxdh, bundles, ra
 
     // Last-resort fallback with previousSpk + previousPqLr retainUntilMs exact boundary
     const lrBundle = { ...b0.publicBundle, opk: undefined, pqOt: undefined };
-    const initLr = pqxdhInitiate({ senderIdentity: alice, recipientBundle: lrBundle, nowMs: t0, allowOtkFallback: true });
+    const initLr = pqxdhInitiate({ senderIdentity: alice, recipientBundle: lrBundle, nowMs: t0, allowOtkFallback: true, tofu: true });
     const b1 = rotatePrekeyBundle(bob, b0.secrets, { nowMs: t0 + 1000, ttlMs: 10_000 });
     const retain = b1.secrets.previousSpk?.retainUntilMs ?? 0;
     expect(
@@ -272,17 +277,19 @@ describe("M2 Mutation Killers (>= 90% target across identity, pqxdh, bundles, ra
     // Glare: identical ikSigPub fails; pruneGlarePair exact timeout boundary; receiveOnGlarePair passes nowMs
     expect(() => resolveHandshakeGlare(alice.ikSigPub, alice.ikSigPub)).toThrow(/INVALID_STATE/);
 
-    const winInit = pqxdhInitiate({ senderIdentity: alice, recipientBundle: b1.publicBundle, nowMs: t0 + 1000 });
+    const winInit = pqxdhInitiate({ senderIdentity: alice, recipientBundle: b1.publicBundle, nowMs: t0 + 1000, tofu: true });
     const winState = initSenderRatchet(winInit.sessionKey, winInit.ad, b1.publicBundle.spkPub);
-    const loseInit = pqxdhInitiate({ senderIdentity: bob, recipientBundle: b1.publicBundle, nowMs: t0 + 1000 });
+    const loseInit = pqxdhInitiate({ senderIdentity: bob, recipientBundle: b1.publicBundle, nowMs: t0 + 1000, tofu: true });
     const loseState = initSenderRatchet(loseInit.sessionKey, loseInit.ad, b1.publicBundle.spkPub);
 
     const pair = createGlareSessionPair({ canonicalState: winState, losingState: loseState, createdAtMs: t0 });
     // At exact GLARE_RETIRE_TIMEOUT_MS, losingState is NOT retired yet; at +1 it IS retired
     const notRetired = pruneGlarePair(pair, t0 + GLARE_RETIRE_TIMEOUT_MS);
-    expect(notRetired.losingState).not.toBeNull();
-    const retired = pruneGlarePair(notRetired, t0 + GLARE_RETIRE_TIMEOUT_MS + 1);
-    expect(retired.losingState).toBeNull();
+    expect(notRetired.pair.losingState).not.toBeNull();
+    expect(notRetired.retiredStates.length).toBe(0);
+    const retired = pruneGlarePair(notRetired.pair, t0 + GLARE_RETIRE_TIMEOUT_MS + 1);
+    expect(retired.pair.losingState).toBeNull();
+    expect(retired.retiredStates.length).toBe(1);
 
     // receiveOnGlarePair decrypting on canonicalState
     const responderWin = initResponderRatchet(winInit.sessionKey, winInit.ad, b1.secrets.spkPriv, b1.secrets.spkPub);
@@ -298,7 +305,7 @@ describe("M2 Mutation Killers (>= 90% target across identity, pqxdh, bundles, ra
     const alice = id(1);
     const bob = id(1);
     const bobGen = generatePrekeyBundle(bob, { nowMs: t0 });
-    const init = pqxdhInitiate({ senderIdentity: alice, recipientBundle: bobGen.publicBundle, nowMs: t0 });
+    const init = pqxdhInitiate({ senderIdentity: alice, recipientBundle: bobGen.publicBundle, nowMs: t0, tofu: true });
     const resp = pqxdhRespond({
       recipientIdentity: bob,
       bundleSecrets: bobGen.secrets,
@@ -486,7 +493,7 @@ describe("M2 Mutation Killers (>= 90% target across identity, pqxdh, bundles, ra
 
     // completeInitialHandshake: repeated initTag with mismatched identity or missing existingSession + unverified_tofu
     const seen = createSeenInitCache();
-    const init = pqxdhInitiate({ senderIdentity: alice, recipientBundle: rot.publicBundle, nowMs: t0 + 1000 });
+    const init = pqxdhInitiate({ senderIdentity: alice, recipientBundle: rot.publicBundle, nowMs: t0 + 1000, tofu: true });
     const aRatchet = initSenderRatchet(init.sessionKey, init.ad, rot.publicBundle.spkPub);
     const enc0 = ratchetEncrypt(aRatchet, new TextEncoder().encode("init"));
     const initEnv = sealEnvelope({

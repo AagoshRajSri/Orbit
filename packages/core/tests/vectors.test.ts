@@ -112,6 +112,73 @@ describe("@orbit/core Known-Answer Test Vectors (orbit_v1_vectors.json)", () => 
     );
     expect(core.bytesToHex(ct)).toBe(vectors.ratchet.ciphertextHex);
     expect(core.computeSafetyNumber(alice0, bob0)).toBe(vectors.safetyNumber.digits60);
+
+    // OTK signature (Orbit-OTK-v1)
+    const opkAuth = core.encodeOneTimePrekeyAuthBytes({
+      protocolVersion: vectors.constants.protocolVersion,
+      suiteId: vectors.constants.suiteId,
+      deviceId: vectors.constants.deviceId,
+      inboxId: bob0.inboxId,
+      ikSigPub: bob0.ikSigPub,
+      ikDhPub: bob0.ikDhPub,
+      kind: 0x01,
+      keyId: vectors.bundle.opkId,
+      keyPub: opk.pub,
+      expiresAtMs: vectors.bundle.expiresAtMs,
+    });
+    expect(core.ed25519Verify(core.hexToBytes(vectors.bundle.opkSigHex), opkAuth, bob0.ikSigPub)).toBe(true);
+
+    // Sealed-box KDF (Orbit-SealedSender-v1)
+    const ekSs = core.x25519FromSeed(core.hexToBytes(vectors.sealedSender.ekSsSeedHex));
+    const dhSs = core.x25519SharedSecret(ekSs.priv, epk.pub);
+    const ssInfo = new Uint8Array([
+      ...core.UTF8_ENCODER.encode("\x15Orbit-SealedSender-v1"),
+      0x00,
+      vectors.constants.suiteId,
+      ...bob0.inboxId,
+      (vectors.bundle.epkId >>> 24) & 0xff,
+      (vectors.bundle.epkId >>> 16) & 0xff,
+      (vectors.bundle.epkId >>> 8) & 0xff,
+      vectors.bundle.epkId & 0xff,
+      ...ekSs.pub,
+    ]);
+    expect(core.bytesToHex(core.hkdfSha256(dhSs, core.ZERO_SALT_32, ssInfo, 32))).toBe(vectors.sealedSender.kSsHex);
+
+    // EPK_UPDATE signed record (Orbit-EpkUpdate-v1)
+    const epkUpdBytes = core.encodeEpkUpdateSignBytes(
+      {
+        inboxId: bob0.inboxId,
+        epkId: vectors.bundle.epkId,
+        epkPub: epk.pub,
+        expiresAtMs: vectors.bundle.expiresAtMs,
+        recordSeq: vectors.epkUpdate.recordSeq,
+      },
+      {
+        protocolVersion: vectors.constants.protocolVersion,
+        suiteId: vectors.constants.suiteId,
+        deviceId: vectors.constants.deviceId,
+      }
+    );
+    expect(core.bytesToHex(epkUpdBytes)).toBe(vectors.epkUpdate.signBytesHex);
+    expect(
+      core.verifyEpkUpdateRecord(
+        {
+          inboxId: bob0.inboxId,
+          epkId: vectors.bundle.epkId,
+          epkPub: epk.pub,
+          expiresAtMs: vectors.bundle.expiresAtMs,
+          recordSeq: vectors.epkUpdate.recordSeq,
+          sig: core.hexToBytes(vectors.epkUpdate.sigHex),
+        },
+        bob0.ikSigPub,
+        vectors.bundle.issuedAtMs,
+        {
+          protocolVersion: vectors.constants.protocolVersion,
+          suiteId: vectors.constants.suiteId,
+          deviceId: vectors.constants.deviceId,
+        }
+      )
+    ).toBe(true);
   });
 });
 

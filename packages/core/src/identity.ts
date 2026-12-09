@@ -115,15 +115,25 @@ export function pickRecoveryVerificationIndices(count = 3): readonly number[] {
 /** Verify user re-entry of the requested recovery words during onboarding. */
 export function verifyRecoveryWords(
   phrase: string,
-  checks: ReadonlyArray<{ readonly index: number; readonly word: string }>
+  checks: ReadonlyArray<{ readonly index: number; readonly word: string }>,
+  expectedIndices?: readonly number[]
 ): boolean {
   if (!validateRecoveryPhrase(phrase) || checks.length < 3) return false;
   const words = phrase.trim().toLowerCase().replace(/\s+/g, " ").split(" ");
+  const seenIndices = new Set<number>();
   for (const check of checks) {
     if (!Number.isInteger(check.index) || check.index < 0 || check.index >= 24) return false;
+    if (seenIndices.has(check.index)) return false;
+    seenIndices.add(check.index);
     const expected = words[check.index];
     if (expected === undefined || expected !== check.word.trim().toLowerCase()) {
       return false;
+    }
+  }
+  if (expectedIndices !== undefined) {
+    if (seenIndices.size !== expectedIndices.length) return false;
+    for (const idx of expectedIndices) {
+      if (!seenIndices.has(idx)) return false;
     }
   }
   return true;

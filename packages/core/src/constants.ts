@@ -22,9 +22,11 @@ export const MLKEM768_SK_BYTES = 2400;
 export const MLKEM768_CT_BYTES = 1088;
 export const MLKEM768_SS_BYTES = 32;
 
-export const SPK_ROTATION_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
-export const SPK_GRACE_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
-export const MAX_BUNDLE_EXPIRY_MS = 14 * 24 * 60 * 60 * 1000;
+export const BUNDLE_VALIDITY_MS = 14 * 24 * 60 * 60 * 1000;
+export const ROTATION_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
+export const SPK_ROTATION_INTERVAL_MS = ROTATION_INTERVAL_MS;
+export const SPK_GRACE_RETENTION_MS = ROTATION_INTERVAL_MS;
+export const MAX_BUNDLE_EXPIRY_MS = BUNDLE_VALIDITY_MS;
 export const CLOCK_SKEW_TOLERANCE_MS = 5 * 60 * 1000;
 
 export const DEFAULT_OPK_POOL_SIZE = 64;
@@ -37,6 +39,12 @@ export const SKIPPED_KEY_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const MAX_RETIRED_DH_PUBS = 64;
 
 export const MAX_INIT_TAGS_PER_SPK = 25_000;
+export const MAX_INIT_TAGS_PER_IDENTITY_PER_SPK = 1_000;
+export const INIT_HANDSHAKE_TIMEOUT_MS = 24 * 60 * 60 * 1000;
+export const MAX_PENDING_NON_INIT_PER_IDENTITY = 16;
+export const PENDING_NON_INIT_TTL_MS = 5 * 60 * 1000;
+export const MAX_QUARANTINE_ENTRIES = 256;
+export const QUARANTINE_UI_RATE_LIMIT_MS = 60_000;
 export const SAFETY_NUMBER_ROUNDS = 5200;
 
 export const MAX_PLAINTEXT_FRAME = 65_536;

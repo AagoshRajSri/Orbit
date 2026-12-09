@@ -1,34 +1,41 @@
-# P2f Double Ratchet Latency Benchmark (N8)
+# P2f Double Ratchet Latency Benchmark & `decodeRatchetState` Profile (N8 / Item 9)
 
-Measured on Node.js `v22.13.1` (Windows x64) against compiled `@orbit/core` (`packages/core/dist/index.js`), `100` sequential encrypt/decrypt iterations per skipped-key tier (`256 B` plaintext, `XChaCha20-Poly1305` + `HKDF`/`HMAC-SHA-256`).
+Measured in **WSL2 (`linux x64`, Node.js `v22.13.1`)** against compiled `@orbit/core` (`packages/core/dist/index.js`), with explicit warm-up, **randomized tier execution order** per run, and **`12` independent runs** (`20` iterations/run, `256 B` plaintext, `XChaCha20-Poly1305` + `HKDF`/`HMAC-SHA-256`).
 
-## Measured Latency (`ms`)
+## 1. Measured Latency (`ms`, WSL2)
 
 ### In-Memory (`ratchetEncrypt` / `ratchetDecrypt`, including `cloneState`)
 
-| Skipped Keys (`MKSKIPPED`) | Op | Mean (ms) | p50 (ms) | p95 (ms) | p99 (ms) |
+| Skipped Keys (`MKSKIPPED`) | Op | Runs | Mean (ms) | Stddev (ms) | p99 (ms) |
 |---:|---|---:|---:|---:|---:|
-| `0` | `ratchetEncrypt` | `0.2346` | `0.1366` | `0.4739` | `2.6388` |
-| `0` | `ratchetDecrypt` | `0.1959` | `0.1006` | `0.4861` | `2.3428` |
-| `100` | `ratchetEncrypt` | `0.0709` | `0.0553` | `0.1769` | `0.3051` |
-| `100` | `ratchetDecrypt` | `0.0756` | `0.0477` | `0.2405` | `0.8399` |
-| `1000` (`MAX_SKIPPED_GLOBAL`) | `ratchetEncrypt` | `0.0588` | `0.0583` | `0.0816` | `0.1806` |
-| `1000` (`MAX_SKIPPED_GLOBAL`) | `ratchetDecrypt` | `0.2406` | `0.1857` | `1.0339` | `1.5915` |
+| `0` | `ratchetEncrypt` | 12 | `0.0398` | `0.0135` | `0.0786` |
+| `0` | `ratchetDecrypt` | 12 | `0.0342` | `0.0137` | `0.0626` |
+| `100` | `ratchetEncrypt` | 12 | `0.0509` | `0.0224` | `0.1075` |
+| `100` | `ratchetDecrypt` | 12 | `0.0602` | `0.0188` | `0.0949` |
+| `1000` (`MAX_SKIPPED_GLOBAL`) | `ratchetEncrypt` | 12 | `0.1004` | `0.0392` | `0.2003` |
+| `1000` (`MAX_SKIPPED_GLOBAL`) | `ratchetDecrypt` | 12 | `0.2616` | `0.0529` | `0.3585` |
 
-### With State Persistence Roundtrip (`encodeRatchetState` + `decodeRatchetState`)
+### With Full-Blob Persistence Roundtrip (`encodeRatchetState` + `decodeRatchetState`)
 
-| Skipped Keys (`MKSKIPPED`) | Op + Serialize/Deserialize | Mean (ms) | p50 (ms) | p95 (ms) | p99 (ms) |
+| Skipped Keys (`MKSKIPPED`) | Op + Serialize/Deserialize | Runs | Mean (ms) | Stddev (ms) | p99 (ms) |
 |---:|---|---:|---:|---:|---:|
-| `0` | `ratchetEncrypt` + encode/decode | `1.4494` | `1.2174` | `2.7837` | `3.3251` |
-| `0` | `ratchetDecrypt` + encode/decode | `1.4592` | `1.2135` | `2.7001` | `4.4374` |
-| `100` | `ratchetEncrypt` + encode/decode | `0.7064` | `0.6458` | `1.2066` | `1.4817` |
-| `100` | `ratchetDecrypt` + encode/decode | `1.4478` | `1.2779` | `2.7164` | `4.1641` |
-| `1000` (`MAX_SKIPPED_GLOBAL`) | `ratchetEncrypt` + encode/decode | `0.6612` | `0.5812` | `1.6073` | `1.7927` |
-| `1000` (`MAX_SKIPPED_GLOBAL`) | `ratchetDecrypt` + encode/decode | `5.7584` | `5.7066` | `7.1510` | `8.0929` |
+| `0` | `ratchetEncrypt` + encode/decode | 12 | `0.3405` | `0.0551` | `0.4772` |
+| `0` | `ratchetDecrypt` + encode/decode | 12 | `0.3466` | `0.0580` | `0.4990` |
+| `100` | `ratchetEncrypt` + encode/decode | 12 | `0.3550` | `0.0660` | `0.5354` |
+| `100` | `ratchetDecrypt` + encode/decode | 12 | `0.9938` | `0.2400` | `1.6553` |
+| `1000` (`MAX_SKIPPED_GLOBAL`) | `ratchetEncrypt` + encode/decode | 12 | `0.4721` | `0.0404` | `0.5595` |
+| `1000` (`MAX_SKIPPED_GLOBAL`) | `ratchetDecrypt` + encode/decode | 12 | `6.4586` | `0.3619` | `7.0802` |
 
-## Assessment (`cloneState` Copy-on-Write)
+## 2. `decodeRatchetState` Profiling (`100` runs, WSL2)
 
-- At the hard cap of `1,000` skipped keys, in-memory `ratchetDecrypt` (which invokes `cloneState`) takes `0.2406 ms` mean (`0.1857 ms` p50), adding only `~0.14 ms` over `100` skipped keys (`0.0756 ms`).
-- State persistence (`encodeRatchetState` + `decodeRatchetState` across `1,000` entries) dominates total per-message cost (`5.7584 ms` mean) by more than an order of magnitude.
-- **Decision:** Keep eager deep-copy `cloneState` rather than introducing copy-on-write complexity, because eager cloning preserves strict buffer isolation for `commitRatchetTransitionAsync` zeroization (`zeroize(oldState)`) with negligible (`< 0.25 ms`) overhead.
+| Operation | Mean (ms) | Stddev (ms) | p99 (ms) |
+|---|---:|---:|---:|
+| `x25519PublicFromPrivate` (alone) | `0.2851` | `0.0543` | `0.6385` |
+| `decodeRatchetState` (`0` skipped keys) | `0.2824` | `0.0459` | `0.4979` |
+| `decodeRatchetState` (`1000` skipped keys) | `2.2813` | `0.5343` | `5.1406` |
 
+## 3. Architectural Conclusions ([ADR 0011](../adr/0011-ratchet-state-validation-and-skipped-key-persistence.md))
+
+- **Eager `cloneState` stays:** Even at `1,000` skipped keys, in-memory `ratchetDecrypt` takes `0.2616 ms` mean (`0.3585 ms` p99), so copy-on-write is unnecessary and eager deep-copying preserves strict buffer isolation for `commitRatchetTransitionAsync` zeroization.
+- **`x25519PublicFromPrivate` dominates `0`-skipped decode:** At `0` skipped keys, `x25519PublicFromPrivate` (`~0.28 ms`) accounts for virtually 100% of `decodeRatchetState`. Per ADR 0011, `@orbit/client-sdk` validates once at session load into memory (relying on AEAD-at-rest integrity and keeping `RatchetState` in memory during active sessions).
+- **Incremental skipped-key persistence:** Full-blob `encodeRatchetState` + `decodeRatchetState` at `1,000` skipped keys (`6.46 ms`) is dominated by rewriting all `1,000` `MKSKIPPED` entries; ADR 0011 specifies storing core ratchet state separately from incremental skipped-key records in `@orbit/client-sdk`.
