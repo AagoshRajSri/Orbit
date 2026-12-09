@@ -9,10 +9,13 @@ import {
   F32_DOMAIN_PREFIX,
   GLARE_RETIRE_MAX_MESSAGES,
   GLARE_RETIRE_TIMEOUT_MS,
+  KEY_RETENTION_GRACE_MS,
   MAX_INIT_TAGS_PER_IDENTITY_PER_SPK,
   MAX_INIT_TAGS_PER_SPK,
+  MAX_INIT_TAGS_PER_UNKNOWN_IDENTITY_PER_SPK,
   MLKEM768_CT_BYTES,
   PROTOCOL_VERSION,
+  RESERVED_KNOWN_CONTACT_INIT_TAGS,
   SUITE_ID,
   SYMMETRIC_KEY_BYTES,
   UTF8_ENCODER,
@@ -72,32 +75,49 @@ export interface PQXDHRespondResult {
 export interface ReplayCacheEntry {
   readonly sessionId: string;
   readonly identityHash: string;
+  readonly isKnownContact?: boolean | undefined;
 }
+
+const IDENTITY_TUPLE_HASH_PREFIX = lengthPrefixLabel("Orbit-IdentityTupleHash-v1");
 
 /**
  * Compute canonical hex hash of an authenticated PublicIdentityTuple (ikSigPub, ikDhPub, deviceId).
- * Sessions are keyed strictly by this identity-tuple hash, never by unauthenticated claimed inboxId.
+ * Domain-separated from Orbit-IdBind-v1. Sessions are keyed strictly by this hash.
  */
 export function computeIdentityTupleHash(tuple: PublicIdentityTuple): string {
-  return bytesToHex(sha256Hash(encodeIdentityBindingBytes(tuple)));
+  return bytesToHex(sha256Hash(concatBytes(IDENTITY_TUPLE_HASH_PREFIX, encodeIdentityBindingBytes(tuple))));
 }
 
 /**
  * Seen-initial-message cache partitioned by spkId, mapping `init_tag -> { sessionId, identityHash }`.
  * - Drops entire partition cleanly when SPK expires.
- * - REJECTS new entries (INIT_CACHE_FULL) instead of FIFO eviction when full.
+ * - Reserves capacity for known contacts; enforces tiny quota + separate cap for unknown identities.
+ * - REJECTS new entries instead of FIFO eviction when full.
  */
 export class PartitionedReplayCache {
   private readonly partitions = new Map<number, Map<string, ReplayCacheEntry>>();
   private readonly identityCounts = new Map<number, Map<string, number>>();
+  private readonly unknownCounts = new Map<number, number>();
   private readonly maxTagsPerSpk: number;
+  private readonly reservedKnownContacts: number;
   private readonly maxTagsPerIdentityPerSpk: number;
+  private readonly maxTagsPerUnknownIdentityPerSpk: number;
 
   public constructor(
-    options: { readonly maxTagsPerSpk?: number; readonly maxTagsPerIdentityPerSpk?: number } = {}
+    options: {
+      readonly maxTagsPerSpk?: number;
+      readonly reservedKnownContacts?: number;
+      readonly maxTagsPerIdentityPerSpk?: number;
+      readonly maxTagsPerUnknownIdentityPerSpk?: number;
+    } = {}
   ) {
     this.maxTagsPerSpk = options.maxTagsPerSpk ?? MAX_INIT_TAGS_PER_SPK;
+    this.reservedKnownContacts =
+      options.reservedKnownContacts ??
+      Math.min(RESERVED_KNOWN_CONTACT_INIT_TAGS, Math.floor(this.maxTagsPerSpk * 0.6));
     this.maxTagsPerIdentityPerSpk = options.maxTagsPerIdentityPerSpk ?? MAX_INIT_TAGS_PER_IDENTITY_PER_SPK;
+    this.maxTagsPerUnknownIdentityPerSpk =
+      options.maxTagsPerUnknownIdentityPerSpk ?? MAX_INIT_TAGS_PER_UNKNOWN_IDENTITY_PER_SPK;
   }
 
   public has(spkId: number, initTag: Uint8Array): boolean {
@@ -114,7 +134,12 @@ export class PartitionedReplayCache {
     return this.partitions.get(spkId)?.get(bytesToHex(initTag))?.sessionId;
   }
 
-  public checkWritable(spkId: number, initTag: Uint8Array, identityHash?: string): void {
+  public checkWritable(
+    spkId: number,
+    initTag: Uint8Array,
+    identityHash?: string,
+    isKnownContact = true
+  ): void {
     const hex = bytesToHex(initTag);
     const part = this.partitions.get(spkId);
     if (!part) return;
@@ -123,10 +148,21 @@ export class PartitionedReplayCache {
     }
     if (identityHash !== undefined) {
       const count = this.identityCounts.get(spkId)?.get(identityHash) ?? 0;
-      if (count >= this.maxTagsPerIdentityPerSpk) {
+      const quota = isKnownContact ? this.maxTagsPerIdentityPerSpk : this.maxTagsPerUnknownIdentityPerSpk;
+      if (count >= quota) {
         throw new OrbitCryptoError(
           "IDENTITY_INIT_QUOTA_EXCEEDED",
-          `Per-identity init quota exceeded for spkId ${String(spkId)} (cap ${String(this.maxTagsPerIdentityPerSpk)})`
+          `Per-identity init quota exceeded for spkId ${String(spkId)} (cap ${String(quota)})`
+        );
+      }
+    }
+    if (!isKnownContact) {
+      const unknownCap = Math.max(0, this.maxTagsPerSpk - this.reservedKnownContacts);
+      const unknownCount = this.unknownCounts.get(spkId) ?? 0;
+      if (unknownCount >= unknownCap) {
+        throw new OrbitCryptoError(
+          "INIT_CACHE_FULL",
+          `Unknown-identity replay cache cap reached for spkId ${String(spkId)} (cap ${String(unknownCap)})`
         );
       }
     }
@@ -143,7 +179,8 @@ export class PartitionedReplayCache {
     if (!entry.sessionId || !entry.identityHash) {
       throw new OrbitCryptoError("INVALID_STATE", "Replay cache commit requires non-empty sessionId and identityHash");
     }
-    this.checkWritable(spkId, initTag, entry.identityHash);
+    const isKnown = entry.isKnownContact ?? true;
+    this.checkWritable(spkId, initTag, entry.identityHash, isKnown);
     let part = this.partitions.get(spkId);
     if (!part) {
       part = new Map<string, ReplayCacheEntry>();
@@ -156,11 +193,15 @@ export class PartitionedReplayCache {
       this.identityCounts.set(spkId, counts);
     }
     counts.set(entry.identityHash, (counts.get(entry.identityHash) ?? 0) + 1);
+    if (!isKnown) {
+      this.unknownCounts.set(spkId, (this.unknownCounts.get(spkId) ?? 0) + 1);
+    }
   }
 
   public dropPartition(spkId: number): void {
     this.partitions.delete(spkId);
     this.identityCounts.delete(spkId);
+    this.unknownCounts.delete(spkId);
   }
 
   public partitionSize(spkId: number): number {
@@ -414,6 +455,7 @@ export interface RespondOptions {
   readonly senderIdentityPub: PublicIdentityTuple;
   readonly header: PQXDHHeader;
   readonly replayCache: PartitionedReplayCache;
+  readonly isKnownContact?: boolean | undefined;
   readonly nowMs?: number | undefined;
 }
 
@@ -440,12 +482,12 @@ export function pqxdhRespond(options: RespondOptions): PQXDHRespondResult {
     pqKeyId: header.pqKeyId,
   });
   const identityHash = computeIdentityTupleHash(senderIdentityPub);
-  replayCache.checkWritable(header.spkId, initTag, identityHash);
+  replayCache.checkWritable(header.spkId, initTag, identityHash, options.isKnownContact ?? true);
 
-  // Lookup active or retained SPK (active SPK has bounded CLOCK_SKEW_TOLERANCE_MS; retained SPKs use retainUntilMs)
+  // Lookup active or retained SPK (expiresAtMs + CLOCK_SKEW_TOLERANCE_MS + KEY_RETENTION_GRACE_MS)
   let spkPriv: Uint8Array | undefined;
   let spkPub: Uint8Array | undefined;
-  if (header.spkId === bundleSecrets.spkId && nowMs <= bundleSecrets.expiresAtMs + CLOCK_SKEW_TOLERANCE_MS) {
+  if (header.spkId === bundleSecrets.spkId && nowMs <= bundleSecrets.expiresAtMs + CLOCK_SKEW_TOLERANCE_MS + KEY_RETENTION_GRACE_MS) {
     spkPriv = bundleSecrets.spkPriv;
     spkPub = bundleSecrets.spkPub;
   } else {
@@ -466,7 +508,7 @@ export function pqxdhRespond(options: RespondOptions): PQXDHRespondResult {
   let pqSk: Uint8Array | undefined;
   if (header.pqIsOneTime) {
     pqSk = bundleSecrets.pqOts.get(header.pqKeyId)?.priv;
-  } else if (header.pqKeyId === bundleSecrets.pqLrId) {
+  } else if (header.pqKeyId === bundleSecrets.pqLrId && nowMs <= bundleSecrets.expiresAtMs + CLOCK_SKEW_TOLERANCE_MS + KEY_RETENTION_GRACE_MS) {
     pqSk = bundleSecrets.pqLrPriv;
   } else {
     const retiredPqLrs = bundleSecrets.retiredPqLrs ?? (bundleSecrets.previousPqLr ? [bundleSecrets.previousPqLr] : []);
@@ -627,7 +669,9 @@ export function receiveOnGlarePair(
 
 export function createSeenInitCache(options?: {
   readonly maxTagsPerSpk?: number;
+  readonly reservedKnownContacts?: number;
   readonly maxTagsPerIdentityPerSpk?: number;
+  readonly maxTagsPerUnknownIdentityPerSpk?: number;
 }): PartitionedReplayCache {
   return new PartitionedReplayCache(options);
 }

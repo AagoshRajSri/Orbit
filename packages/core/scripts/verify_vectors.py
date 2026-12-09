@@ -330,10 +330,66 @@ def main() -> None:
     assert eu_bytes.hex() == eu["signBytesHex"]
     bob0["ik_sig_key"].public_key().verify(bytes.fromhex(eu["sigHex"]), eu_bytes)
 
+    # 8. pqOt signature (Orbit-OTK-v1, kind = 0x02)
+    pqot_auth = (
+        lp(b"Orbit-OTK-v1")
+        + struct.pack(">BHI", proto_ver, suite_id, device_id)
+        + bob0["inbox_id"]
+        + bob0["ik_sig_pub"]
+        + bob0["ik_dh_pub"]
+        + struct.pack(">BI", 2, b["pqOtId"])
+        + bytes.fromhex(b["pqOtPubHex"])
+        + struct.pack(">Q", b["expiresAtMs"])
+    )
+    bob0["ik_sig_key"].public_key().verify(bytes.fromhex(b["pqOtSigHex"]), pqot_auth)
+
+    # 9. Second ratchet message after DH turn (Bob -> Alice) + skipped-key path
+    rt2 = vec["ratchetTurn2"]
+    dhs_b_priv = bytes.fromhex(rt2["dhsBSeedHex"])
+    dhs_b_pub = x25519_pub(dhs_b_priv)
+    assert dhs_b_pub.hex() == rt2["dhsBPubHex"]
+    dh_turn2 = x25519_dh(dhs_b_priv, bytes.fromhex(vec["ratchet"]["dhsAPubHex"]))
+    rk2_out = hkdf_sha256(dh_turn2, new_rk, lp(b"Orbit-DR-Root-v1") + struct.pack(">BH", proto_ver, suite_id), 64)
+    rk2, cks_b = rk2_out[:32], rk2_out[32:]
+    assert rk2.hex() == rt2["rk2Hex"]
+    assert cks_b.hex() == rt2["cksBHex"]
+    cks_b_next = hmac.new(cks_b, b"\x01Orbit-DR-Chain-v1", hashlib.sha256).digest()
+    mk2 = hmac.new(cks_b, b"\x02Orbit-DR-Msg-v1", hashlib.sha256).digest()
+    assert cks_b_next.hex() == rt2["cksBNextHex"]
+    assert mk2.hex() == rt2["mk2Hex"]
+    aad2 = b"Orbit-DR-AAD-v1" + ad + dhs_b_pub + struct.pack(">II", 0, 0)
+    assert aad2.hex() == rt2["aad2Hex"]
+    pt2 = xchacha20_poly1305_decrypt(mk2, bytes.fromhex(rt2["nonce2Hex"]), bytes.fromhex(rt2["ct2Hex"]), aad2)
+    assert pt2.hex() == rt2["pt2Hex"]
+
+    rs = vec["ratchetSkipped"]
+    sk_in = bytes.fromhex(rs["inputCkHex"])
+    sk_next = hmac.new(sk_in, b"\x01Orbit-DR-Chain-v1", hashlib.sha256).digest()
+    sk_mk1 = hmac.new(sk_in, b"\x02Orbit-DR-Msg-v1", hashlib.sha256).digest()
+    assert sk_next.hex() == rs["nextCkHex"]
+    assert sk_mk1.hex() == rs["mkSkipped1Hex"]
+
+    # 10. Full sealed envelope outer decrypt
+    wire_env = bytes.fromhex(vec["fullSealedEnvelope"]["wireHex"])
+    assert wire_env[0] == proto_ver
+    env_id = wire_env[1:17]
+    dest_inbox = wire_env[17:33]
+    epk_id_wire = struct.unpack(">I", wire_env[33:37])[0]
+    ek_ss_wire = wire_env[37:69]
+    nonce_wire = wire_env[69:93]
+    ct_len = struct.unpack(">I", wire_env[93:97])[0]
+    sealed_ct = wire_env[97:]
+    assert len(sealed_ct) == ct_len
+    dh_env = x25519_dh(bytes.fromhex(b["epkSeedHex"]), ek_ss_wire)
+    k_env = hkdf_sha256(dh_env, b"\x00" * 32, lp(b"Orbit-SealedSender-v1") + struct.pack(">H", suite_id) + dest_inbox + struct.pack(">I", epk_id_wire) + ek_ss_wire, 32)
+    env_aad = struct.pack(">B", proto_ver) + dest_inbox + struct.pack(">I", epk_id_wire) + ek_ss_wire
+    plain_outer = xchacha20_poly1305_decrypt(k_env, nonce_wire, sealed_ct, env_aad)
+    assert len(plain_outer) == 2048
+
     print(
-        "PYTHON_CROSSCHECK_OK: verified seed(epoch 0/1), id_bind, bundle_sig(inboxId+seq), otk_sig, "
-        "pqxdh(H_t,DH1..4,SK,AD), dr(KDF_RK,KDF_CK,XChaCha20-Poly1305), safetyNumber(5200x SHA-512), "
-        "sealedSender(k_ss,ss_mac), epkUpdate(sig)"
+        "PYTHON_CROSSCHECK_OK: verified seed(epoch 0/1), id_bind, bundle_sig(inboxId+seq), otk_sig, pqot_sig, "
+        "pqxdh(H_t,DH1..4,SK,AD), dr(KDF_RK,KDF_CK,Turn2,Skipped,XChaCha20-Poly1305), safetyNumber(5200x SHA-512), "
+        "sealedSender(k_ss,ss_mac,fullEnvelope), epkUpdate(sig)"
     )
 
 

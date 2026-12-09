@@ -6,7 +6,9 @@ import {
   ED25519_KEY_BYTES,
   ED25519_SIG_BYTES,
   INBOX_ID_BYTES,
+  KEY_RETENTION_GRACE_MS,
   MAX_BUNDLE_EXPIRY_MS,
+  MAX_SEQ_FUTURE_MS,
   MLKEM768_PK_BYTES,
   PROTOCOL_VERSION,
   SUITE_ID,
@@ -389,7 +391,7 @@ export function rotatePrekeyBundle(
     }
   }
 
-  const currentRetainUntilMs = currentSecrets.expiresAtMs + CLOCK_SKEW_TOLERANCE_MS;
+  const currentRetainUntilMs = currentSecrets.expiresAtMs + CLOCK_SKEW_TOLERANCE_MS + KEY_RETENTION_GRACE_MS;
   const keepCurrentAsPrevious = nowMs <= currentRetainUntilMs;
 
   if (keepCurrentAsPrevious) {
@@ -487,6 +489,9 @@ export function verifyPrekeyBundle(
   }
   if (nowMs > bundle.expiresAtMs + CLOCK_SKEW_TOLERANCE_MS) {
     throw new OrbitCryptoError("BUNDLE_EXPIRED", "Prekey bundle has expired");
+  }
+  if (bundle.bundleSeq > nowMs + MAX_SEQ_FUTURE_MS) {
+    throw new OrbitCryptoError("INVALID_PAYLOAD", `Bundle sequence implausible (${String(bundle.bundleSeq)} > now + 1d)`);
   }
   if (options.minBundleSeq !== undefined && bundle.bundleSeq < options.minBundleSeq) {
     throw new OrbitCryptoError("INVALID_PAYLOAD", `Bundle sequence rollback rejected (${String(bundle.bundleSeq)} < ${String(options.minBundleSeq)})`);

@@ -467,10 +467,13 @@ export function decodeRatchetPacket(bytes: Uint8Array): RatchetPacket {
   return { header: { dhPub, pn, n }, nonce, ciphertext };
 }
 
-/** Canonical binary state serialization ("ORBS" || v1 || fields...). */
+const STATE_FORMAT_VERSION = 0x02;
+
+/** Canonical binary state serialization ("ORBS" || formatVersion=0x02 || fields...). */
 export function encodeRatchetState(state: RatchetState): Uint8Array {
   const w = new BinaryWriter()
     .writeFixed(STATE_MAGIC)
+    .writeU8(STATE_FORMAT_VERSION)
     .writeU8(state.protocolVersion)
     .writeU16(state.suiteId)
     .writeVarU16(state.ad)
@@ -569,6 +572,10 @@ export function decodeRatchetState(
     if (!constantTimeEqual(magic, STATE_MAGIC)) {
       throw new OrbitCryptoError("INVALID_STATE", "Invalid ratchet state magic");
     }
+    const stateFormatVersion = r.readU8();
+    if (stateFormatVersion !== STATE_FORMAT_VERSION) {
+      throw new OrbitCryptoError("UNSUPPORTED_VERSION", `Unsupported state format version ${String(stateFormatVersion)}`);
+    }
     const protocolVersion = r.readU8();
     if (protocolVersion !== PROTOCOL_VERSION) {
       throw new OrbitCryptoError("UNSUPPORTED_VERSION", `Unsupported state version ${String(protocolVersion)}`);
@@ -622,15 +629,13 @@ export function decodeRatchetState(
     }
 
     const retiredRemoteDhPubs: string[] = [];
-    if (r.remaining > 0) {
-      const retiredCount = r.readU32();
-      if (retiredCount > MAX_RETIRED_DH_PUBS) {
-        throw new OrbitCryptoError("INVALID_STATE", "Serialized retired DH count exceeds cap");
-      }
-      // Stryker disable next-line UpdateOperator,ConditionalExpression: infinite loop mutant
-      for (let i = 0; i < retiredCount; i++) {
-        retiredRemoteDhPubs.push(bytesToHex(r.readFixed(X25519_KEY_BYTES)));
-      }
+    const retiredCount = r.readU32();
+    if (retiredCount > MAX_RETIRED_DH_PUBS) {
+      throw new OrbitCryptoError("INVALID_STATE", "Serialized retired DH count exceeds cap");
+    }
+    // Stryker disable next-line UpdateOperator,ConditionalExpression: infinite loop mutant
+    for (let i = 0; i < retiredCount; i++) {
+      retiredRemoteDhPubs.push(bytesToHex(r.readFixed(X25519_KEY_BYTES)));
     }
 
     r.assertEnd();

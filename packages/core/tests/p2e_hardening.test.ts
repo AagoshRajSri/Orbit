@@ -17,6 +17,7 @@ import {
   computeIdentityTupleHash,
   type SessionEntry,
   CLOCK_SKEW_TOLERANCE_MS,
+  KEY_RETENTION_GRACE_MS,
   computeInitialReplayTag,
   decodeRatchetPacket,
   decodeRatchetState,
@@ -176,7 +177,7 @@ describe("P2e #1: Initial-message loss, duplication, and seen_init_cache -> sess
       existingSessions: sessions,
       nowMs: nowMs + 2000,
     });
-    expect(dupRes.kind).toBe("duplicate");
+    expect(dupRes.kind).toBe("undecryptable");
   });
 
   it("handles lost init envelope: non-init message fails clearly, and recovery via re-handshake succeeds", () => {
@@ -431,8 +432,8 @@ describe("P2e #3: Bundle 30-day validity, 7-day rotation, and 8-day offline EPK/
     if (res.kind !== "message") throw new Error("expected message");
     expect(new TextDecoder().decode(res.plaintext)).toBe("offline-8-days");
 
-    // After b0's expiresAtMs + CLOCK_SKEW_TOLERANCE_MS (day 15), old EPK/SPK are rejected
-    const tExpired = t0 + MAX_BUNDLE_EXPIRY_MS + CLOCK_SKEW_TOLERANCE_MS + 1000;
+    // After b0's expiresAtMs + CLOCK_SKEW_TOLERANCE_MS + KEY_RETENTION_GRACE_MS, old EPK/SPK are rejected
+    const tExpired = t0 + MAX_BUNDLE_EXPIRY_MS + CLOCK_SKEW_TOLERANCE_MS + KEY_RETENTION_GRACE_MS + 1000;
     expect(() =>
       openSealedEnvelope({
         recipientIdentity: bob,
@@ -452,7 +453,7 @@ describe("P2e #3: Bundle 30-day validity, 7-day rotation, and 8-day offline EPK/
         recipientIdentity: bob,
         bundleSecrets: b1.secrets,
         envelope: envActive,
-        nowMs: b1.secrets.expiresAtMs + 10 * 60 * 1000,
+        nowMs: b1.secrets.expiresAtMs + CLOCK_SKEW_TOLERANCE_MS + KEY_RETENTION_GRACE_MS + 1000,
       })
     ).toThrowError(/ROTATION_WINDOW_EXPIRED/);
   });

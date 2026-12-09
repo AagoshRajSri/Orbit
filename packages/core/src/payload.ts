@@ -7,6 +7,7 @@ import {
   INBOX_ID_BYTES,
   MAX_INIT_INNER_BUCKET,
   MAX_PLAINTEXT_FRAME,
+  MAX_SEQ_FUTURE_MS,
   PADDING_BUCKETS,
   PROTOCOL_VERSION,
   SUITE_ID,
@@ -14,7 +15,7 @@ import {
   UTF8_ENCODER,
   X25519_KEY_BYTES,
 } from "./constants.js";
-import { BinaryReader, BinaryWriter, assertExactLength, bytesToHex, lengthPrefixLabel } from "./codec.js";
+import { BinaryReader, BinaryWriter, assertExactLength, bytesToHex, constantTimeEqual, lengthPrefixLabel } from "./codec.js";
 import { OrbitCryptoError } from "./errors.js";
 import { type LongTermIdentity } from "./identity.js";
 import { ed25519Sign, ed25519Verify } from "./primitives.js";
@@ -110,10 +111,18 @@ export function verifyEpkUpdateRecord(
   ) {
     return false;
   }
+  if (record.recordSeq > nowMs + MAX_SEQ_FUTURE_MS) {
+    return false;
+  }
   if (!ed25519Verify(record.sig, encodeEpkUpdateSignBytes(record, context), pinnedIkSigPub)) {
     return false;
   }
   return nowMs <= record.expiresAtMs + CLOCK_SKEW_TOLERANCE_MS;
+}
+
+export interface ApplyEpkUpdateOptions extends EpkUpdateSignContext {
+  readonly contactId?: string | undefined;
+  readonly expectedInboxId?: Uint8Array | undefined;
 }
 
 export function applyEpkUpdate(
@@ -121,15 +130,25 @@ export function applyEpkUpdate(
   record: SignedEpkUpdate,
   pinnedIkSigPub: Uint8Array,
   nowMs: number = Date.now(),
-  context: EpkUpdateSignContext = {}
+  context: ApplyEpkUpdateOptions = {}
 ): SignedEpkUpdate {
+  if (
+    context.expectedInboxId !== undefined &&
+    (record.inboxId.length !== context.expectedInboxId.length ||
+      !constantTimeEqual(record.inboxId, context.expectedInboxId))
+  ) {
+    throw new OrbitCryptoError("KEY_CHANGED", "EPK_UPDATE inboxId does not match contact");
+  }
+  if (record.recordSeq > nowMs + MAX_SEQ_FUTURE_MS) {
+    throw new OrbitCryptoError("INVALID_PAYLOAD", `EPK_UPDATE recordSeq implausible (${String(record.recordSeq)} > now + 1d)`);
+  }
   if (!ed25519Verify(record.sig, encodeEpkUpdateSignBytes(record, context), pinnedIkSigPub)) {
     throw new OrbitCryptoError("INVALID_SIGNATURE", "EPK_UPDATE signature invalid");
   }
   if (nowMs > record.expiresAtMs + CLOCK_SKEW_TOLERANCE_MS) {
     throw new OrbitCryptoError("BUNDLE_EXPIRED", "EPK_UPDATE record expired");
   }
-  const key = bytesToHex(record.inboxId);
+  const key = context.contactId ?? bytesToHex(record.inboxId);
   const existing = store.get(key);
   if (existing && record.recordSeq <= existing.recordSeq) {
     throw new OrbitCryptoError(
@@ -139,6 +158,11 @@ export function applyEpkUpdate(
   }
   store.set(key, record);
   return record;
+}
+
+/** Control messages (EPK_UPDATE, DELIVERY_RECEIPT) MUST NEVER trigger delivery receipts. */
+export function shouldSendDeliveryReceipt(payload: InnerPayload): boolean {
+  return payload.type === "TEXT";
 }
 
 export function encodeEpkUpdatePayload(

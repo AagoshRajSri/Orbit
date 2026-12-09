@@ -98,6 +98,7 @@ describe("P2f Hardening Suite (N1–N10, Tests First)", () => {
       ratchetBytes: enc0.packetBytes,
     });
 
+    const seenEnvelopeIds = new Set<string>();
     const r0 = core.receiveEnvelope({
       recipientIdentity: bob,
       bundleSecrets: bobGen.secrets,
@@ -106,6 +107,7 @@ describe("P2f Hardening Suite (N1–N10, Tests First)", () => {
       contacts: bobContacts,
       existingSessions: sessions,
       sessionId: "sess-alice",
+      seenEnvelopeIds,
       nowMs: t0,
     });
     expect(r0.kind).toBe("message");
@@ -137,6 +139,7 @@ describe("P2f Hardening Suite (N1–N10, Tests First)", () => {
       contacts: bobContacts,
       existingSessions: sessions,
       sessionId: "sess-alice",
+      seenEnvelopeIds,
       nowMs: t0,
     });
     expect(rDup.kind).toBe("duplicate");
@@ -383,12 +386,13 @@ describe("P2f Hardening Suite (N1–N10, Tests First)", () => {
         .senderDeviceId
     ).toBe(1);
 
-    // Past gen 0's expiry + skew (day 15), gen 0 fails while gen 1 still succeeds!
+    // Past gen 0's expiry + skew + KEY_RETENTION_GRACE_MS (day 19), gen 0 fails while gen 1 still succeeds!
+    const tGen0Expired = t0 + 14 * DAY + core.CLOCK_SKEW_TOLERANCE_MS + core.KEY_RETENTION_GRACE_MS + 1000;
     expect(() =>
-      internal.openSealedEnvelope({ recipientIdentity: bob, bundleSecrets: b2.secrets, envelope: env0, nowMs: t0 + 15 * DAY })
+      internal.openSealedEnvelope({ recipientIdentity: bob, bundleSecrets: b2.secrets, envelope: env0, nowMs: tGen0Expired })
     ).toThrow(/ROTATION_WINDOW_EXPIRED/);
     expect(
-      internal.openSealedEnvelope({ recipientIdentity: bob, bundleSecrets: b2.secrets, envelope: env1, nowMs: t0 + 15 * DAY })
+      internal.openSealedEnvelope({ recipientIdentity: bob, bundleSecrets: b2.secrets, envelope: env1, nowMs: tGen0Expired })
         .senderDeviceId
     ).toBe(1);
   });

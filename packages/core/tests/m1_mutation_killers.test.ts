@@ -154,7 +154,7 @@ describe("M1 Mutation Killers (identity, bundles, pqxdh, ratchet, sealedSender)"
         senderIdentityPub: alice,
         header: init.header,
         replayCache: core.createSeenInitCache(),
-        nowMs: b1.secrets.expiresAtMs + core.CLOCK_SKEW_TOLERANCE_MS + 1,
+        nowMs: b1.secrets.expiresAtMs + core.CLOCK_SKEW_TOLERANCE_MS + core.KEY_RETENTION_GRACE_MS + 1,
       })
     ).toThrow(/INVALID_PREKEY_ID/);
 

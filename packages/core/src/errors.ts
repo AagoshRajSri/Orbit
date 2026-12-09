@@ -14,6 +14,7 @@ export type OrbitCryptoErrorCode =
   | "INITIAL_REPLAY_DETECTED"
   | "IDENTITY_INIT_QUOTA_EXCEEDED"
   | "INIT_CACHE_FULL"
+  | "INIT_HANDSHAKE_TIMEOUT"
   | "INVALID_PREKEY_ID"
   | "SESSION_BREAK"
   | "STALE_OR_REPLAYED_COUNTER"
@@ -44,15 +45,24 @@ export class OrbitCryptoError extends Error {
  */
 export class OrbitEnvelopeError extends Error {
   public readonly code = "ENVELOPE_REJECTED" as const;
-  public readonly diagnosticCode?: string | undefined;
+  private readonly _diagnosticCode?: string | undefined;
 
   public constructor(diagnosticCode?: string, cause?: unknown) {
     super("ENVELOPE_REJECTED: Envelope could not be processed");
     this.name = "OrbitEnvelopeError";
-    this.diagnosticCode = diagnosticCode;
+    Object.defineProperty(this, "_diagnosticCode", {
+      value: diagnosticCode,
+      enumerable: false,
+      writable: false,
+      configurable: false,
+    });
     if (cause !== undefined) {
       (this as { cause?: unknown }).cause = cause;
     }
+  }
+
+  public getDiagnosticCode(): string | undefined {
+    return this._diagnosticCode;
   }
 }
 

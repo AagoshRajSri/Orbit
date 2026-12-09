@@ -1,15 +1,20 @@
-import { type BundleSecrets, type PublicPrekeyBundle } from "./bundles.js";
+import { type BundleSecrets, type PublicPrekeyBundle, verifyPrekeyBundle } from "./bundles.js";
 import {
   AEAD_TAG_BYTES,
   CLOCK_SKEW_TOLERANCE_MS,
+  DEFAULT_MAX_INIT_MESSAGES,
   ED25519_KEY_BYTES,
   ED25519_SIG_BYTES,
   ENVELOPE_ID_BYTES,
   HMAC_SHA256_BYTES,
   INBOX_ID_BYTES,
-  MAX_INIT_INNER_BUCKET,
+  INIT_HANDSHAKE_TIMEOUT_MS,
+  KEY_RETENTION_GRACE_MS,
   MAX_PENDING_NON_INIT_PER_IDENTITY,
+  MAX_PENDING_NON_INIT_TOTAL_BYTES,
+  MAX_PENDING_NON_INIT_TOTAL_ENTRIES,
   MAX_QUARANTINE_ENTRIES,
+  MAX_QUARANTINE_UI_NOTIFY_ENTRIES,
   MAX_SEALED_OUTER_FRAME,
   PENDING_NON_INIT_TTL_MS,
   PROTOCOL_VERSION,
@@ -31,14 +36,19 @@ import {
   verifyEpkUpdateRecord,
 } from "./payload.js";
 import {
+  type GlareResolution,
+  type GlareSessionPair,
   type PartitionedReplayCache,
   type PQXDHHeader,
+  buildAssociatedData,
   computeIdentityTupleHash,
   computeInitialReplayTag,
+  createGlareSessionPair,
   decodePQXDHHeader,
   encodePQXDHHeader,
   pqxdhInitiate,
   pqxdhRespond,
+  resolveHandshakeGlare,
 } from "./pqxdh.js";
 import {
   decodeRatchetPacket,
@@ -337,7 +347,7 @@ export function openSealedEnvelope(options: {
   let epkPriv: Uint8Array | null = null;
   if (
     envelope.epkId === bundleSecrets.epkId &&
-    nowMs <= bundleSecrets.expiresAtMs + CLOCK_SKEW_TOLERANCE_MS
+    nowMs <= bundleSecrets.expiresAtMs + CLOCK_SKEW_TOLERANCE_MS + KEY_RETENTION_GRACE_MS
   ) {
     epkPriv = bundleSecrets.epkPriv;
   } else {
@@ -480,80 +490,163 @@ export interface SessionEntry {
   readonly sessionId: string;
   readonly state: RatchetState;
   readonly identity: PublicIdentityTuple;
+  readonly awaitingFirstReply?: boolean | undefined;
 }
 
 export interface PendingNonInitEntry {
   readonly envelope: SealedEnvelope;
   readonly receivedAtMs: number;
+  readonly byteLength: number;
 }
 
 /**
  * Bounded buffer for non-init (`isInit = false`) envelopes arriving from an
- * unknown/unestablished identity before the initial handshake completes (Item 4).
+ * unknown/unestablished identity before the initial handshake completes (Items 3 & 4).
+ * Enforces per-identity + global entry/byte caps and sweeps ALL identities on expiry.
  */
 export class PendingNonInitBuffer {
   private readonly byIdentity = new Map<string, PendingNonInitEntry[]>();
   private readonly maxPerIdentity: number;
+  private readonly maxTotalEntries: number;
+  private readonly maxTotalBytes: number;
   private readonly ttlMs: number;
+  private _totalEntries = 0;
+  private _totalBytes = 0;
 
-  public constructor(options: { readonly maxPerIdentity?: number; readonly ttlMs?: number } = {}) {
+  public constructor(
+    options: {
+      readonly maxPerIdentity?: number;
+      readonly maxTotalEntries?: number;
+      readonly maxTotalBytes?: number;
+      readonly ttlMs?: number;
+    } = {}
+  ) {
     this.maxPerIdentity = options.maxPerIdentity ?? MAX_PENDING_NON_INIT_PER_IDENTITY;
+    this.maxTotalEntries = options.maxTotalEntries ?? MAX_PENDING_NON_INIT_TOTAL_ENTRIES;
+    this.maxTotalBytes = options.maxTotalBytes ?? MAX_PENDING_NON_INIT_TOTAL_BYTES;
     this.ttlMs = options.ttlMs ?? PENDING_NON_INIT_TTL_MS;
   }
 
   public add(identityHash: string, envelope: SealedEnvelope, nowMs: number = Date.now()): void {
-    this.prune(identityHash, nowMs);
+    this.sweep(nowMs);
+    const byteLength = envelope.sealedCiphertext.length + 96;
     const list = this.byIdentity.get(identityHash) ?? [];
     if (list.length >= this.maxPerIdentity) {
-      list.shift();
+      const removed = list.shift();
+      if (removed) {
+        this._totalEntries--;
+        this._totalBytes -= removed.byteLength;
+      }
     }
-    list.push({ envelope, receivedAtMs: nowMs });
+    while (
+      this._totalEntries > 0 &&
+      (this._totalEntries >= this.maxTotalEntries || this._totalBytes + byteLength > this.maxTotalBytes)
+    ) {
+      this.evictOldestGlobal();
+    }
+    list.push({ envelope, receivedAtMs: nowMs, byteLength });
     this.byIdentity.set(identityHash, list);
+    this._totalEntries++;
+    this._totalBytes += byteLength;
   }
 
   public drain(identityHash: string, nowMs: number = Date.now()): readonly SealedEnvelope[] {
-    this.prune(identityHash, nowMs);
+    this.sweep(nowMs);
     const list = this.byIdentity.get(identityHash) ?? [];
+    for (const item of list) {
+      this._totalEntries--;
+      this._totalBytes -= item.byteLength;
+    }
     this.byIdentity.delete(identityHash);
     return list.map((e) => e.envelope);
   }
 
   public countForIdentity(identityHash: string, nowMs: number = Date.now()): number {
-    this.prune(identityHash, nowMs);
+    this.sweep(nowMs);
     return this.byIdentity.get(identityHash)?.length ?? 0;
   }
 
-  private prune(identityHash: string, nowMs: number): void {
-    const list = this.byIdentity.get(identityHash);
-    if (!list) return;
-    const kept = list.filter((e) => nowMs - e.receivedAtMs <= this.ttlMs);
-    if (kept.length === 0) {
-      this.byIdentity.delete(identityHash);
-    } else {
-      this.byIdentity.set(identityHash, kept);
+  public totalEntries(nowMs: number = Date.now()): number {
+    this.sweep(nowMs);
+    return this._totalEntries;
+  }
+
+  public totalBytes(nowMs: number = Date.now()): number {
+    this.sweep(nowMs);
+    return this._totalBytes;
+  }
+
+  public sweep(nowMs: number = Date.now()): void {
+    for (const [idHash, list] of this.byIdentity.entries()) {
+      const kept: PendingNonInitEntry[] = [];
+      for (const item of list) {
+        if (nowMs - item.receivedAtMs <= this.ttlMs) {
+          kept.push(item);
+        } else {
+          this._totalEntries--;
+          this._totalBytes -= item.byteLength;
+        }
+      }
+      if (kept.length === 0) {
+        this.byIdentity.delete(idHash);
+      } else if (kept.length !== list.length) {
+        this.byIdentity.set(idHash, kept);
+      }
+    }
+  }
+
+  private evictOldestGlobal(): void {
+    let oldestId: string | null = null;
+    let oldestTs = Infinity;
+    for (const [idHash, list] of this.byIdentity.entries()) {
+      const head = list[0];
+      if (head && head.receivedAtMs < oldestTs) {
+        oldestTs = head.receivedAtMs;
+        oldestId = idHash;
+      }
+    }
+    if (oldestId === null) return;
+    const list = this.byIdentity.get(oldestId);
+    const removed = list?.shift();
+    if (removed) {
+      this._totalEntries--;
+      this._totalBytes -= removed.byteLength;
+    }
+    if (!list || list.length === 0) {
+      this.byIdentity.delete(oldestId);
     }
   }
 }
 
 export function createPendingNonInitBuffer(options?: {
   readonly maxPerIdentity?: number;
+  readonly maxTotalEntries?: number;
+  readonly maxTotalBytes?: number;
   readonly ttlMs?: number;
 }): PendingNonInitBuffer {
   return new PendingNonInitBuffer(options);
 }
 
 /**
- * Bounded quarantine store + UI notification rate-limiter (Item 6).
- * Prevents unbounded memory growth and UI spam from spoofed-inbox claims.
+ * Bounded quarantine store + bounded UI notification rate-limiter (Items 3 & 6).
+ * Sweeps expired UI notify timestamps and enforces global caps.
  */
 export class QuarantineStore {
   private readonly entries = new Map<string, { readonly claimedInboxHex: string; readonly senderHash: string; readonly recordedAtMs: number }>();
   private readonly lastUiNotifyByInbox = new Map<string, number>();
   private readonly maxEntries: number;
+  private readonly maxUiNotifyEntries: number;
   private readonly uiRateLimitMs: number;
 
-  public constructor(options: { readonly maxEntries?: number; readonly uiRateLimitMs?: number } = {}) {
+  public constructor(
+    options: {
+      readonly maxEntries?: number;
+      readonly maxUiNotifyEntries?: number;
+      readonly uiRateLimitMs?: number;
+    } = {}
+  ) {
     this.maxEntries = options.maxEntries ?? MAX_QUARANTINE_ENTRIES;
+    this.maxUiNotifyEntries = options.maxUiNotifyEntries ?? MAX_QUARANTINE_UI_NOTIFY_ENTRIES;
     this.uiRateLimitMs = options.uiRateLimitMs ?? QUARANTINE_UI_RATE_LIMIT_MS;
   }
 
@@ -562,6 +655,7 @@ export class QuarantineStore {
     senderHash: string,
     nowMs: number = Date.now()
   ): { readonly notifyUi: boolean; readonly size: number } {
+    this.sweep(nowMs);
     const key = `${claimedInboxHex}:${senderHash}`;
     if (!this.entries.has(key) && this.entries.size >= this.maxEntries) {
       const oldestKey = this.entries.keys().next().value;
@@ -573,9 +667,28 @@ export class QuarantineStore {
     const lastNotify = this.lastUiNotifyByInbox.get(claimedInboxHex);
     const notifyUi = lastNotify === undefined || nowMs - lastNotify >= this.uiRateLimitMs;
     if (notifyUi) {
+      if (!this.lastUiNotifyByInbox.has(claimedInboxHex) && this.lastUiNotifyByInbox.size >= this.maxUiNotifyEntries) {
+        const oldestInbox = this.lastUiNotifyByInbox.keys().next().value;
+        if (oldestInbox !== undefined) {
+          this.lastUiNotifyByInbox.delete(oldestInbox);
+        }
+      }
       this.lastUiNotifyByInbox.set(claimedInboxHex, nowMs);
     }
     return { notifyUi, size: this.entries.size };
+  }
+
+  public sweep(nowMs: number = Date.now()): void {
+    for (const [inbox, ts] of this.lastUiNotifyByInbox.entries()) {
+      if (nowMs - ts >= this.uiRateLimitMs) {
+        this.lastUiNotifyByInbox.delete(inbox);
+      }
+    }
+  }
+
+  public uiNotifyMapSize(nowMs: number = Date.now()): number {
+    this.sweep(nowMs);
+    return this.lastUiNotifyByInbox.size;
   }
 
   public get size(): number {
@@ -585,6 +698,7 @@ export class QuarantineStore {
 
 export function createQuarantineStore(options?: {
   readonly maxEntries?: number;
+  readonly maxUiNotifyEntries?: number;
   readonly uiRateLimitMs?: number;
 }): QuarantineStore {
   return new QuarantineStore(options);
@@ -598,6 +712,7 @@ export interface ReceiveEnvelopeOptions {
   readonly contacts: readonly ContactRecord[];
   readonly existingSessions: ReadonlyMap<string, SessionEntry>;
   readonly sessionId: string;
+  readonly seenEnvelopeIds?: Set<string> | undefined;
   readonly pendingNonInitBuffer?: PendingNonInitBuffer | undefined;
   readonly quarantineStore?: QuarantineStore | undefined;
   readonly nowMs?: number | undefined;
@@ -613,6 +728,8 @@ export type ReceiveEnvelopeResult =
     readonly opened: OpenedSealedEnvelope;
     readonly peerVerificationStatus: "pinned_verified" | "unverified_tofu";
     readonly continuedExistingSession: boolean;
+    readonly glarePair?: GlareSessionPair | undefined;
+    readonly glareResolution?: GlareResolution | undefined;
   }
   | {
     readonly kind: "quarantined";
@@ -628,6 +745,13 @@ export type ReceiveEnvelopeResult =
   }
   | {
     readonly kind: "duplicate";
+    readonly sessionId: string;
+    readonly identityHash: string;
+    readonly opened: OpenedSealedEnvelope;
+  }
+  | {
+    readonly kind: "undecryptable";
+    readonly reason: "stale_or_evicted";
     readonly sessionId: string;
     readonly identityHash: string;
     readonly opened: OpenedSealedEnvelope;
@@ -650,9 +774,10 @@ function completeInitialHandshake(options: {
   readonly peerVerificationStatus: "pinned_verified" | "unverified_tofu";
   readonly seenInitCache: PartitionedReplayCache;
   readonly sessionId: string;
+  readonly isKnownContact: boolean;
   readonly nowMs: number;
 }): ReceiveEnvelopeResult {
-  const { opened, senderTuple, identityHash, peerVerificationStatus, sessionId, nowMs } = options;
+  const { opened, senderTuple, identityHash, peerVerificationStatus, sessionId, isKnownContact, nowMs } = options;
   if (!opened.isInit || !opened.pqxdhHeader) {
     throw new OrbitCryptoError("INVALID_PAYLOAD", "Expected initial handshake envelope");
   }
@@ -663,6 +788,7 @@ function completeInitialHandshake(options: {
     senderIdentityPub: senderTuple,
     header: opened.pqxdhHeader,
     replayCache: options.seenInitCache,
+    isKnownContact,
     nowMs,
   });
 
@@ -677,8 +803,12 @@ function completeInitialHandshake(options: {
     const packet = decodeRatchetPacket(opened.ratchetBytes);
     const decrypted = ratchetDecrypt(initialState, packet, { nowMs });
 
-    // AEAD succeeded — NOW commit { sessionId, identityHash } & consume one-time prekeys atomically
-    options.seenInitCache.commit(opened.pqxdhHeader.spkId, resp.initTag, { sessionId, identityHash });
+    // AEAD succeeded — NOW commit { sessionId, identityHash, isKnownContact } & consume one-time prekeys atomically
+    options.seenInitCache.commit(opened.pqxdhHeader.spkId, resp.initTag, {
+      sessionId,
+      identityHash,
+      isKnownContact,
+    });
     if (opened.pqxdhHeader.hasOpk && opened.pqxdhHeader.opkId !== undefined) {
       const consumedOpk = options.bundleSecrets.opks.get(opened.pqxdhHeader.opkId);
       if (consumedOpk) {
@@ -761,11 +891,22 @@ export function receiveEnvelope(options: ReceiveEnvelopeOptions): ReceiveEnvelop
   };
   const identityHash = computeIdentityTupleHash(senderTuple);
   const existingSession = options.existingSessions.get(identityHash);
+  const envIdHex = bytesToHex(options.envelope.envelopeId);
+
+  if (options.seenEnvelopeIds?.has(envIdHex)) {
+    return {
+      kind: "duplicate",
+      sessionId: existingSession?.sessionId ?? options.sessionId,
+      identityHash,
+      opened,
+    };
+  }
 
   const decryptOnExisting = (sess: SessionEntry): ReceiveEnvelopeResult => {
     const packet = decodeRatchetPacket(opened.ratchetBytes);
     try {
       const dec = ratchetDecrypt(sess.state, packet, { nowMs });
+      options.seenEnvelopeIds?.add(envIdHex);
       return {
         kind: "message",
         sessionId: sess.sessionId,
@@ -778,7 +919,7 @@ export function receiveEnvelope(options: ReceiveEnvelopeOptions): ReceiveEnvelop
       };
     } catch (err) {
       if (err instanceof OrbitCryptoError && err.code === "STALE_OR_REPLAYED_COUNTER") {
-        return { kind: "duplicate", sessionId: sess.sessionId, identityHash, opened };
+        return { kind: "undecryptable", reason: "stale_or_evicted", sessionId: sess.sessionId, identityHash, opened };
       }
       if (err instanceof OrbitCryptoError && err.code === "SESSION_BREAK") {
         return {
@@ -824,7 +965,7 @@ export function receiveEnvelope(options: ReceiveEnvelopeOptions): ReceiveEnvelop
     return decryptOnExisting(sess);
   }
 
-  return completeInitialHandshake({
+  const initResult = completeInitialHandshake({
     recipientIdentity: options.recipientIdentity,
     bundleSecrets: options.bundleSecrets,
     opened,
@@ -833,8 +974,22 @@ export function receiveEnvelope(options: ReceiveEnvelopeOptions): ReceiveEnvelop
     peerVerificationStatus,
     seenInitCache: options.seenInitCache,
     sessionId: options.sessionId,
+    isKnownContact: peerVerificationStatus === "pinned_verified",
     nowMs,
   });
+  if (initResult.kind === "message") {
+    options.seenEnvelopeIds?.add(envIdHex);
+    if (existingSession?.awaitingFirstReply) {
+      const glareResolution = resolveHandshakeGlare(options.recipientIdentity.ikSigPub, senderTuple.ikSigPub);
+      const glarePair = createGlareSessionPair({
+        canonicalState: glareResolution === "keep_outbound" ? existingSession.state : initResult.state,
+        losingState: glareResolution === "keep_outbound" ? initResult.state : existingSession.state,
+        createdAtMs: nowMs,
+      });
+      return { ...initResult, glarePair, glareResolution };
+    }
+  }
+  return initResult;
 }
 
 export type PrepareOutboundOptions =
@@ -848,6 +1003,9 @@ export type PrepareOutboundOptions =
       readonly sessionState?: RatchetState | undefined;
       readonly pqxdhHeader?: PQXDHHeader | undefined;
       readonly awaitingFirstReply: boolean;
+      readonly initCountSent?: number | undefined;
+      readonly maxInitMessages?: number | undefined;
+      readonly handshakeStartedAtMs?: number | undefined;
       readonly plaintext: Uint8Array;
       readonly envelopeId?: Uint8Array | undefined;
       readonly minBundleSeq?: number | undefined;
@@ -864,6 +1022,9 @@ export type PrepareOutboundOptions =
       readonly sessionState?: RatchetState | undefined;
       readonly pqxdhHeader?: PQXDHHeader | undefined;
       readonly awaitingFirstReply: boolean;
+      readonly initCountSent?: number | undefined;
+      readonly maxInitMessages?: number | undefined;
+      readonly handshakeStartedAtMs?: number | undefined;
       readonly plaintext: Uint8Array;
       readonly envelopeId?: Uint8Array | undefined;
       readonly minBundleSeq?: number | undefined;
@@ -878,6 +1039,9 @@ export type PrepareOutboundOptions =
       readonly latestEpkUpdate: SignedEpkUpdate;
       readonly pqxdhHeader?: PQXDHHeader | undefined;
       readonly awaitingFirstReply: boolean;
+      readonly initCountSent?: number | undefined;
+      readonly maxInitMessages?: number | undefined;
+      readonly handshakeStartedAtMs?: number | undefined;
       readonly plaintext: Uint8Array;
       readonly envelopeId?: Uint8Array | undefined;
       readonly nowMs?: number | undefined;
@@ -893,10 +1057,11 @@ export interface PrepareOutboundResult {
 }
 
 /**
- * High-level outbound mirror of `receiveEnvelope` (Item 5):
- * - Enforces pinned identity + inbox (unless `{ tofu: true }`),
- * - Verifies latest `SignedEpkUpdate` (expiry & signature),
- * - Enforces `awaitingFirstReply` init-attach rule and `512 B` init cap,
+ * High-level outbound mirror of `receiveEnvelope` (rc2 Items 1 & 4):
+ * - Verifies `recipientBundle` on EVERY path (signature, expiry, minBundleSeq, inboxId, expectedIdentity),
+ * - Verifies existing `sessionState.ad` matches `buildAssociatedData(senderIdentity, recipientIdentity)`,
+ * - Verifies latest `SignedEpkUpdate` (expiry, signature, inboxId),
+ * - Enforces handshake state machine (`awaitingFirstReply`, `maxInitMessages`, `INIT_HANDSHAKE_TIMEOUT_MS`, `512 B` cap),
  * - Returns `{ envelope, wireBytes, nextState, envelopeId, needsCommit: true }` for `commitRatchetTransitionAsync`.
  */
 export function prepareOutbound(options: PrepareOutboundOptions): PrepareOutboundResult {
@@ -911,16 +1076,34 @@ export function prepareOutbound(options: PrepareOutboundOptions): PrepareOutboun
   let pqxdhHeader = options.pqxdhHeader;
 
   if ("recipientBundle" in options) {
-    recipientIdentity = options.tofu
-      ? {
-          ikSigPub: options.recipientBundle.ikSigPub,
-          ikDhPub: options.recipientBundle.ikDhPub,
-          deviceId: options.recipientBundle.deviceId,
-        }
-      : options.expectedIdentity;
-    recipientInboxId = options.tofu ? options.recipientBundle.inboxId : options.expectedInboxId;
-    epkId = options.recipientBundle.epkId;
-    epkPub = options.recipientBundle.epkEnvPub;
+    const verifiedBundle = verifyPrekeyBundle(options.recipientBundle, nowMs, {
+      minBundleSeq: options.minBundleSeq,
+      allowOtkFallback: options.allowOtkFallback,
+    });
+    if (!options.tofu) {
+      if (
+        options.expectedInboxId.length !== verifiedBundle.inboxId.length ||
+        !constantTimeEqual(options.expectedInboxId, verifiedBundle.inboxId)
+      ) {
+        throw new OrbitCryptoError("KEY_CHANGED", "Recipient inboxId does not match expected contact");
+      }
+      if (
+        !constantTimeEqual(options.expectedIdentity.ikSigPub, verifiedBundle.ikSigPub) ||
+        !constantTimeEqual(options.expectedIdentity.ikDhPub, verifiedBundle.ikDhPub) ||
+        options.expectedIdentity.deviceId !== verifiedBundle.deviceId
+      ) {
+        throw new OrbitCryptoError("KEY_CHANGED", "Recipient identity key does not match expected contact");
+      }
+    }
+
+    recipientIdentity = {
+      ikSigPub: verifiedBundle.ikSigPub,
+      ikDhPub: verifiedBundle.ikDhPub,
+      deviceId: verifiedBundle.deviceId,
+    };
+    recipientInboxId = verifiedBundle.inboxId;
+    epkId = verifiedBundle.epkId;
+    epkPub = verifiedBundle.epkEnvPub;
 
     if (options.latestEpkUpdate) {
       if (
@@ -941,7 +1124,7 @@ export function prepareOutbound(options: PrepareOutboundOptions): PrepareOutboun
       const initRes = options.tofu
         ? pqxdhInitiate({
             senderIdentity: options.senderIdentity,
-            recipientBundle: options.recipientBundle,
+            recipientBundle: verifiedBundle,
             tofu: true,
             minBundleSeq: options.minBundleSeq,
             allowOtkFallback: options.allowOtkFallback,
@@ -949,22 +1132,30 @@ export function prepareOutbound(options: PrepareOutboundOptions): PrepareOutboun
           })
         : pqxdhInitiate({
             senderIdentity: options.senderIdentity,
-            recipientBundle: options.recipientBundle,
+            recipientBundle: verifiedBundle,
             expectedIdentity: options.expectedIdentity,
             expectedInboxId: options.expectedInboxId,
             minBundleSeq: options.minBundleSeq,
             allowOtkFallback: options.allowOtkFallback,
             nowMs,
           });
-      activeState = initSenderRatchet(initRes.sessionKey, initRes.ad, options.recipientBundle.spkPub);
+      activeState = initSenderRatchet(initRes.sessionKey, initRes.ad, verifiedBundle.spkPub);
       pqxdhHeader = initRes.header;
       zeroize(initRes.sessionKey);
     } else {
+      const expectedAd = buildAssociatedData(options.senderIdentity, recipientIdentity);
+      if (!constantTimeEqual(options.sessionState.ad, expectedAd)) {
+        throw new OrbitCryptoError("KEY_CHANGED", "Existing session AD does not match recipient identity");
+      }
       activeState = options.sessionState;
     }
   } else {
     recipientIdentity = options.recipientIdentity;
     recipientInboxId = options.recipientInboxId;
+    const expectedAd = buildAssociatedData(options.senderIdentity, recipientIdentity);
+    if (!constantTimeEqual(options.sessionState.ad, expectedAd)) {
+      throw new OrbitCryptoError("KEY_CHANGED", "Existing session AD does not match recipient identity");
+    }
     if (
       !verifyEpkUpdateRecord(options.latestEpkUpdate, recipientIdentity.ikSigPub, nowMs, {
         deviceId: recipientIdentity.deviceId,
@@ -980,15 +1171,17 @@ export function prepareOutbound(options: PrepareOutboundOptions): PrepareOutboun
     activeState = options.sessionState;
   }
 
-  const isInit = options.awaitingFirstReply;
-  if (isInit) {
-    if (!pqxdhHeader) {
-      throw new OrbitCryptoError("INVALID_PAYLOAD", "pqxdhHeader is required while awaitingFirstReply");
-    }
-    const padded = padPlaintext(options.plaintext, { isInit: true });
-    if (padded.length > MAX_INIT_INNER_BUCKET) {
-      throw new OrbitCryptoError("INVALID_PAYLOAD", "Initial message exceeds 512 B inner bucket");
-    }
+  if (
+    options.awaitingFirstReply &&
+    options.handshakeStartedAtMs !== undefined &&
+    nowMs - options.handshakeStartedAtMs > INIT_HANDSHAKE_TIMEOUT_MS
+  ) {
+    throw new OrbitCryptoError("INIT_HANDSHAKE_TIMEOUT", "Initial handshake timed out awaiting first reply");
+  }
+  const maxInit = options.maxInitMessages ?? DEFAULT_MAX_INIT_MESSAGES;
+  const isInit = options.awaitingFirstReply && (options.initCountSent ?? 0) < maxInit;
+  if (isInit && !pqxdhHeader) {
+    throw new OrbitCryptoError("INVALID_PAYLOAD", "pqxdhHeader is required while awaitingFirstReply");
   }
 
   const paddedPlaintext = padPlaintext(options.plaintext, { isInit });

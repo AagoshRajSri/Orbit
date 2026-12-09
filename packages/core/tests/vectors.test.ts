@@ -179,6 +179,57 @@ describe("@orbit/core Known-Answer Test Vectors (orbit_v1_vectors.json)", () => 
         }
       )
     ).toBe(true);
+
+    // BIP-39 phrase -> 32-byte master seed
+    expect(core.bytesToHex(core.mnemonicToMasterSeed(vectors.bip39.phrase))).toBe(vectors.bip39.seedHex);
+
+    // pqOt signature (Orbit-OTK-v1, kind = 0x02)
+    const pqOtAuth = core.encodeOneTimePrekeyAuthBytes({
+      protocolVersion: vectors.constants.protocolVersion,
+      suiteId: vectors.constants.suiteId,
+      deviceId: vectors.constants.deviceId,
+      inboxId: bob0.inboxId,
+      ikSigPub: bob0.ikSigPub,
+      ikDhPub: bob0.ikDhPub,
+      kind: 0x02,
+      keyId: vectors.bundle.pqOtId,
+      keyPub: core.hexToBytes(vectors.bundle.pqOtPubHex),
+      expiresAtMs: vectors.bundle.expiresAtMs,
+    });
+    expect(core.ed25519Verify(core.hexToBytes(vectors.bundle.pqOtSigHex), pqOtAuth, bob0.ikSigPub)).toBe(true);
+
+    // Second ratchet message after DH turn (Bob -> Alice)
+    const dhsB = core.x25519FromSeed(core.hexToBytes(vectors.ratchetTurn2.dhsBSeedHex));
+    const dhTurn2 = core.x25519SharedSecret(dhsB.priv, dhsA.pub);
+    const { newRK: rk2, ck: cksB } = core.kdfRK(newRK, dhTurn2);
+    expect(core.bytesToHex(rk2)).toBe(vectors.ratchetTurn2.rk2Hex);
+    expect(core.bytesToHex(cksB)).toBe(vectors.ratchetTurn2.cksBHex);
+    const { newCK: cksBNext, mk: mk2 } = core.kdfCK(cksB);
+    expect(core.bytesToHex(cksBNext)).toBe(vectors.ratchetTurn2.cksBNextHex);
+    expect(core.bytesToHex(mk2)).toBe(vectors.ratchetTurn2.mk2Hex);
+    const aad2 = core.buildRatchetAAD(core.hexToBytes(vectors.pqxdh.adHex), { dhPub: dhsB.pub, pn: 0, n: 0 });
+    expect(core.bytesToHex(aad2)).toBe(vectors.ratchetTurn2.aad2Hex);
+    const ct2 = core.aeadSeal(mk2, core.hexToBytes(vectors.ratchetTurn2.nonce2Hex), core.hexToBytes(vectors.ratchetTurn2.pt2Hex), aad2);
+    expect(core.bytesToHex(ct2)).toBe(vectors.ratchetTurn2.ct2Hex);
+
+    // Skipped-key path (advance chain at N=1)
+    const { newCK: skipNextCk, mk: mkSkip1 } = core.kdfCK(core.hexToBytes(vectors.ratchetSkipped.inputCkHex));
+    expect(core.bytesToHex(skipNextCk)).toBe(vectors.ratchetSkipped.nextCkHex);
+    expect(core.bytesToHex(mkSkip1)).toBe(vectors.ratchetSkipped.mkSkipped1Hex);
+
+    // Full sealed envelope decode + openSealedEnvelopeOrThrow roundtrip
+    const wireEnv = core.decodeSealedEnvelope(core.hexToBytes(vectors.fullSealedEnvelope.wireHex));
+    const fullBundle = core.generatePrekeyBundle(bob0, { nowMs: vectors.bundle.issuedAtMs });
+    const fullSecrets = { ...fullBundle.secrets, epkId: vectors.bundle.epkId, epkPriv: epk.priv, epkPub: epk.pub };
+    const openedFull = core.openSealedEnvelopeOrThrow({
+      recipientIdentity: bob0,
+      bundleSecrets: fullSecrets,
+      envelope: wireEnv,
+      nowMs: vectors.bundle.issuedAtMs,
+    });
+    expect(openedFull.senderDeviceId).toBe(1);
+    const decPkt = core.decodeRatchetPacket(openedFull.ratchetBytes);
+    expect(core.bytesToHex(core.aeadOpen(mk2, decPkt.nonce, decPkt.ciphertext, aad2))).toBe(vectors.ratchetTurn2.pt2Hex);
   });
 });
 

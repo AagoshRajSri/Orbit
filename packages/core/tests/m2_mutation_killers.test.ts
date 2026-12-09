@@ -7,6 +7,7 @@ import {
   AEAD_TAG_BYTES,
   CLOCK_SKEW_TOLERANCE_MS,
   GLARE_RETIRE_TIMEOUT_MS,
+  KEY_RETENTION_GRACE_MS,
   MAX_SEALED_OUTER_FRAME,
   MAX_SKIPPED_GLOBAL,
   MAX_SKIP_PER_CALL,
@@ -234,7 +235,7 @@ describe("M2 Mutation Killers (>= 90% target across identity, pqxdh, bundles, ra
         senderIdentityPub: alice,
         header: init.header,
         replayCache: createSeenInitCache(),
-        nowMs: b0.secrets.expiresAtMs + CLOCK_SKEW_TOLERANCE_MS,
+        nowMs: b0.secrets.expiresAtMs + CLOCK_SKEW_TOLERANCE_MS + KEY_RETENTION_GRACE_MS,
       }).sessionKey.length
     ).toBe(32);
     expect(() =>
@@ -244,7 +245,7 @@ describe("M2 Mutation Killers (>= 90% target across identity, pqxdh, bundles, ra
         senderIdentityPub: alice,
         header: init.header,
         replayCache: createSeenInitCache(),
-        nowMs: b0.secrets.expiresAtMs + CLOCK_SKEW_TOLERANCE_MS + 1,
+        nowMs: b0.secrets.expiresAtMs + CLOCK_SKEW_TOLERANCE_MS + KEY_RETENTION_GRACE_MS + 1,
       })
     ).toThrow(/INVALID_PREKEY_ID/);
 
@@ -368,19 +369,23 @@ describe("M2 Mutation Killers (>= 90% target across identity, pqxdh, bundles, ra
     const badMagic = stateBytes.slice();
     badMagic[0] = 0x00;
     expect(() => decodeRatchetState(badMagic)).toThrow(/INVALID_STATE/);
-    // Protocol version at offset 4
+    // State format version at offset 4, protocol version at offset 5
     const badVer = stateBytes.slice();
-    badVer[4] = 0x02;
+    badVer[4] = 0x03;
     expect(() => decodeRatchetState(badVer)).toThrow(/UNSUPPORTED_VERSION/);
-    // Suite at offset 5..6
+    const badProto = stateBytes.slice();
+    badProto[5] = 0x02;
+    expect(() => decodeRatchetState(badProto)).toThrow(/UNSUPPORTED_VERSION/);
+    // Suite at offset 6..7
     const badSuite = stateBytes.slice();
-    badSuite[5] = 0xff;
+    badSuite[6] = 0xff;
     expect(() => decodeRatchetState(badSuite)).toThrow(/UNSUPPORTED_SUITE/);
 
     // Build custom state with invalid hasDHr/hasCKs/hasCKr/needsResync/skipCount
     const buildStatePrefix = (hasDHr: number, hasCKs: number, hasCKr: number, needsResync: number, skipCount: number) => {
       const w = new BinaryWriter()
         .writeFixed(new TextEncoder().encode("ORBS"))
+        .writeU8(0x02)
         .writeU8(PROTOCOL_VERSION)
         .writeU16(SUITE_ID)
         .writeVarU16(b1.ad)
@@ -468,7 +473,7 @@ describe("M2 Mutation Killers (>= 90% target across identity, pqxdh, bundles, ra
         recipientIdentity: bob,
         bundleSecrets: bobGen.secrets,
         envelope: env,
-        nowMs: bobGen.secrets.expiresAtMs + CLOCK_SKEW_TOLERANCE_MS,
+        nowMs: bobGen.secrets.expiresAtMs + CLOCK_SKEW_TOLERANCE_MS + KEY_RETENTION_GRACE_MS,
       }).senderDeviceId
     ).toBe(1);
     expect(() =>
@@ -476,7 +481,7 @@ describe("M2 Mutation Killers (>= 90% target across identity, pqxdh, bundles, ra
         recipientIdentity: bob,
         bundleSecrets: bobGen.secrets,
         envelope: env,
-        nowMs: bobGen.secrets.expiresAtMs + CLOCK_SKEW_TOLERANCE_MS + 1,
+        nowMs: bobGen.secrets.expiresAtMs + CLOCK_SKEW_TOLERANCE_MS + KEY_RETENTION_GRACE_MS + 1,
       })
     ).toThrow(/ROTATION_WINDOW_EXPIRED/);
 
