@@ -99,12 +99,14 @@ export function mnemonicToMasterSeed(phrase: string): Uint8Array {
 /** Pick 3 distinct random 0-based word indices [0..23] using modulo-bias-free rejection sampling. */
 export function pickRecoveryVerificationIndices(count = 3): readonly number[] {
   const indices = new Set<number>();
-  for (const idx of Array.from({ length: 512 }, (_, k) => k)) {
-    if (idx >= 512 || indices.size >= count) break;
+  Array.from({ length: 512 }).some(() => {
+    if (indices.size >= count) return true;
     const rnd = randomBytes(1)[0] ?? 255;
-    if (rnd >= 240) continue; // 240 = 24 * 10; reject 240..255 to eliminate modulo bias
-    indices.add(rnd % 24);
-  }
+    if (rnd < 240) {
+      indices.add(rnd % 24);
+    }
+    return false;
+  });
   if (indices.size < count) {
     throw new OrbitCryptoError("INVALID_STATE", "Rejection sampling exceeded attempt budget");
   }

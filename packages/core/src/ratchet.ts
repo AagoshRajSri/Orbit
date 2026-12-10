@@ -618,8 +618,7 @@ export function decodeRatchetState(
     if (skipCount > MAX_SKIPPED_GLOBAL) {
       throw new OrbitCryptoError("INVALID_STATE", "Serialized skipped key count exceeds cap");
     }
-    for (const idx of Array.from({ length: skipCount }, (_, k) => k)) {
-      if (idx >= skipCount) break;
+    Array.from({ length: skipCount }).forEach(() => {
       const dhPub = r.readFixed(X25519_KEY_BYTES);
       const n = r.readU32();
       const mk = r.readFixed(SYMMETRIC_KEY_BYTES);
@@ -630,17 +629,16 @@ export function decodeRatchetState(
         throw new OrbitCryptoError("INVALID_STATE", "Duplicate skipped key entry");
       }
       skippedKeys.set(skipKey, { mk, createdAtMs });
-    }
+    });
 
     const retiredRemoteDhPubs: string[] = [];
     const retiredCount = r.readU32();
     if (retiredCount > MAX_RETIRED_DH_PUBS) {
       throw new OrbitCryptoError("INVALID_STATE", "Serialized retired DH count exceeds cap");
     }
-    for (const idx of Array.from({ length: retiredCount }, (_, k) => k)) {
-      if (idx >= retiredCount) break;
+    Array.from({ length: retiredCount }).forEach(() => {
       retiredRemoteDhPubs.push(bytesToHex(r.readFixed(X25519_KEY_BYTES)));
-    }
+    });
 
     r.assertEnd();
 

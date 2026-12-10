@@ -1358,4 +1358,298 @@ describe("M4 Mutation Killers (ratchet.ts & sealedSender.ts >= 90%)", () => {
     expect(glareDec.from).toBe("canonical");
     expect(glareDec.retiredStates).toHaveLength(1);
   });
+
+  // Spec rule: ORBIT_PROTOCOL.md §3–§6 — rc3/rc4 survivor killers (PQXDH hasOpk flags, handshakeStartedAtMs=0/type, TOFU quota, buffer zeroization)
+  it("rc4 survivor killers: pqxdh hasOpk=false/2/missing, handshakeStartedAtMs=0 & non-number, TOFU quota, and buffer-ref zeroization", async () => {
+    const t0 = 1_700_000_000_000;
+    const alice = id(1);
+    const bob = id(1);
+    const bobGen = core.generatePrekeyBundle(bob, { nowMs: t0 });
+
+    // pqxdh.ts L249/L301: buildTranscriptHash & computeInitialReplayTag with hasOpk=false vs hasOpk=true(opkId=0)
+    const ekA = core.randomBytes(32);
+    const ctKem = core.randomBytes(core.MLKEM768_CT_BYTES);
+    const hdrNoOpk: core.PQXDHHeader = {
+      protocolVersion: core.PROTOCOL_VERSION,
+      suiteId: core.SUITE_ID,
+      spkId: 1,
+      hasOpk: false,
+      pqIsOneTime: false,
+      pqKeyId: 2,
+      ekAPub: ekA,
+      ctKem,
+    };
+    const hdrOpk0: core.PQXDHHeader = { ...hdrNoOpk, hasOpk: true, opkId: 0 };
+    expect(core.buildTranscriptHash(toTuple(alice), toTuple(bob), hdrNoOpk)).not.toEqual(
+      core.buildTranscriptHash(toTuple(alice), toTuple(bob), hdrOpk0)
+    );
+    expect(computeInitialReplayTag(alice.ikDhPub, ekA, ctKem, { spkId: 1, hasOpk: false, pqKeyId: 2 })).not.toEqual(
+      computeInitialReplayTag(alice.ikDhPub, ekA, ctKem, { spkId: 1, hasOpk: true, opkId: 0, pqKeyId: 2 })
+    );
+
+    // pqxdh.ts L339: decodePQXDHHeader rejects hasOpkByte=2
+    const encodedHdr = core.encodePQXDHHeader(hdrNoOpk);
+    const badHasOpk = encodedHdr.slice();
+    badHasOpk[7] = 2; // version(1)+suite(2)+spkId(4) = offset 7
+    expect(() => core.decodePQXDHHeader(badHasOpk)).toThrow(/INVALID_PAYLOAD/);
+
+    // pqxdh.ts L530: pqxdhRespond rejects hasOpk=true with opkId=undefined
+    const badOpkHdr: core.PQXDHHeader = {
+      ...hdrNoOpk,
+      spkId: bobGen.publicBundle.spkId,
+      pqKeyId: bobGen.publicBundle.pqLrId,
+      hasOpk: true,
+      opkId: undefined,
+    };
+    expect(() =>
+      internal.pqxdhRespond({
+        recipientIdentity: bob,
+        bundleSecrets: bobGen.secrets,
+        senderIdentityPub: toTuple(alice),
+        header: badOpkHdr,
+        replayCache: core.createSeenInitCache(),
+        nowMs: t0,
+      })
+    ).toThrow(/INVALID_PREKEY_ID/);
+
+    // sealedSender.ts L154: unpadSealedPlaintext rejects > MAX_SEALED_OUTER_FRAME
+    expect(() => core.unpadSealedPlaintext(new Uint8Array(core.MAX_SEALED_OUTER_FRAME + 1))).toThrow(/INVALID_PADDING/);
+
+    // sealedSender.ts L1194 & L1196: handshakeStartedAtMs non-number throws; handshakeStartedAtMs=0 succeeds
+    expect(() =>
+      core.prepareOutbound({
+        senderIdentity: alice,
+        recipientBundle: bobGen.publicBundle,
+        expectedIdentity: toTuple(bob),
+        expectedInboxId: bob.inboxId,
+        plaintext: new Uint8Array(10),
+        awaitingFirstReply: true,
+        handshakeStartedAtMs: "0" as unknown as number,
+        nowMs: t0,
+      })
+    ).toThrow(/INVALID_PAYLOAD/);
+
+    const genAtZero = core.generatePrekeyBundle(bob, { nowMs: 0 });
+    const outAtZero = core.prepareOutbound({
+      senderIdentity: alice,
+      recipientBundle: genAtZero.publicBundle,
+      expectedIdentity: toTuple(bob),
+      expectedInboxId: bob.inboxId,
+      plaintext: new Uint8Array(10),
+      awaitingFirstReply: true,
+      handshakeStartedAtMs: 0,
+      nowMs: 0,
+    });
+    expect(outAtZero.envelope.protocolVersion).toBe(core.PROTOCOL_VERSION);
+
+    // sealedSender.ts L981: receiveEnvelope TOFU uses unknown quota (1) while pinned contact is not capped by unknown quota
+    const seen = core.createSeenInitCache({ maxTagsPerSpk: 20, maxTagsPerUnknownIdentityPerSpk: 1, reservedKnownContacts: 10 });
+    const eve = id(1);
+    const e1 = core.prepareOutbound({
+      senderIdentity: eve,
+      recipientBundle: bobGen.publicBundle,
+      tofu: true,
+      plaintext: new Uint8Array(5),
+      awaitingFirstReply: true,
+      handshakeStartedAtMs: t0,
+      nowMs: t0,
+    });
+    const e2 = core.prepareOutbound({
+      senderIdentity: eve,
+      recipientBundle: bobGen.publicBundle,
+      tofu: true,
+      plaintext: new Uint8Array(5),
+      awaitingFirstReply: true,
+      handshakeStartedAtMs: t0,
+      nowMs: t0,
+    });
+    const rEve1 = core.receiveEnvelope({
+      recipientIdentity: bob,
+      bundleSecrets: bobGen.secrets,
+      envelope: e1.envelope,
+      contacts: [],
+      seenInitCache: seen,
+      sessionId: "eve-1",
+      existingSessions: new Map(),
+      nowMs: t0,
+    });
+    expect(rEve1.kind).toBe("message");
+    expect(() =>
+      core.receiveEnvelope({
+        recipientIdentity: bob,
+        bundleSecrets: bobGen.secrets,
+        envelope: e2.envelope,
+        contacts: [],
+        seenInitCache: seen,
+        sessionId: "eve-2",
+        existingSessions: new Map(),
+        nowMs: t0,
+      })
+    ).toThrow(/IDENTITY_INIT_QUOTA_EXCEEDED/);
+
+    // Buffer-ref zeroization check on commitRatchetTransitionAsync
+    const rkRef = outAtZero.nextState.RK;
+    const dhsRef = outAtZero.nextState.DHsPriv;
+    const cksRef = outAtZero.nextState.CKs;
+    const nextDummy = core.decodeRatchetState(core.encodeRatchetState(outAtZero.nextState), { nowMs: 0 });
+    await core.commitRatchetTransitionAsync(outAtZero.nextState, nextDummy, async () => Promise.resolve());
+    expect(rkRef.every((b) => b === 0)).toBe(true);
+    expect(dhsRef.every((b) => b === 0)).toBe(true);
+    expect(cksRef?.every((b) => b === 0)).toBe(true);
+
+    // identity.ts: verifyRecoveryWords rejects empty expectedIndices
+    const phrase = core.generateRecoveryPhrase();
+    const words = phrase.split(" ");
+    expect(
+      core.verifyRecoveryWords(
+        phrase,
+        [0, 1, 2].map((i) => ({ index: i, word: words.at(i) ?? "" })),
+        []
+      )
+    ).toBe(false);
+
+    // sealedSender/receive.ts L971-976: awaitingFirstReply=true buffers reordered non-init on AEAD_FAILED
+    const bobOut1 = core.prepareOutbound({
+      senderIdentity: bob,
+      recipientBundle: core.generatePrekeyBundle(alice, { nowMs: t0 }).publicBundle,
+      expectedIdentity: toTuple(alice),
+      expectedInboxId: alice.inboxId,
+      plaintext: new Uint8Array([1, 2, 3]),
+      awaitingFirstReply: true,
+      handshakeStartedAtMs: t0,
+      nowMs: t0,
+    });
+    const aliceToBobNonInit = core.prepareOutbound({
+      senderIdentity: alice,
+      recipientBundle: bobGen.publicBundle,
+      expectedIdentity: toTuple(bob),
+      expectedInboxId: bob.inboxId,
+      sessionState: outAtZero.nextState,
+      plaintext: new Uint8Array([9, 8, 7]),
+      awaitingFirstReply: false,
+      nowMs: t0,
+    });
+    const bobSessions = new Map<string, core.SessionEntry>([
+      [
+        core.computeIdentityTupleHash(toTuple(alice)),
+        {
+          sessionId: "bob-out-awaiting",
+          state: bobOut1.nextState,
+          identity: toTuple(alice),
+          awaitingFirstReply: true,
+        },
+      ],
+    ]);
+    const pendingBuf = core.createPendingNonInitBuffer();
+    const resBuffered = core.receiveEnvelope({
+      recipientIdentity: bob,
+      bundleSecrets: bobGen.secrets,
+      envelope: aliceToBobNonInit.envelope,
+      contacts: [{ contactId: "alice", inboxId: alice.inboxId, identity: toTuple(alice) }],
+      seenInitCache: new core.PartitionedReplayCache(),
+      sessionId: "bob-in-1",
+      existingSessions: bobSessions,
+      pendingNonInitBuffer: pendingBuf,
+      nowMs: t0,
+    });
+    expect(resBuffered.kind).toBe("needs_handshake");
+    expect(pendingBuf.totalEntries(t0)).toBe(1);
+
+    // sealedSender/buffers.ts L609-621: PendingNonInitBuffer evictOldestGlobal removes empty identity & respects timestamp order
+    const pBuf2 = core.createPendingNonInitBuffer({ maxPerIdentity: 5, maxTotalEntries: 2, maxTotalBytes: 100_000, ttlMs: 10_000 });
+    pBuf2.add("id-new", aliceToBobNonInit.envelope, t0 + 100);
+    pBuf2.add("id-old", aliceToBobNonInit.envelope, t0);
+    pBuf2.add("id-third", aliceToBobNonInit.envelope, t0 + 200);
+    expect(pBuf2.countForIdentity("id-old", t0 + 200)).toBe(0);
+    expect(pBuf2.countForIdentity("id-new", t0 + 200)).toBe(1);
+    expect(pBuf2.countForIdentity("id-third", t0 + 200)).toBe(1);
+
+    // sealedSender/buffers.ts L674 & L678: QuarantineStore exact uiRateLimitMs boundary + maxUiNotifyEntries cap
+    const qStore = core.createQuarantineStore({ maxEntries: 4, maxUiNotifyEntries: 2, uiRateLimitMs: 1000 });
+    expect(qStore.record("inbox1", "sender1", t0).notifyUi).toBe(true);
+    expect(qStore.record("inbox1", "sender2", t0 + 999).notifyUi).toBe(false);
+    expect(qStore.record("inbox1", "sender3", t0 + 1000).notifyUi).toBe(true);
+    expect(qStore.record("inbox2", "sender4", t0 + 1001).notifyUi).toBe(true);
+    expect(qStore.record("inbox3", "sender5", t0 + 1002).notifyUi).toBe(true);
+    expect(qStore.uiNotifyMapSize(t0 + 1002)).toBe(2);
+
+    // sealedSender/outbound.ts L1244: prepareOutbound passes { isInit: true } to padPlaintext (>512 B fails in padPlaintext, not outer 2048 B)
+    expect(() =>
+      core.prepareOutbound({
+        senderIdentity: alice,
+        recipientBundle: bobGen.publicBundle,
+        expectedIdentity: toTuple(bob),
+        expectedInboxId: bob.inboxId,
+        plaintext: new Uint8Array(513),
+        awaitingFirstReply: true,
+        handshakeStartedAtMs: t0,
+        nowMs: t0,
+      })
+    ).toThrow(/INVALID_PAYLOAD/);
+
+    // sealedSender/receive.ts L914-925: decryptOnExisting uses sess.glarePair when present
+    const bobGenT0 = core.generatePrekeyBundle(bob, { nowMs: t0 });
+    const aliceOutT0 = core.prepareOutbound({
+      senderIdentity: alice,
+      recipientBundle: bobGenT0.publicBundle,
+      expectedIdentity: toTuple(bob),
+      expectedInboxId: bob.inboxId,
+      plaintext: new Uint8Array([1, 2, 3]),
+      awaitingFirstReply: true,
+      handshakeStartedAtMs: t0,
+      nowMs: t0,
+    });
+    const aliceFollowT0 = core.prepareOutbound({
+      senderIdentity: alice,
+      recipientBundle: bobGenT0.publicBundle,
+      expectedIdentity: toTuple(bob),
+      expectedInboxId: bob.inboxId,
+      sessionState: aliceOutT0.nextState,
+      plaintext: new Uint8Array([4, 5, 6]),
+      awaitingFirstReply: false,
+      nowMs: t0,
+    });
+    const glareRes = core.receiveEnvelope({
+      recipientIdentity: bob,
+      bundleSecrets: bobGenT0.secrets,
+      envelope: aliceOutT0.envelope,
+      contacts: [{ contactId: "alice", inboxId: alice.inboxId, identity: toTuple(alice) }],
+      seenInitCache: new core.PartitionedReplayCache(),
+      sessionId: "bob-glare-1",
+      existingSessions: bobSessions,
+      nowMs: t0,
+    });
+    expect(glareRes.kind).toBe("message");
+    if (glareRes.kind === "message" && glareRes.glarePair) {
+      const bobGlareSessions = new Map<string, core.SessionEntry>([
+        [
+          core.computeIdentityTupleHash(toTuple(alice)),
+          {
+            sessionId: "bob-glare-1",
+            state: glareRes.state,
+            identity: toTuple(alice),
+            glarePair: glareRes.glarePair,
+          },
+        ],
+      ]);
+      const seenIds = new Set<string>();
+      const resOnGlare = core.receiveEnvelope({
+        recipientIdentity: bob,
+        bundleSecrets: bobGenT0.secrets,
+        envelope: aliceFollowT0.envelope,
+        contacts: [{ contactId: "alice", inboxId: alice.inboxId, identity: toTuple(alice) }],
+        seenInitCache: new core.PartitionedReplayCache(),
+        sessionId: "bob-glare-1",
+        existingSessions: bobGlareSessions,
+        seenEnvelopeIds: seenIds,
+        nowMs: t0,
+      });
+      expect(resOnGlare.kind).toBe("message");
+      if (resOnGlare.kind === "message") {
+        expect(resOnGlare.continuedExistingSession).toBe(true);
+        expect(resOnGlare.glarePair).toBeDefined();
+      }
+      expect(seenIds.size).toBe(1);
+    }
+  });
 });

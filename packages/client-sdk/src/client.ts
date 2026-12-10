@@ -389,7 +389,7 @@ export class OrbitClient {
       let idx = 0;
 
       const sendNext = () => {
-        const item = due[idx];
+        const item = due.at(idx);
         if (!item || !challengeNonce) {
           ws.close();
           resolve();
@@ -426,12 +426,12 @@ export class OrbitClient {
           difficulty = frame.defaultPowDifficulty;
           sendNext();
         } else if (frame.opcode === RELAY_OPCODE.RELAY_ACCEPT_ACK) {
-          const item = due[idx];
+          const item = due.at(idx);
           if (item) this.outbox.markAcked(item.envelopeIdHex);
           idx += 1;
           sendNext();
         } else if (frame.opcode === RELAY_OPCODE.ERROR) {
-          const item = due[idx];
+          const item = due.at(idx);
           if (item) this.outbox.markRetry(item.envelopeIdHex, this.nowFn());
           idx += 1;
           sendNext();

@@ -1,10 +1,16 @@
 import {
   aeadOpen,
   aeadSeal,
+  argon2idDerive,
+  concatBytes,
+  constantTimeEqual,
   MAX_OUTBOX_RETRY_WINDOW_MS,
+  OrbitCryptoError,
   QUEUE_TTL_MS,
   randomBytes,
+  UTF8_ENCODER,
   XCHACHA_NONCE_BYTES,
+  zeroize,
   type ContactRecord,
   type LongTermIdentity,
   type PublicPrekeyBundle,
@@ -56,28 +62,132 @@ export interface Tier1SecretStore {
   saveSession(session: ClientSessionRecord): Promise<void>;
 }
 
+export const VAULT_MAGIC = UTF8_ENCODER.encode("ORBV");
+export const VAULT_FORMAT_VERSION = 0x01;
+export const VAULT_KDF_RAW = 0x00;
+export const VAULT_KDF_ARGON2ID = 0x01;
+export const VAULT_SALT_BYTES = 16;
+export const VAULT_HEADER_BYTES = 34; // magic(4) + ver(1) + kdf(1) + m(4) + t(4) + p(4) + salt(16)
+
+export interface VaultKdfParams {
+  readonly m: number;
+  readonly t: number;
+  readonly p: number;
+}
+
+export const DEFAULT_VAULT_KDF_PARAMS: VaultKdfParams = {
+  m: 65536,
+  t: 3,
+  p: 1,
+};
+
 export interface OptionalVault {
-  sealRecord(key32: Uint8Array, plaintext: Uint8Array, aad: Uint8Array): Uint8Array;
+  sealRecord(key32: Uint8Array, plaintext: Uint8Array, aad: Uint8Array, nonce24?: Uint8Array): Uint8Array;
   openRecord(key32: Uint8Array, sealed: Uint8Array, aad: Uint8Array): Uint8Array;
+  sealWithPassword(
+    password: string | Uint8Array,
+    plaintext: Uint8Array,
+    aad: Uint8Array,
+    options?: { readonly kdfParams?: VaultKdfParams; readonly salt16?: Uint8Array; readonly nonce24?: Uint8Array }
+  ): Uint8Array;
+  openWithPassword(password: string | Uint8Array, sealed: Uint8Array, aad: Uint8Array): Uint8Array;
+}
+
+function buildVaultHeader(kdfId: number, kdf: VaultKdfParams, salt16: Uint8Array): Uint8Array {
+  const hdr = new Uint8Array(VAULT_HEADER_BYTES);
+  hdr.set(VAULT_MAGIC, 0);
+  hdr[4] = VAULT_FORMAT_VERSION;
+  hdr[5] = kdfId;
+  const view = new DataView(hdr.buffer);
+  view.setUint32(6, kdf.m >>> 0, false);
+  view.setUint32(10, kdf.t >>> 0, false);
+  view.setUint32(14, kdf.p >>> 0, false);
+  hdr.set(salt16, 18);
+  return hdr;
+}
+
+function parseVaultHeader(sealed: Uint8Array): {
+  readonly header: Uint8Array;
+  readonly kdfId: number;
+  readonly kdfParams: VaultKdfParams;
+  readonly salt16: Uint8Array;
+  readonly nonce24: Uint8Array;
+  readonly ciphertext: Uint8Array;
+} {
+  if (sealed.length < VAULT_HEADER_BYTES + XCHACHA_NONCE_BYTES + 16) {
+    throw new OrbitCryptoError("INVALID_LENGTH", "Truncated vault blob");
+  }
+  const magic = sealed.subarray(0, 4);
+  if (!constantTimeEqual(magic, VAULT_MAGIC)) {
+    throw new OrbitCryptoError("INVALID_PAYLOAD", "Invalid vault magic");
+  }
+  const version = sealed[4];
+  if (version !== VAULT_FORMAT_VERSION) {
+    throw new OrbitCryptoError("UNSUPPORTED_VERSION", `Unsupported vault format version ${String(version)}`);
+  }
+  const kdfId = sealed[5] ?? -1;
+  if (kdfId !== VAULT_KDF_RAW && kdfId !== VAULT_KDF_ARGON2ID) {
+    throw new OrbitCryptoError("INVALID_PAYLOAD", `Unsupported vault KDF id ${String(kdfId)}`);
+  }
+  const view = new DataView(sealed.buffer, sealed.byteOffset, sealed.byteLength);
+  const kdfParams: VaultKdfParams = {
+    m: view.getUint32(6, false),
+    t: view.getUint32(10, false),
+    p: view.getUint32(14, false),
+  };
+  const header = sealed.subarray(0, VAULT_HEADER_BYTES);
+  const salt16 = sealed.subarray(18, VAULT_HEADER_BYTES);
+  const nonce24 = sealed.subarray(VAULT_HEADER_BYTES, VAULT_HEADER_BYTES + XCHACHA_NONCE_BYTES);
+  const ciphertext = sealed.subarray(VAULT_HEADER_BYTES + XCHACHA_NONCE_BYTES);
+  return { header, kdfId, kdfParams, salt16, nonce24, ciphertext };
 }
 
 export class XChaChaVault implements OptionalVault {
-  public sealRecord(key32: Uint8Array, plaintext: Uint8Array, aad: Uint8Array): Uint8Array {
-    const nonce = randomBytes(XCHACHA_NONCE_BYTES);
-    const ct = aeadSeal(key32, nonce, plaintext, aad);
-    const out = new Uint8Array(nonce.length + ct.length);
-    out.set(nonce, 0);
-    out.set(ct, nonce.length);
-    return out;
+  public sealRecord(key32: Uint8Array, plaintext: Uint8Array, aad: Uint8Array, nonce24?: Uint8Array): Uint8Array {
+    const nonce = nonce24 ?? randomBytes(XCHACHA_NONCE_BYTES);
+    const header = buildVaultHeader(VAULT_KDF_RAW, { m: 0, t: 0, p: 0 }, new Uint8Array(VAULT_SALT_BYTES));
+    const ct = aeadSeal(key32, nonce, plaintext, concatBytes(header, aad));
+    return concatBytes(header, nonce, ct);
   }
 
   public openRecord(key32: Uint8Array, sealed: Uint8Array, aad: Uint8Array): Uint8Array {
-    if (sealed.length <= XCHACHA_NONCE_BYTES) {
-      throw new Error("Truncated vault record");
+    const parsed = parseVaultHeader(sealed);
+    if (parsed.kdfId !== VAULT_KDF_RAW) {
+      throw new OrbitCryptoError("INVALID_PAYLOAD", "Expected raw-key vault record");
     }
-    const nonce = sealed.subarray(0, XCHACHA_NONCE_BYTES);
-    const ct = sealed.subarray(XCHACHA_NONCE_BYTES);
-    return aeadOpen(key32, nonce, ct, aad);
+    return aeadOpen(key32, parsed.nonce24, parsed.ciphertext, concatBytes(parsed.header, aad));
+  }
+
+  public sealWithPassword(
+    password: string | Uint8Array,
+    plaintext: Uint8Array,
+    aad: Uint8Array,
+    options: { readonly kdfParams?: VaultKdfParams; readonly salt16?: Uint8Array; readonly nonce24?: Uint8Array } = {}
+  ): Uint8Array {
+    const kdfParams = options.kdfParams ?? DEFAULT_VAULT_KDF_PARAMS;
+    const salt = options.salt16 ?? randomBytes(VAULT_SALT_BYTES);
+    const nonce = options.nonce24 ?? randomBytes(XCHACHA_NONCE_BYTES);
+    const header = buildVaultHeader(VAULT_KDF_ARGON2ID, kdfParams, salt);
+    const key = argon2idDerive(password, salt, { ...kdfParams, dkLen: 32 });
+    try {
+      const ct = aeadSeal(key, nonce, plaintext, concatBytes(header, aad));
+      return concatBytes(header, nonce, ct);
+    } finally {
+      zeroize(key);
+    }
+  }
+
+  public openWithPassword(password: string | Uint8Array, sealed: Uint8Array, aad: Uint8Array): Uint8Array {
+    const parsed = parseVaultHeader(sealed);
+    if (parsed.kdfId !== VAULT_KDF_ARGON2ID) {
+      throw new OrbitCryptoError("INVALID_PAYLOAD", "Expected password-derived vault record");
+    }
+    const key = argon2idDerive(password, parsed.salt16, { ...parsed.kdfParams, dkLen: 32 });
+    try {
+      return aeadOpen(key, parsed.nonce24, parsed.ciphertext, concatBytes(parsed.header, aad));
+    } finally {
+      zeroize(key);
+    }
   }
 }
 

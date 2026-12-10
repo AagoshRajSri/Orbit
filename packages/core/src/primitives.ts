@@ -2,6 +2,7 @@ import { ed25519, x25519 } from "@noble/curves/ed25519.js";
 import { sha256, sha512 } from "@noble/hashes/sha2.js";
 import { hkdf } from "@noble/hashes/hkdf.js";
 import { hmac } from "@noble/hashes/hmac.js";
+import { argon2id } from "@noble/hashes/argon2.js";
 import { xchacha20poly1305 } from "@noble/ciphers/chacha.js";
 import { ml_kem768 } from "@noble/post-quantum/ml-kem.js";
 import {
@@ -187,5 +188,13 @@ export function aeadOpen(
   } catch {
     throw new OrbitCryptoError("AEAD_FAILED", "XChaCha20-Poly1305 authentication failed");
   }
+}
+
+export function argon2idDerive(
+  password: string | Uint8Array,
+  salt: Uint8Array,
+  options: { readonly m: number; readonly t: number; readonly p: number; readonly dkLen?: number }
+): Uint8Array {
+  return argon2id(password, salt, { m: options.m, t: options.t, p: options.p, dkLen: options.dkLen ?? 32 });
 }
 

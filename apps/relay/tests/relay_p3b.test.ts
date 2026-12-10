@@ -427,4 +427,149 @@ describe("P3b Relay Milestone 1 (WS + In-Memory Queue + Auth/PoW/Partitioning)",
     o2.ws.close();
     sendConn.ws.close();
   });
+
+  it("rejects auth timestamp skew > 60s (#20), enforces 64 in-flight FIFO + 1h ts bucket (#21), idle timeout & maxConnections (#22)", async () => {
+    let now = 1_700_000_123_456;
+    const verifier = new InMemoryTokenVerifier(1000);
+    const queue = new InMemoryRelayQueue();
+    const server = new OrbitRelayServer({
+      relayOrigin: "https://relay.example.com:443",
+      queue,
+      tokenVerifier: verifier,
+      directTls: false,
+      defaultPowDifficulty: 8,
+      maxConnections: 3,
+      idleTimeoutMs: 500,
+      pingIntervalMs: 0,
+      nowFn: () => now,
+    });
+    servers.push(server);
+    const { port } = await server.listen(0, "127.0.0.1");
+
+    const ownerKeys = makeEd25519Raw();
+    const inboxId = new Uint8Array(16).fill(0x22);
+    const inboxHex = Buffer.from(inboxId).toString("hex");
+    const delivToken = new Uint8Array(32).fill(0x33);
+    verifier.registerToken(delivToken, inboxHex, RELAY_AUTH_MODE.DELIVERY_TOKEN);
+
+    // #20: skew > 60s rejected with UNAUTHORIZED
+    const oBad = await connectWs(`ws://127.0.0.1:${String(port)}/v1/ws/owner`);
+    const chBad = await oBad.nextFrame();
+    if (chBad.opcode !== RELAY_OPCODE.AUTH_CHALLENGE) throw new Error("expected AUTH_CHALLENGE");
+    const staleTs = now - 61_000;
+    const trBad = buildOwnerAuthTranscript({
+      dialedOrigin: "https://relay.example.com:443",
+      nonce: chBad.nonce,
+      inboxId,
+      deviceId: 1,
+      clientTsMs: staleTs,
+      hasTlsExporter: false,
+      tlsExporter: new Uint8Array(32),
+    });
+    oBad.ws.send(
+      encodeRelayFrame({
+        opcode: RELAY_OPCODE.AUTH_RESPONSE,
+        requestId: 1,
+        inboxId,
+        deviceId: 1,
+        clientTsMs: staleTs,
+        hasTlsExporter: false,
+        tlsExporter: new Uint8Array(32),
+        authPub: ownerKeys.rawPub,
+        authSig: new Uint8Array(sign(null, Buffer.from(trBad), ownerKeys.privateKey)),
+      })
+    );
+    const errBad = await oBad.nextFrame();
+    expect(errBad.opcode).toBe(RELAY_OPCODE.ERROR);
+    if (errBad.opcode === RELAY_OPCODE.ERROR) {
+      expect(errBad.errorCode).toBe(RELAY_ERROR_CODE.UNAUTHORIZED);
+    }
+    oBad.ws.close();
+    await oBad.closed;
+
+    // #21: enqueue 70 messages -> OWNER receives at most 64 in-flight, FIFO order, 1h ts bucket
+    const expectedBucket = Math.floor(now / 3_600_000) * 3_600_000;
+    const sendConn = await connectWs(`ws://127.0.0.1:${String(port)}/v1/ws/send`);
+    expect((await sendConn.nextFrame()).opcode).toBe(RELAY_OPCODE.SEND_CHALLENGE);
+    for (let i = 0; i < 70; i += 1) {
+      const envId = new Uint8Array(16).fill(0);
+      envId[0] = i + 1;
+      const payload = new Uint8Array(32).fill(i + 1);
+      sendConn.ws.send(
+        encodeRelayFrame({
+          opcode: RELAY_OPCODE.SEND,
+          requestId: i + 1,
+          envelopeId: envId,
+          destInboxId: inboxId,
+          cryptoVersion: 1,
+          authMode: RELAY_AUTH_MODE.DELIVERY_TOKEN,
+          token: delivToken,
+          sealedPayload: payload,
+        })
+      );
+      expect((await sendConn.nextFrame()).opcode).toBe(RELAY_OPCODE.RELAY_ACCEPT_ACK);
+    }
+
+    const o1 = await connectWs(`ws://127.0.0.1:${String(port)}/v1/ws/owner`);
+    const chO1 = await o1.nextFrame();
+    if (chO1.opcode !== RELAY_OPCODE.AUTH_CHALLENGE) throw new Error("expected AUTH_CHALLENGE");
+    const trO1 = buildOwnerAuthTranscript({
+      dialedOrigin: "https://relay.example.com:443",
+      nonce: chO1.nonce,
+      inboxId,
+      deviceId: 1,
+      clientTsMs: now,
+      hasTlsExporter: false,
+      tlsExporter: new Uint8Array(32),
+    });
+    o1.ws.send(
+      encodeRelayFrame({
+        opcode: RELAY_OPCODE.AUTH_RESPONSE,
+        requestId: 1,
+        inboxId,
+        deviceId: 1,
+        clientTsMs: now,
+        hasTlsExporter: false,
+        tlsExporter: new Uint8Array(32),
+        authPub: ownerKeys.rawPub,
+        authSig: new Uint8Array(sign(null, Buffer.from(trO1), ownerKeys.privateKey)),
+      })
+    );
+    expect((await o1.nextFrame()).opcode).toBe(RELAY_OPCODE.AUTH_OK);
+    const delivered: Uint8Array[] = [];
+    for (let i = 0; i < 64; i += 1) {
+      const d = await o1.nextFrame();
+      expect(d.opcode).toBe(RELAY_OPCODE.DELIVER);
+      if (d.opcode === RELAY_OPCODE.DELIVER) {
+        expect(d.relayTsBucket).toBe(expectedBucket);
+        expect(d.sealedPayload[0]).toBe(i + 1);
+        delivered.push(d.deliveryId);
+      }
+    }
+    // Acknowledge 6 -> remaining 6 (65..70) flush in FIFO order
+    for (let i = 0; i < 6; i += 1) {
+      const dId = delivered.at(i);
+      if (!dId) throw new Error("missing deliveryId");
+      o1.ws.send(encodeRelayFrame({ opcode: RELAY_OPCODE.DELIVER_ACK, requestId: 200 + i, deliveryId: dId }));
+      const nextDeliv = await o1.nextFrame();
+      expect(nextDeliv.opcode).toBe(RELAY_OPCODE.DELIVER);
+      if (nextDeliv.opcode === RELAY_OPCODE.DELIVER) {
+        expect(nextDeliv.sealedPayload[0]).toBe(65 + i);
+      }
+    }
+
+    // #22: maxConnections = 3 (sendConn + o1 = 2; 3rd connects, 4th closed with 1013)
+    const c3 = await connectWs(`ws://127.0.0.1:${String(port)}/v1/ws/send`);
+    expect((await c3.nextFrame()).opcode).toBe(RELAY_OPCODE.SEND_CHALLENGE);
+    const c4 = await connectWs(`ws://127.0.0.1:${String(port)}/v1/ws/send`);
+    expect(await c4.closed).toBe(1013);
+
+    // #22: idle timeout sweeps inactive sockets
+    now += 600;
+    const swept = server.sweepIdleAndPing();
+    expect(swept).toBeGreaterThanOrEqual(3);
+    expect(await o1.closed).toBe(1001);
+    c3.ws.close();
+    sendConn.ws.close();
+  });
 });

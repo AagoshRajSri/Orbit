@@ -1,5 +1,10 @@
 import { randomBytes } from "node:crypto";
-import { createServer as createHttpServer, type Server as HttpServer } from "node:http";
+import {
+  createServer as createHttpServer,
+  type IncomingMessage,
+  type Server as HttpServer,
+  type ServerResponse,
+} from "node:http";
 import { createServer as createHttpsServer, type Server as HttpsServer } from "node:https";
 import { WebSocketServer, type WebSocket } from "ws";
 import {
@@ -21,16 +26,21 @@ import {
   verifyPowSolution,
 } from "./auth.js";
 import { InMemoryRelayQueue, type RelayQueue } from "./queue.js";
+import { type DirectoryHttpHandler } from "./directory.js";
 
 export interface RelayServerOptions {
   readonly relayOrigin: string;
   readonly queue?: RelayQueue;
   readonly tokenVerifier?: TokenVerifier;
+  readonly directoryHandler?: DirectoryHttpHandler;
   readonly directTls?: boolean;
   readonly tlsOptions?: { readonly key: string | Buffer; readonly cert: string | Buffer };
   readonly defaultPowDifficulty?: number;
   readonly sessionTtlMs?: number;
   readonly maxClockSkewMs?: number;
+  readonly idleTimeoutMs?: number;
+  readonly pingIntervalMs?: number;
+  readonly maxConnections?: number;
   readonly nowFn?: () => number;
   readonly onOwnerSupersedePublish?: (inboxHex: string, newSessionId: string) => void;
   readonly verifyTlsExporter?: (socket: unknown, claimedExporter: Uint8Array) => boolean;
@@ -61,6 +71,9 @@ export class OrbitRelayServer {
   private readonly defaultPowDifficulty: number;
   private readonly sessionTtlMs: number;
   private readonly maxClockSkewMs: number;
+  private readonly idleTimeoutMs: number;
+  private readonly pingIntervalMs: number;
+  private readonly maxConnections: number;
   private readonly nowFn: () => number;
   private readonly onOwnerSupersedePublish: ((inboxHex: string, newSessionId: string) => void) | undefined;
   private readonly verifyTlsExporter: ((socket: unknown, claimedExporter: Uint8Array) => boolean) | undefined;
@@ -68,6 +81,8 @@ export class OrbitRelayServer {
   private readonly wss: WebSocketServer;
   private readonly activeOwners = new Map<string, OwnerSessionState>();
   private readonly liveSockets = new Set<WebSocket>();
+  private readonly lastActivityBySocket = new Map<WebSocket, number>();
+  private idleTimer: ReturnType<typeof setInterval> | undefined;
   private draining = false;
   private seq = 0;
 
@@ -78,14 +93,31 @@ export class OrbitRelayServer {
     this.directTls = options.directTls ?? Boolean(options.tlsOptions);
     this.defaultPowDifficulty = options.defaultPowDifficulty ?? 12;
     this.sessionTtlMs = options.sessionTtlMs ?? 3_600_000;
-    this.maxClockSkewMs = options.maxClockSkewMs ?? 300_000;
+    this.maxClockSkewMs = options.maxClockSkewMs ?? 60_000;
+    this.idleTimeoutMs = options.idleTimeoutMs ?? 120_000;
+    this.pingIntervalMs = options.pingIntervalMs ?? 30_000;
+    this.maxConnections = options.maxConnections ?? 10_000;
     this.nowFn = options.nowFn ?? (() => Date.now());
     this.onOwnerSupersedePublish = options.onOwnerSupersedePublish;
     this.verifyTlsExporter = options.verifyTlsExporter;
 
+    const onHttpRequest = (req: IncomingMessage, res: ServerResponse) => {
+      if (options.directoryHandler) {
+        void options.directoryHandler.handle(req, res).then((handled) => {
+          if (!handled && !res.headersSent) {
+            res.writeHead(404);
+            res.end();
+          }
+        });
+      } else {
+        res.writeHead(404);
+        res.end();
+      }
+    };
+
     this.httpServer = options.tlsOptions
-      ? createHttpsServer(options.tlsOptions)
-      : createHttpServer();
+      ? createHttpsServer(options.tlsOptions, onHttpRequest)
+      : createHttpServer(onHttpRequest);
 
     this.wss = new WebSocketServer({
       server: this.httpServer,
@@ -93,7 +125,18 @@ export class OrbitRelayServer {
     });
 
     this.wss.on("connection", (ws, req) => {
+      if (this.liveSockets.size >= this.maxConnections) {
+        ws.close(1013, "Max connections reached");
+        return;
+      }
       this.liveSockets.add(ws);
+      this.lastActivityBySocket.set(ws, this.nowFn());
+      ws.on("message", () => {
+        this.lastActivityBySocket.set(ws, this.nowFn());
+      });
+      ws.on("close", () => {
+        this.lastActivityBySocket.delete(ws);
+      });
       const urlPath = (req.url ?? "/").split("?")[0] ?? "/";
       if (urlPath === "/v1/ws/owner") {
         this.handleOwnerConnection(ws, req.socket);
@@ -103,6 +146,28 @@ export class OrbitRelayServer {
         ws.close(1008, "Unknown relay endpoint");
       }
     });
+
+    if (this.pingIntervalMs > 0) {
+      this.idleTimer = setInterval(() => {
+        this.sweepIdleAndPing();
+      }, Math.min(this.pingIntervalMs, this.idleTimeoutMs));
+      this.idleTimer.unref();
+    }
+  }
+
+  public sweepIdleAndPing(): number {
+    const now = this.nowFn();
+    let closed = 0;
+    for (const ws of this.liveSockets) {
+      const last = this.lastActivityBySocket.get(ws) ?? now;
+      if (now - last > this.idleTimeoutMs) {
+        ws.close(1001, "Idle timeout");
+        closed += 1;
+      } else if (ws.readyState === ws.OPEN) {
+        this.sendFrame(ws, encodeRelayFrame({ opcode: RELAY_OPCODE.PING, requestId: 0, tsMs: now }));
+      }
+    }
+    return closed;
   }
 
   public async listen(port = 0, host = "127.0.0.1"): Promise<{ readonly port: number; readonly host: string }> {
@@ -120,6 +185,10 @@ export class OrbitRelayServer {
 
   public async close(): Promise<void> {
     this.draining = true;
+    if (this.idleTimer) {
+      clearInterval(this.idleTimer);
+      this.idleTimer = undefined;
+    }
     for (const ws of this.liveSockets) {
       try {
         ws.close(1001, "Server shutting down");
@@ -312,7 +381,10 @@ export class OrbitRelayServer {
 
     if (frame.opcode === RELAY_OPCODE.DELIVER_ACK) {
       const deliveryIdHex = Buffer.from(frame.deliveryId).toString("hex");
-      await this.queue.ack(session.inboxHex, deliveryIdHex, session.sessionId);
+      const acked = await this.queue.ack(session.inboxHex, deliveryIdHex, session.sessionId);
+      if (acked) {
+        await this.flushInboxToOwner(session.inboxHex, session);
+      }
       return;
     }
 
@@ -329,7 +401,7 @@ export class OrbitRelayServer {
           opcode: RELAY_OPCODE.DELIVER,
           requestId: 0,
           deliveryId: Buffer.from(item.deliveryIdHex, "hex"),
-          relayTsBucket: Math.floor(item.enqueuedAtMs / 60_000) * 60_000,
+          relayTsBucket: Math.floor(item.enqueuedAtMs / 3_600_000) * 3_600_000,
           cryptoVersion: item.cryptoVersion,
           sealedPayload: item.sealedPayload,
         })

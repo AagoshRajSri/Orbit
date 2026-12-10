@@ -1,7 +1,7 @@
-# Orbit Blind Relay & Directory Protocol Specification (`v1` — P3a Draft)
+# Orbit Blind Relay & Directory Protocol Specification (`v1` — P3b)
 
-- **Status:** Draft (P3a — updated for P3a Gate review; zero relay feature code until P2d & P3a gates close)
-- **Date:** 2026-12-07
+- **Status:** P3b Active Implementation (P2d/P2e/P2f/P3a gates closed; `packages/relay-protocol` codec & vectors frozen, `apps/relay` Milestone 1 in-memory WS skeleton complete, Milestone 2 Redis/Postgres in progress)
+- **Date:** 2026-12-10
 - **Related:** [`ORBIT_PROTOCOL.md`](ORBIT_PROTOCOL.md) §8, [`ARCHITECTURE.md`](../ARCHITECTURE.md), [`THREAT_MODEL.md`](../THREAT_MODEL.md), [ADR 0005](../adr/0005-relay-websocket-transport-ws.md), [ADR 0006](../adr/0006-ram-only-redis-queue-and-adaptive-pow.md), [ADR 0007](../adr/0007-p3-relay-performance-targets.md), [ADR 0008](../adr/0008-key-directory-store-postgres.md), [ADR 0009](../adr/0009-rate-limiting-without-ip-logging.md)
 
 ---
@@ -65,7 +65,7 @@ Single source of truth: `@orbit/core`'s `SealedEnvelope` does **not** carry `tok
    - **Required Origin Binding & Canonical Origin Format:** Both client and relay MUST canonicalize origin strings to `scheme://punycode_host:explicit_port` with lowercase scheme/host, explicit port (including `:443`), and **no trailing slash** (e.g. `wss://relay.example.com:443`). The client MUST verify `challenge.relay_origin === dialed_origin` (aborting immediately if they differ) and MUST sign the **`dialed_origin`** it actually connected to (never the untrusted challenge field).
    - **Optional Native Channel Binding (RFC 9266 `tls-exporter` — Direct TLS Only):** `has_tls_exporter = 1` is supported **only when the relay terminates TLS 1.3 directly** on the Node `TLSSocket` (`TLSSocket.prototype.exportKeyingMaterial(32, "EXPORTER-Channel-Binding", Buffer.alloc(0))` verified on Node `v22.13.1`). If direct TLS termination is disabled (unsupported proxy mode), the relay MUST disable `tls-exporter` and reject `has_tls_exporter = 1` with `ERROR(BAD_FRAME)`. **Web browser clients cannot access `tls-exporter` via browser WebSocket APIs** and set `has_tls_exporter = 0` + `0^32` (relying on required canonical `dialed_origin` binding + TLS 1.3 WebPKI).
    - `auth_sig = Ed25519_Sign(auth_priv, lp("Orbit-Relay-AuthSig-v1") || lp(dialed_origin) || has_tls_exporter || tls_exporter || inbox_id || device_id || nonce || server_ts_ms || client_ts_ms)`.
-   - Relay verifies `SHA-256(auth_pub) == auth_pub_hash`, `|server_ts_ms - client_ts_ms| <= 300_000 ms`, `tls_exporter` match whenever `has_tls_exporter == 1`, and `Ed25519_Verify(auth_pub, ..., auth_sig)` against its own canonical `relay_origin`. **A challenge forwarded from another relay fails origin verification.**
+   - Relay verifies `SHA-256(auth_pub) == auth_pub_hash`, `|server_ts_ms - client_ts_ms| <= 60_000 ms` (`60 s`), `tls_exporter` match whenever `has_tls_exporter == 1`, and `Ed25519_Verify(auth_pub, ..., auth_sig)` against its own canonical `relay_origin`. **A challenge forwarded from another relay fails origin verification.**
 3. **`0x03` `AUTH_OK` (Relay -> Client):** `session_ttl_ms (u32) || active_queue_count (u32) || active_queue_bytes (u64)`
    - **`OWNER` Multi-Session Rule (Single Device & Cross-Instance Supersede):** For any `(inbox_id, device_id)`, **newest authenticated `OWNER` connection wins** — upon `AUTH_OK`, the relay closes any local prior `OWNER` WebSocket AND publishes `(inbox_id, device_id, new_conn_id)` on Redis `PUB/SUB` channel `orbit:owner:supersede` so any other relay instance holding a prior `OWNER` socket immediately closes it with WebSocket close code `4001` (`SUPERSEDED`). **Clients MUST NOT auto-reconnect after receiving close code `4001`.**
 
@@ -80,14 +80,17 @@ Single source of truth: `@orbit/core`'s `SealedEnvelope` does **not** carry `tok
    - `sealed_len <= MAX_SEALED_PAYLOAD_BYTES` (`70,656 B`).
    - **Optional Early Consistency Check:** Relay MAY validate that `dest_inbox_id` in the `SEND` frame matches `dest_inbox_id` in the `SealedEnvelope` outer header and reject malformed/mismatched `envelope_id` (all-zero) at ingress with `ERROR(BAD_FRAME)`.
    - **Per-Inbox `envelope_id` Deduplication (Reject-When-Full):** Relay maintains a bounded per-`dest_inbox_id` `envelope_id` dedup set (`72h` TTL, capped at `2,000` IDs, tied to active queue retention); duplicate `envelope_id`s return `RELAY_ACCEPT_ACK` idempotently without re-enqueueing. **When the dedup set reaches `2,000` IDs, new non-duplicate `SEND`s MUST BE REJECTED with `ERROR(QUEUE_FULL)`** rather than evicting older `envelope_id`s.
-   - **Token-Cache Revocation Staleness Bound:** Relay nodes cache token validity for at most **`5,000 ms` (`5 s`)** and subscribe to immediate Redis `PUB/SUB` revocation (`orbit:token:revoke`) on `DELETE /v1/directory/tokens/:tokenHash`. A revoked token MUST fail with `ERROR(INVALID_TOKEN)` within **`<= 5,000 ms`** worst-case (typically `< 1 s`).
+   - **Token-Cache Revocation Staleness Bound & Cache-Miss Path:** Relay nodes cache token validity for at most **`5,000 ms` (`5 s`)** and subscribe to immediate Redis `PUB/SUB` revocation (`orbit:token:revoke`) on `DELETE /v1/directory/tokens/:tokenHash`. A revoked token MUST fail with `ERROR(INVALID_TOKEN)` within **`<= 5,000 ms`** worst-case (typically `< 1 s`). On an in-memory **token-cache miss** (cold start or evicted entry), the relay performs a bounded lookup against the Postgres `tokens` table (`WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > NOW()`, `100 ms` statement timeout), populates the positive/negative cache (`5,000 ms` TTL), and fails closed with `ERROR(RETRY_LATER)` if Postgres is unreachable. Target p99 latency for the cache-miss lookup path is `< 5 ms` (benchmarked in P3b Milestone 2).
 3. **`0x11` `RELAY_ACCEPT_ACK` (Relay -> Client):** `envelope_id (16 B) || status (u8 = 0x00)`
 4. **`0x12` `DELIVER` (`OWNER` Session Only):** `delivery_id (16 B) || relay_ts_bucket (u64) || crypto_version (u8) || sealed_len (u32) || sealed_payload`
+   - **Coarse `relay_ts_bucket` Granularity:** `relay_ts_bucket = floor(enqueued_at_ms / 3_600_000) * 3_600_000` (`1 hour` UTC bucket) to avoid leaking exact enqueue millisecond timing.
+   - **Per-Inbox FIFO, Max In-Flight Window & Redelivery Ordering:** Deliveries for an inbox are drained in strict FIFO enqueue order up to a `MAX_IN_FLIGHT_DELIVER = 64` unacked frames per `OWNER` session. No item beyond position `64` in the in-flight window is dispatched until prior `DELIVER_ACK`s free slots. On `OWNER` disconnect or `claim_deadline_ms` expiry, unacked items are reclaimed **back to the head of the pending list in their original FIFO order** (preserving `enqueued_at_ms`) before any newly enqueued items.
 5. **`0x13` `DELIVER_ACK` (`OWNER` Session Only):** `delivery_id (16 B)`
 
 ### 3.3 Keepalive & Errors (`0x20`, `0x21`, `0x7F`)
 
 - **`0x20` `PING` / `0x21` `PONG`:** `ts_ms (u64)`
+  - **Keepalive, Idle Timeout & Connection Limits:** Server sends `PING` every **`30,000 ms`** (`30 s`); any socket with no valid frame or `PONG` for **`120,000 ms`** (`120 s` idle timeout) is closed (`1001` / `1008`). Maximum **`10,000` concurrent WebSocket connections per relay instance** (`503` / close `1013` when saturated) and at most **`1` active `OWNER` session per `(inbox_id, device_id)`** (enforced via supersede `4001`).
 - **`0x7F` `ERROR`:** `error_code (u16) || ref_id (16 B) || retry_after_ms (u32)` (`0x0001` `BAD_FRAME`, `0x0002` `UNAUTHORIZED`, `0x0003` `INVALID_TOKEN`, `0x0004` `POW_REQUIRED`, `0x0005` `QUEUE_FULL`, `0x0006` `RETRY_LATER`, `0x0007` `PAYLOAD_TOO_LARGE`, `0x0008` `RATE_LIMITED`, `0x0009` `SUPERSEDED`, `0x000A` `UNSUPPORTED_VERSION`). WebSocket close `4001` = `SUPERSEDED` (no auto-reconnect), `4002` = `UNSUPPORTED_VERSION`.
 
 ---
@@ -100,7 +103,7 @@ Single source of truth: `@orbit/core`'s `SealedEnvelope` does **not** carry `tok
    - **Delivery-Token Reserved Partition:** `950` msgs / `15.75 MiB` reserved exclusively for `auth_mode = 0x01` (`DELIVERY_TOKEN`). `request_token` traffic can **never** consume this reserved capacity.
    - **Request-Token Sub-Quota:** `50` msgs / `256 KiB` (`262,144 B`) maximum across all `auth_mode = 0x02` (`REQUEST_TOKEN_AND_POW`) senders; exceeding rejects request-mode `SEND`s with `ERROR(QUEUE_FULL)` while `delivery_token` senders continue unaffected.
    - **Per-Token Rate Quotas & Owner Revocation:** Each individual token enforces a Redis RAM sliding-window quota (`120 msgs/min` per `delivery_token`, `20 msgs/min` per `request_token`, `ERROR(RATE_LIMITED)`). Inbox owners can revoke any flooding token immediately via `DELETE /v1/directory/tokens/:tokenHash`.
-4. **Crashed-Instance Orphan Reaper ([ADR 0006](../adr/0006-ram-only-redis-queue-and-adaptive-pow.md) — `PROVISIONAL`):** Each relay instance registers a heartbeat key (`TTL = 10s`) and records `claim_deadline_ms` in a Redis ZSET for in-flight deliveries. A background reaper (running on live relay instances) scans expired deadlines (`now > claim_deadline_ms`) and dead-instance processing lists, atomically reclaiming orphaned envelopes back to the head of the pending inbox list via Lua.
+4. **Crashed-Instance Orphan Reaper ([ADR 0006](../adr/0006-ram-only-redis-queue-and-adaptive-pow.md) — `PROVISIONAL`):** Each relay instance registers a heartbeat key (`TTL = 10s`) and records `claim_deadline_ms = now_ms + 30_000` (`30,000 ms` / `30 s` lease) in a Redis ZSET for in-flight deliveries. A background reaper (running on live relay instances every `5,000 ms`) scans expired deadlines (`now > claim_deadline_ms`) and dead-instance processing lists, atomically reclaiming orphaned envelopes back to the head of the pending inbox list in FIFO order via Lua.
 
 ---
 
@@ -158,3 +161,7 @@ Single source of truth: `@orbit/core`'s `SealedEnvelope` does **not** carry `tok
 17. `directory_register_pow_bundle_seq_resigned_otk_token_revoke_delete_and_epoch_rotation`.
 18. `client_rejects_fetched_bundle_mismatched_invite_fingerprint_with_KEY_CHANGED`.
 19. `relay_rate_limiter_never_logs_or_persists_client_ips`.
+20. `relay_auth_rejects_timestamp_skew_above_60s`.
+21. `relay_deliver_respects_64_in_flight_window_fifo_order_and_1h_ts_bucket`.
+22. `relay_idle_socket_closes_after_120s_without_ping_pong_and_enforces_max_connections`.
+23. `relay_token_cache_miss_queries_directory_and_meets_5ms_p99_target`.

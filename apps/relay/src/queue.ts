@@ -53,6 +53,7 @@ export interface InMemoryRelayQueueOptions {
   readonly requestSubQuotaBytes?: number;
   readonly maxGlobalBytes?: number;
   readonly maxDedupePerInbox?: number;
+  readonly maxInFlightPerInbox?: number;
   readonly envelopeTtlMs?: number;
   readonly claimLeaseMs?: number;
 }
@@ -83,6 +84,7 @@ export class InMemoryRelayQueue implements RelayQueue {
   private readonly requestSubQuotaBytes: number;
   private readonly maxGlobalBytes: number;
   private readonly maxDedupePerInbox: number;
+  private readonly maxInFlightPerInbox: number;
   private readonly envelopeTtlMs: number;
   private readonly claimLeaseMs: number;
   private readonly inboxes = new Map<string, InboxBucket>();
@@ -96,6 +98,7 @@ export class InMemoryRelayQueue implements RelayQueue {
     this.requestSubQuotaBytes = options.requestSubQuotaBytes ?? DEFAULT_REQUEST_SUB_QUOTA_BYTES;
     this.maxGlobalBytes = options.maxGlobalBytes ?? DEFAULT_MAX_GLOBAL_BYTES;
     this.maxDedupePerInbox = options.maxDedupePerInbox ?? DEFAULT_MAX_DEDUPE_PER_INBOX;
+    this.maxInFlightPerInbox = options.maxInFlightPerInbox ?? 64;
     this.envelopeTtlMs = options.envelopeTtlMs ?? DEFAULT_ENVELOPE_TTL_MS;
     this.claimLeaseMs = options.claimLeaseMs ?? DEFAULT_CLAIM_LEASE_MS;
   }
@@ -205,8 +208,9 @@ export class InMemoryRelayQueue implements RelayQueue {
     if (!bucket) return Promise.resolve([]);
     this.pruneExpired(bucket, nowMs);
 
+    const availableWindow = Math.max(0, this.maxInFlightPerInbox - bucket.inFlight.size);
     const claimed: QueuedEnvelope[] = [];
-    const count = Math.min(maxItems, bucket.queued.length);
+    const count = Math.min(maxItems, availableWindow, bucket.queued.length);
     for (let i = 0; i < count; i += 1) {
       const env = bucket.queued.shift();
       if (!env) break;

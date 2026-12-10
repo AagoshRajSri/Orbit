@@ -68,6 +68,10 @@ importers:
       '@orbit/relay-protocol':
         specifier: workspace:*
         version: link:../../packages/relay-protocol
+    devDependencies:
+      ioredis:
+        specifier: ^6.1.1
+        version: 6.1.1
 
   apps/web:
     dependencies:

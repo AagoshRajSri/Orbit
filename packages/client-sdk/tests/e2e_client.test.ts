@@ -122,20 +122,25 @@ describe("Client SDK E2E Acceptance Test (Two Clients + Live Relay)", () => {
     await new Promise((r) => setTimeout(r, 40));
     expect(bobMsgs.at(-1)?.text).toBe("after relay restart");
 
-    // 6. Session break recovery (simulate desync > MAX_SKIP_PER_CALL -> forceRehandshake -> recovers)
-    const aliceSessHash = computeIdentityTupleHash({
-      ikSigPub: aAcc.identity.ikSigPub,
-      ikDhPub: aAcc.identity.ikDhPub,
-      deviceId: aAcc.identity.deviceId,
+    // 6. Session break recovery (trigger real SESSION_BREAK > MAX_SKIP_PER_CALL -> forceRehandshake -> recovers)
+    const bobSessHash = computeIdentityTupleHash({
+      ikSigPub: bAcc.identity.ikSigPub,
+      ikDhPub: bAcc.identity.ikDhPub,
+      deviceId: bAcc.identity.deviceId,
     });
-    const bobAliceSess = await bob.store.getSession(aliceSessHash);
-    if (!bobAliceSess) throw new Error("missing session");
-    // Corrupt Bob's expected Nr far behind by advancing Alice's Ns silently?
-    // Even simpler: force Bob's session to a stale Nr=-1000 or send 2500 skipped? No, simulate Alice re-handshaking after break:
+    const aliceBobSess = await alice.store.getSession(bobSessHash);
+    if (!aliceBobSess) throw new Error("missing alice->bob session");
+    await alice.store.saveSession({
+      ...aliceBobSess,
+      state: { ...aliceBobSess.state, Ns: aliceBobSess.state.Ns + 150 },
+    });
+    await alice.sendText("bob", "desynced trigger message");
+    await new Promise((r) => setTimeout(r, 40));
+    expect(bobSessionBreaks).toBe(1);
+
     await alice.forceRehandshake("bob");
     await alice.sendText("bob", "recovered after session break");
     await new Promise((r) => setTimeout(r, 40));
     expect(bobMsgs.at(-1)?.text).toBe("recovered after session break");
-    expect(bobSessionBreaks).toBe(0);
   });
 });

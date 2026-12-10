@@ -9,6 +9,9 @@
   "dependencies": {
     "@orbit/relay-protocol": "workspace:*"
   },
+  "devDependencies": {
+    "ioredis": "^6.1.1"
+  },
   "scripts": {
     "build": "tsc -b",
     "typecheck": "tsc --noEmit"

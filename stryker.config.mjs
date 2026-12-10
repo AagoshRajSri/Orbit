@@ -25,7 +25,11 @@ export default {
   mutate: [
     "packages/core/src/pqxdh.ts",
     "packages/core/src/ratchet.ts",
-    "packages/core/src/sealedSender.ts",
+    "packages/core/src/sealedBox.ts",
+    "packages/core/src/contacts.ts",
+    "packages/core/src/buffers.ts",
+    "packages/core/src/receive.ts",
+    "packages/core/src/outbound.ts",
     "packages/core/src/bundles.ts",
     "packages/core/src/identity.ts",
   ],
