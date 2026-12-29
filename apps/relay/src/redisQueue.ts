@@ -4,13 +4,14 @@ import { type EnqueueRequest, type EnqueueResult, type InboxQueueStats, type Que
 export interface RedisClientLike {
   eval(script: string, numkeys: number, ...args: Array<string | number>): Promise<unknown>;
   config(...args: Array<string | number>): Promise<unknown>;
-  set(...args: Array<string | number>): Promise<unknown>;
+  set(key: string, value: string, expiration: "EX", seconds: number): Promise<unknown>;
   get(key: string): Promise<string | null>;
   del(...keys: string[]): Promise<number>;
 }
 
 export interface RedisRelayQueueOptions {
   readonly keyPrefix?: string;
+  readonly fenceOwners?: boolean;
   readonly maxInboxMsgs?: number;
   readonly maxInboxBytes?: number;
   readonly requestSubQuotaMsgs?: number;
@@ -21,6 +22,9 @@ export interface RedisRelayQueueOptions {
   readonly envelopeTtlMs?: number;
   readonly claimLeaseMs?: number;
 }
+
+export const OWNER_SUPERSEDE_CHANNEL = "orbit:owner:supersede";
+export const QUEUE_READY_CHANNEL = "orbit:queue:ready";
 
 const DEFAULT_KEY_PREFIX = "orbit:relay";
 const DEFAULT_MAX_INBOX_MSGS = 1000;
@@ -126,6 +130,7 @@ local maxItems = tonumber(ARGV[3])
 local maxInFlight = tonumber(ARGV[4])
 local nowMs = tonumber(ARGV[5])
 local leaseExpiresAtMs = tonumber(ARGV[6])
+if #KEYS == 7 and redis.call("GET", KEYS[7]) ~= ownerSessionId then return {} end
 
 local inFlightCount = redis.call("HLEN", inflightKey)
 local avail = maxInFlight - inFlightCount
@@ -181,6 +186,7 @@ local deadlinesKey = KEYS[5]
 local destInbox = ARGV[1]
 local deliveryIdHex = ARGV[2]
 local ownerSessionId = ARGV[3]
+if #KEYS == 6 and redis.call("GET", KEYS[6]) ~= ownerSessionId then return 0 end
 
 local inflightJson = redis.call("HGET", inflightKey, deliveryIdHex)
 if inflightJson == false then
@@ -305,18 +311,14 @@ function parseConfigPairs(raw: unknown): Map<string, string> {
  * Verifies RAM-only Redis (`save == ""`, `appendonly == "no"`, `maxmemory > 0`, `maxmemory-policy == "noeviction"`).
  */
 export async function verifyRedisNoEviction(
-  redis: RedisClientLike,
-  options: { readonly allowSkip?: boolean } = {}
+  redis: Pick<RedisClientLike, "config">
 ): Promise<void> {
-  if (options.allowSkip || process.env["ORBIT_ALLOW_MANAGED_REDIS_CONFIG_SKIP"] === "1") {
-    return;
-  }
   const saveCfg = parseConfigPairs(await redis.config("GET", "save"));
   const aofCfg = parseConfigPairs(await redis.config("GET", "appendonly"));
   const maxMemCfg = parseConfigPairs(await redis.config("GET", "maxmemory"));
   const policyCfg = parseConfigPairs(await redis.config("GET", "maxmemory-policy"));
 
-  if ((saveCfg.get("save") ?? "") !== "") {
+  if (saveCfg.get("save") !== "") {
     throw new Error(`Redis CONFIG save must be empty for RAM-only blind relay (got "${saveCfg.get("save") ?? ""}")`);
   }
   if ((aofCfg.get("appendonly") ?? "") !== "no") {
@@ -332,6 +334,7 @@ export async function verifyRedisNoEviction(
 }
 
 export class RedisRelayQueue implements RelayQueue {
+  private readonly fenceOwners: boolean;
   private readonly redis: RedisClientLike;
   private readonly keyPrefix: string;
   private readonly maxInboxMsgs: number;
@@ -346,6 +349,7 @@ export class RedisRelayQueue implements RelayQueue {
 
   public constructor(redis: RedisClientLike, options: RedisRelayQueueOptions = {}) {
     this.redis = redis;
+    this.fenceOwners = options.fenceOwners ?? false;
     this.keyPrefix = options.keyPrefix ?? DEFAULT_KEY_PREFIX;
     this.maxInboxMsgs = options.maxInboxMsgs ?? DEFAULT_MAX_INBOX_MSGS;
     this.maxInboxBytes = options.maxInboxBytes ?? DEFAULT_MAX_INBOX_BYTES;
@@ -414,6 +418,32 @@ export class RedisRelayQueue implements RelayQueue {
     return { ok: false, errorCode, retryAfterMs: 5000 };
   }
 
+  public async replaceOwner(inboxHex: string, sessionId: string): Promise<string | null> {
+    const previous = await this.redis.eval(`
+      local previous = redis.call("GET", KEYS[1])
+      redis.call("SET", KEYS[1], ARGV[1], "EX", 120)
+      if previous then
+        redis.call("PUBLISH", ARGV[2], ARGV[3] .. ":" .. previous)
+      end
+      return previous
+    `, 1, this.inboxKey(inboxHex, "owner"), sessionId, OWNER_SUPERSEDE_CHANNEL, inboxHex);
+    return typeof previous === "string" ? previous : null;
+  }
+
+  public async refreshOwner(inboxHex: string, sessionId: string): Promise<boolean> {
+    const refreshed = await this.redis.eval(`
+      if redis.call("GET", KEYS[1]) ~= ARGV[1] then return 0 end
+      return redis.call("EXPIRE", KEYS[1], 120)
+    `, 1, this.inboxKey(inboxHex, "owner"), sessionId);
+    return refreshed === 1;
+  }
+
+  public async releaseOwner(inboxHex: string, sessionId: string): Promise<void> {
+    await this.redis.eval(`
+      if redis.call("GET", KEYS[1]) == ARGV[1] then redis.call("DEL", KEYS[1]) end
+    `, 1, this.inboxKey(inboxHex, "owner"), sessionId);
+  }
+
   public async claimBatch(
     destInboxHex: string,
     ownerSessionId: string,
@@ -423,13 +453,14 @@ export class RedisRelayQueue implements RelayQueue {
     const leaseExpiresAtMs = nowMs + this.claimLeaseMs;
     const raw = (await this.redis.eval(
       LUA_CLAIM_BATCH,
-      6,
+      this.fenceOwners ? 7 : 6,
       this.globalKey(),
       this.inboxKey(destInboxHex, "meta"),
       this.inboxKey(destInboxHex, "pending"),
       this.inboxKey(destInboxHex, "items"),
       this.inboxKey(destInboxHex, "inflight"),
       this.deadlinesKey(),
+      ...(this.fenceOwners ? [this.inboxKey(destInboxHex, "owner")] : []),
       destInboxHex,
       ownerSessionId,
       maxItems,
@@ -465,12 +496,13 @@ export class RedisRelayQueue implements RelayQueue {
   public async ack(destInboxHex: string, deliveryIdHex: string, ownerSessionId: string): Promise<boolean> {
     const res = await this.redis.eval(
       LUA_ACK,
-      5,
+      this.fenceOwners ? 6 : 5,
       this.globalKey(),
       this.inboxKey(destInboxHex, "meta"),
       this.inboxKey(destInboxHex, "items"),
       this.inboxKey(destInboxHex, "inflight"),
       this.deadlinesKey(),
+      ...(this.fenceOwners ? [this.inboxKey(destInboxHex, "owner")] : []),
       destInboxHex,
       deliveryIdHex,
       ownerSessionId

@@ -1,6 +1,4 @@
-# Tool: Proverif 2.05. Cryptographic protocol verifier, by Bruno Blanchet, Vincent Cheval, and Marc Sylvestre
-# Git: 7d3ff0e
-# Model: model/orbit_protocol.pv
+Source git HEAD: c74f088dee9f119dc181d54a1f047edb05689262
 Linear part:
 exp(exp(g,x),y) = exp(exp(g,y),x)
 Completing equations...

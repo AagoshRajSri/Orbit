@@ -1,5 +1,6 @@
 import { type BundleSecrets } from "./bundles.js";
 import { bytesToHex, zeroize } from "./codec.js";
+import { decodeInnerPayload, unpadPlaintext } from "./payload.js";
 import { OrbitCryptoError, OrbitEnvelopeError } from "./errors.js";
 import { type LongTermIdentity, type PublicIdentityTuple, assertValidDeviceId } from "./identity.js";
 import {
@@ -48,6 +49,7 @@ export type ReceiveEnvelopeResult =
     readonly opened: OpenedSealedEnvelope;
     readonly peerVerificationStatus: "pinned_verified" | "unverified_tofu";
     readonly continuedExistingSession: boolean;
+    readonly latestPeerSentAtMs?: number | undefined;
     readonly glarePair?: GlareSessionPair | undefined;
     readonly glareResolution?: GlareResolution | undefined;
   }
@@ -83,6 +85,20 @@ export type ReceiveEnvelopeResult =
     readonly state: RatchetState;
     readonly opened: OpenedSealedEnvelope;
   };
+
+function readPeerSentAt(plaintext: Uint8Array): number | undefined {
+  try {
+    return decodeInnerPayload(unpadPlaintext(plaintext)).sentTsMs;
+  } catch {
+    // Low-level callers may supply plaintext outside the typed payload format.
+    return undefined;
+  }
+}
+
+function advancePeerSentAt(previous: number | undefined, plaintext: Uint8Array): number | undefined {
+  const received = readPeerSentAt(plaintext);
+  return previous === undefined ? received : received === undefined ? previous : Math.max(previous, received);
+}
 
 /** Internal atomic responder completion used by `receiveEnvelope`. */
 function completeInitialHandshake(options: {
@@ -150,6 +166,7 @@ function completeInitialHandshake(options: {
       identityHash,
       state: decrypted.state,
       plaintext: decrypted.plaintext,
+      latestPeerSentAtMs: readPeerSentAt(decrypted.plaintext),
       opened,
       peerVerificationStatus,
       continuedExistingSession: false,
@@ -238,6 +255,9 @@ export function receiveEnvelope(options: ReceiveEnvelopeOptions): ReceiveEnvelop
           peerVerificationStatus,
           continuedExistingSession: true,
           glarePair: gDec.pair,
+          glareResolution: gDec.from === "losing" && sess.awaitingFirstReply ? "keep_outbound" : undefined,
+          latestPeerSentAtMs: gDec.from === "canonical"
+            ? advancePeerSentAt(sess.latestPeerSentAtMs, gDec.plaintext) : sess.latestPeerSentAtMs,
         };
       }
       const dec = ratchetDecrypt(sess.state, packet, { nowMs });
@@ -248,6 +268,7 @@ export function receiveEnvelope(options: ReceiveEnvelopeOptions): ReceiveEnvelop
         identityHash,
         state: dec.state,
         plaintext: dec.plaintext,
+        latestPeerSentAtMs: advancePeerSentAt(sess.latestPeerSentAtMs, dec.plaintext),
         opened,
         peerVerificationStatus,
         continuedExistingSession: true,
@@ -328,14 +349,25 @@ export function receiveEnvelope(options: ReceiveEnvelopeOptions): ReceiveEnvelop
   });
   if (initResult.kind === "message") {
     options.seenEnvelopeIds?.add(envIdHex);
-    if (existingSession?.awaitingFirstReply) {
-      const glareResolution = resolveHandshakeGlare(options.recipientIdentity.ikSigPub, senderTuple.ikSigPub);
+    const incomingSentAt = initResult.latestPeerSentAtMs;
+    const previousSentAt = existingSession?.latestPeerSentAtMs;
+    const delayed = !!existingSession && !existingSession.state.needsResync &&
+      incomingSentAt !== undefined && previousSentAt !== undefined && incomingSentAt < previousSentAt;
+    if (existingSession && (existingSession.awaitingFirstReply || delayed)) {
+      const glareResolution = delayed
+        ? "keep_outbound"
+        : resolveHandshakeGlare(options.recipientIdentity.ikSigPub, senderTuple.ikSigPub);
       const glarePair = createGlareSessionPair({
         canonicalState: glareResolution === "keep_outbound" ? existingSession.state : initResult.state,
         losingState: glareResolution === "keep_outbound" ? initResult.state : existingSession.state,
         createdAtMs: nowMs,
       });
-      return { ...initResult, glarePair, glareResolution };
+      return {
+        ...initResult,
+        glarePair,
+        glareResolution,
+        latestPeerSentAtMs: glareResolution === "keep_outbound" ? previousSentAt : incomingSentAt,
+      };
     }
   }
   return initResult;

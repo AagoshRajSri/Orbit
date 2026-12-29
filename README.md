@@ -1,65 +1,17 @@
-# Orbit (Internal Codename)
+# Orbit
 
-**Private by design. Fast by default.**
+Orbit is a pre-audit TypeScript prototype for 1:1 end-to-end encrypted messaging. The SDK and relay exchange sealed text envelopes over WebSockets. The web and CLI packages are scaffolds.
 
-> **Pre-Audit Software Notice:** Orbit is currently in **Phase P0 (monorepo & architecture baseline)**. No greenfield protocol or relay implementation is deployed yet, and **none of the cryptography or code in this repository has undergone an independent third-party security audit**. Do not use pre-audit beta code for high-risk communications.
+The protocol uses seed-derived identity, signed prekeys, an X25519 + ML-KEM-768 handshake, Double Ratchet, and sealed sender. The relay routes ciphertext through volatile Redis queues. PostgreSQL holds directory records, public keys, and token hashes. The relay can observe routing IDs, message sizes, and connection timing. Follow the [claims ledger](docs/CLAIMS.md) and [threat model](docs/THREAT_MODEL.md) when describing privacy or security guarantees.
 
----
+## Development
 
-## Target Architecture & Security Model
+Use Node 22 and pnpm 10. Run `pnpm install --frozen-lockfile`, `pnpm build`, `pnpm lint`, and `pnpm test`. See [AGENTS.md](AGENTS.md) for live-service tests, vectors, and formal models. The [relay coverage table](docs/RELAY_COVERAGE.md) tracks the specification checks and outstanding work.
 
-- **End-to-End Encryption (`@orbit/core` — P1/P2):** Orbit's own strict-TypeScript composition of Signal's published **X3DH / PQXDH** hybrid handshake (`X25519` + fail-closed `ML-KEM-768` + `Ed25519` + `HKDF-SHA-256`) and **Double Ratchet** (`XChaCha20-Poly1305`), implemented over audited `@noble/*` primitives ([ADR 0001](docs/adr/0001-cryptographic-primitives-and-protocol.md)).
-- **Blind RAM-Only Relay (`apps/relay` — P3):** Routes sealed envelopes purely in memory (Redis with RDB/AOF disabled and TTL expiry), stores zero message bodies on disk, logs no application IPs, and keeps contacts strictly on the client.
-- **Directory Minimalism:** Stores only random 128-bit `inbox_id` routing IDs, domain-separated hashes of `receive_secret`, delivery/request token hashes, and public prekeys. No emails, phone numbers, names, or public user directory in v1.
-- **Memory-Only Client Default (`apps/web`, Tauri `apps/desktop`):** Wipes messages and session state on close/lock by default; opt-in local encrypted vault (`Argon2id` + `XChaCha20-Poly1305`). Two UI themes only: all-black (default) and off-white.
+## Relay
 
-### Honest Trust Tier & Metadata Disclosure
-- **Browser Tier (`apps/web` — convenience tier):** Browser clients execute JavaScript served by the web origin. A compromised server could serve malicious JS to read in-page keys or plaintext.
-- **Native Tier (Tauri 2 — strong tier, planned P7):** Signed native binaries isolate long-term keys in OS keystores and do not depend on per-session web JS delivery.
-- **Metadata Visible to the Relay / Infrastructure:** Source IP transiently at the active TCP/WSS socket (never logged by Orbit app code, though hosting/network firewalls may observe ingress traffic), destination `inbox_id`, delivery/request token grouping, envelope byte bucket, and arrival timing. See [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) and [`docs/CLAIMS.md`](docs/CLAIMS.md).
+`pnpm --filter @orbit/relay start` runs the TLS relay after build. Provide `ORBIT_RELAY_ORIGIN`, `ORBIT_TLS_KEY_FILE`, `ORBIT_TLS_CERT_FILE`, `ORBIT_REDIS_URL`, and `ORBIT_DATABASE_URL` through the process environment. Apply [the migrations](apps/relay/migrations) in order before startup. The root Compose stack initializes an empty PostgreSQL volume and runs Redis without snapshots or AOF. Set `ORBIT_DB_PASSWORD_FILE` and use a matching database URL. Existing PostgreSQL volumes require applying new migrations explicitly.
 
----
+`FileTier1SecretStore` persists encrypted local SDK state and outbound envelopes with a caller-provided 32-byte key. Use one writer per vault file. Invoke `flushOutbox()` after reconnect or restart to retry persisted sends. See [known issues](KNOWN_ISSUES.md) for the current integration limits.
 
-## Repository Structure
-
-```text
-Orbit/
-├── legacy/backend-v1/            # Frozen v1 Express/Mongo reference (non-deployable)
-├── learning/legacy-client-crypto/# Archived WebCrypto P-256 client crypto (historical reference)
-├── packages/
-│   ├── core/                     # @orbit/core — protocol, codecs, ratchet (pure TS, zero I/O)
-│   ├── relay-protocol/           # @orbit/relay-protocol — shared binary wire types & framing
-│   └── client-sdk/               # @orbit/client-sdk — session/contact/storage/relay SDK
-├── apps/
-│   ├── relay/                    # @orbit/relay — blind RAM-only relay + minimal directory
-│   ├── cli/                      # @orbit/cli — scriptable E2E test & load-generator client
-│   └── web/                      # @orbit/web — browser UI ("#" bar interface)
-├── docs/                         # ARCHITECTURE, PROTOCOL, THREAT_MODEL, CLAIMS, GAPS, ADRs
-└── scripts/                      # Workspace supply-chain / license checks
-```
-
----
-
-## Local Verification Commands (P0)
-
-```bash
-pnpm build          # Strict TypeScript build with project references (tsc -b)
-pnpm lint           # ESLint (strictTypeChecked, no explicit any, security rules)
-pnpm test           # Vitest suite
-pnpm check:licenses # Fails on GPL/AGPL/LGPL or unknown dependency licenses
-pnpm check:secrets  # Gitleaks scan on packages, apps, docs, scripts, and legacy
-```
-
-Legacy reference checks (run from `legacy/backend-v1/`, requires local `127.0.0.1` MongoDB + Redis for full `smoke-dm.js`):
-
-```bash
-cd legacy/backend-v1
-node --check src/index.js
-node scripts/test-env-config.js
-```
-
----
-
-## License & Credits
-
-Licensed under **Apache-2.0** ([LICENSE](LICENSE), [NOTICE](NOTICE)). Orbit is written from original code following published cryptographic standards (Signal X3DH/PQXDH/Double Ratchet, NIST FIPS 203 ML-KEM, RFC 7748, RFC 8032, RFC 8439).
+The archived Express and MongoDB application is under [legacy](legacy/). Orbit is licensed under [Apache 2.0](LICENSE).

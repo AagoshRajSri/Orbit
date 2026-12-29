@@ -5,6 +5,7 @@
     "outDir": "dist"
   },
   "references": [
+    { "path": "../../packages/core" },
     { "path": "../../packages/relay-protocol" }
   ],
   "include": ["src/**/*.ts"]

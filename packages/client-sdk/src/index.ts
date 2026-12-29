@@ -10,3 +10,4 @@ export const CLIENT_SDK_SCAFFOLD = {
 export * from "./storage.js";
 export * from "./invites.js";
 export * from "./client.js";
+export * from "./fileStore.js";

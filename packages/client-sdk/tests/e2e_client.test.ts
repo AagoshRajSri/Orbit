@@ -1,9 +1,9 @@
 import { randomBytes } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
-import { bytesToHex, computeIdentityTupleHash } from "@orbit/core";
+import { MAX_PLAINTEXT_FRAME, encodeTextPayload, bytesToHex, computeIdentityTupleHash } from "@orbit/core";
 import { RELAY_AUTH_MODE } from "@orbit/relay-protocol";
 import { InMemoryTokenVerifier, OrbitRelayServer } from "../../../apps/relay/src/index.js";
-import { InMemoryDirectory, OrbitClient, XChaChaVault, type ReceivedTextMessage } from "../src/index.js";
+import { relayAuthPublicKeyHash, InMemoryDirectory, OrbitClient, XChaChaVault, type ReceivedTextMessage } from "../src/index.js";
 
 describe("Client SDK E2E Acceptance Test (Two Clients + Live Relay)", () => {
   const servers: OrbitRelayServer[] = [];
@@ -22,9 +22,11 @@ describe("Client SDK E2E Acceptance Test (Two Clients + Live Relay)", () => {
     let now = 1_700_000_000_000;
     const directory = new InMemoryDirectory();
     const verifier = new InMemoryTokenVerifier();
+    const ownerPins = new Map<string, Uint8Array>();
     let relay = new OrbitRelayServer({
       relayOrigin: "https://relay.orbit.test",
       tokenVerifier: verifier,
+      lookupOwnerAuthHash: (id, device) => Promise.resolve(device === 1 ? ownerPins.get(id) ?? null : null),
       defaultPowDifficulty: 6,
       nowFn: () => now,
     });
@@ -64,6 +66,9 @@ describe("Client SDK E2E Acceptance Test (Two Clients + Live Relay)", () => {
     // 1. Account init + invite exchange
     const aAcc = await alice.initNewAccount("Alice");
     const bAcc = await bob.initNewAccount("Bob");
+    for (const account of [aAcc, bAcc]) {
+      ownerPins.set(bytesToHex(account.identity.inboxId), relayAuthPublicKeyHash(account.identity.receiveSecret));
+    }
     const tokToBob = new Uint8Array(randomBytes(32));
     const tokToAlice = new Uint8Array(randomBytes(32));
     verifier.registerToken(tokToBob, bytesToHex(bAcc.identity.inboxId), RELAY_AUTH_MODE.DELIVERY_TOKEN);
@@ -85,12 +90,16 @@ describe("Client SDK E2E Acceptance Test (Two Clients + Live Relay)", () => {
     await new Promise((r) => setTimeout(r, 40));
     expect(aliceMsgs.map((m) => m.text)).toEqual(["hello alice (reply)"]);
 
+    const maxText = "x".repeat(MAX_PLAINTEXT_FRAME - 2 - encodeTextPayload("").length);
+    await alice.sendText("bob", maxText);
+    await expect.poll(() => bobMsgs.at(-1)?.text).toBe(maxText);
+
     // 3. Offline delivery (Bob disconnects, Alice sends, Bob reconnects and receives)
     bob.disconnectOwner();
     await alice.sendText("bob", "while bob offline");
     await bob.connectOwner();
     await new Promise((r) => setTimeout(r, 40));
-    expect(bobMsgs.map((m) => m.text)).toEqual(["hello bob (init)", "while bob offline"]);
+    expect(bobMsgs.map((m) => m.text)).toEqual(["hello bob (init)", maxText, "while bob offline"]);
 
     // 4. Key rotation + EPK_UPDATE in-band
     now += 7 * 24 * 60 * 60 * 1000;
@@ -110,6 +119,7 @@ describe("Client SDK E2E Acceptance Test (Two Clients + Live Relay)", () => {
     relay = new OrbitRelayServer({
       relayOrigin: "https://relay.orbit.test",
       tokenVerifier: verifier,
+      lookupOwnerAuthHash: (id, device) => Promise.resolve(device === 1 ? ownerPins.get(id) ?? null : null),
       defaultPowDifficulty: 6,
       nowFn: () => now,
     });

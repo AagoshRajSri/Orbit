@@ -1,7 +1,29 @@
+import { decodePrekeyBundle, verifyPrekeyBundle } from "@orbit/core";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { type IncomingMessage, type ServerResponse } from "node:http";
 import { RELAY_AUTH_MODE } from "@orbit/relay-protocol";
 import { countLeadingZeroBits, type TokenVerifier, verifyEd25519Raw } from "./auth.js";
+
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  if (value && typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>);
+    entries.sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0);
+    return `{${entries.map(([key, entry]) => `${JSON.stringify(key)}:${canonicalJson(entry)}`).join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+export function directoryMutationTranscript(
+  action: string,
+  inboxHex: string,
+  body: Readonly<Record<string, unknown>>,
+  target = ""
+): Uint8Array {
+  const fields = Object.fromEntries(Object.entries(body).filter(([key]) => key !== "ownerSigHex"));
+  const digest = createHash("sha256").update(canonicalJson(fields)).digest("hex");
+  return Buffer.from(`Orbit-Dir-Mutation-v1|${action}|${inboxHex}|${target}|${digest}`);
+}
 
 export interface SqlExecutor {
   query(sql: string, params?: readonly unknown[]): Promise<{ readonly rows: readonly Record<string, unknown>[] }>;
@@ -63,10 +85,18 @@ export interface DirectoryTokenEntry {
   readonly revokedAtMs?: number | undefined;
 }
 
+export interface InboxPin {
+  readonly ikSigPubHex: string;
+  readonly deviceId: number;
+  readonly authPubHashHex: string;
+}
+
 export interface DirectoryStore {
+  getInboxPin(inboxHex: string): Promise<InboxPin | null>;
   registerInbox(params: {
     readonly inboxHex: string;
     readonly ikSigPubHex: string;
+    readonly authPubHashHex: string;
     readonly ikDhPubHex: string;
     readonly deviceId: number;
     readonly nowMs: number;
@@ -123,6 +153,7 @@ export class InMemoryDirectoryStore implements DirectoryStore {
     string,
     {
       ikSigPubHex: string;
+      authPubHashHex: string;
       ikDhPubHex: string;
       deviceId: number;
       epoch: number;
@@ -136,19 +167,26 @@ export class InMemoryDirectoryStore implements DirectoryStore {
   private readonly pqOtks = new Map<string, DirectoryPqOtkRecord[]>();
   private readonly tokens = new Map<string, DirectoryTokenEntry>();
 
+  public getInboxPin(inboxHex: string): Promise<InboxPin | null> {
+    const row = this.inboxes.get(inboxHex);
+    return Promise.resolve(row && row.deletedAtMs === undefined ? row : null);
+  }
+
   public registerInbox(params: {
     readonly inboxHex: string;
     readonly ikSigPubHex: string;
+    readonly authPubHashHex: string;
     readonly ikDhPubHex: string;
     readonly deviceId: number;
     readonly nowMs: number;
   }): Promise<{ readonly ok: true; readonly epoch: number } | { readonly ok: false; readonly reason: "EXISTS" }> {
     const existing = this.inboxes.get(params.inboxHex);
-    if (existing && existing.deletedAtMs === undefined) {
+    if (existing) {
       return Promise.resolve({ ok: false, reason: "EXISTS" });
     }
     this.inboxes.set(params.inboxHex, {
       ikSigPubHex: params.ikSigPubHex,
+      authPubHashHex: params.authPubHashHex,
       ikDhPubHex: params.ikDhPubHex,
       deviceId: params.deviceId,
       epoch: 1,
@@ -315,20 +353,14 @@ export class InMemoryDirectoryStore implements DirectoryStore {
     if (this.inboxes.has(params.newInboxHex)) return Promise.resolve({ ok: false, reason: "CONFLICT" });
 
     const newEpoch = oldInbox.epoch + 1;
-    this.inboxes.delete(params.oldInboxHex);
+    this.inboxes.set(params.oldInboxHex, { ...oldInbox, deletedAtMs: params.nowMs });
     this.inboxes.set(params.newInboxHex, {
       ...oldInbox,
       epoch: newEpoch,
       lastActiveAtMs: params.nowMs,
     });
-    const oldBundle = this.bundles.get(params.oldInboxHex);
-    if (oldBundle) {
-      this.bundles.delete(params.oldInboxHex);
-      this.bundles.set(params.newInboxHex, { ...oldBundle, inboxHex: params.newInboxHex });
-    }
-    this.otks.set(params.newInboxHex, this.otks.get(params.oldInboxHex) ?? []);
+    this.bundles.delete(params.oldInboxHex);
     this.otks.delete(params.oldInboxHex);
-    this.pqOtks.set(params.newInboxHex, this.pqOtks.get(params.oldInboxHex) ?? []);
     this.pqOtks.delete(params.oldInboxHex);
 
     for (const [k, v] of this.tokens.entries()) {
@@ -350,19 +382,36 @@ export class PostgresDirectoryStore implements DirectoryStore {
     this.sql = sql;
   }
 
+  public async getInboxPin(inboxHex: string): Promise<InboxPin | null> {
+    const result = await this.sql.query(
+      `SELECT encode(ik_sig_pub, 'hex') AS ik_sig_pub_hex, device_id,
+              encode(auth_pub_hash, 'hex') AS auth_pub_hash_hex
+         FROM inboxes WHERE inbox_id = decode($1, 'hex') AND deleted_at_ms IS NULL`,
+      [inboxHex]
+    );
+    const row = result.rows[0];
+    if (!row) return null;
+    return {
+      ikSigPubHex: strField(row, "ik_sig_pub_hex"),
+      authPubHashHex: strField(row, "auth_pub_hash_hex"),
+      deviceId: numField(row, "device_id"),
+    };
+  }
+
   public async registerInbox(params: {
     readonly inboxHex: string;
     readonly ikSigPubHex: string;
+    readonly authPubHashHex: string;
     readonly ikDhPubHex: string;
     readonly deviceId: number;
     readonly nowMs: number;
   }): Promise<{ readonly ok: true; readonly epoch: number } | { readonly ok: false; readonly reason: "EXISTS" }> {
     const res = await this.sql.query(
-      `INSERT INTO inboxes (inbox_id, ik_sig_pub, ik_dh_pub, device_id, epoch, created_at_ms, last_active_at_ms)
-       VALUES (decode($1, 'hex'), decode($2, 'hex'), decode($3, 'hex'), $4, 1, $5, $5)
+      `INSERT INTO inboxes (inbox_id, ik_sig_pub, ik_dh_pub, device_id, epoch, created_at_ms, last_active_at_ms, auth_pub_hash)
+       VALUES (decode($1, 'hex'), decode($2, 'hex'), decode($3, 'hex'), $4, 1, $5, $5, decode($6, 'hex'))
        ON CONFLICT (inbox_id) DO NOTHING
        RETURNING epoch`,
-      [params.inboxHex, params.ikSigPubHex, params.ikDhPubHex, params.deviceId, params.nowMs]
+      [params.inboxHex, params.ikSigPubHex, params.ikDhPubHex, params.deviceId, params.nowMs, params.authPubHashHex]
     );
     const row = res.rows.at(0);
     if (!row) return { ok: false, reason: "EXISTS" };
@@ -583,14 +632,27 @@ export class PostgresDirectoryStore implements DirectoryStore {
     readonly nowMs: number;
   }): Promise<{ readonly ok: true; readonly epoch: number } | { readonly ok: false; readonly reason: "NOT_FOUND" | "CONFLICT" }> {
     const res = await this.sql.query(
-      `UPDATE inboxes
-       SET inbox_id = decode($2, 'hex'), epoch = epoch + 1, last_active_at_ms = $3
-       WHERE inbox_id = decode($1, 'hex') AND deleted_at_ms IS NULL
-       RETURNING epoch`,
+      `WITH original AS (
+         SELECT * FROM inboxes WHERE inbox_id = decode($1, 'hex') AND deleted_at_ms IS NULL FOR UPDATE
+       ), destination AS (
+         INSERT INTO inboxes (inbox_id, ik_sig_pub, ik_dh_pub, auth_pub_hash, device_id, epoch, created_at_ms, last_active_at_ms)
+         SELECT decode($2, 'hex'), ik_sig_pub, ik_dh_pub, auth_pub_hash, device_id, epoch + 1, $3, $3 FROM original
+         ON CONFLICT (inbox_id) DO NOTHING RETURNING epoch
+       ), tombstone AS (
+         UPDATE inboxes SET deleted_at_ms = $3
+         WHERE inbox_id = decode($1, 'hex') AND EXISTS (SELECT 1 FROM destination)
+       ), revoked AS (
+         UPDATE tokens SET revoked_at_ms = $3 WHERE inbox_id = decode($1, 'hex') AND revoked_at_ms IS NULL
+           AND EXISTS (SELECT 1 FROM destination)
+       )
+       SELECT epoch, false AS conflict FROM destination
+       UNION ALL
+       SELECT epoch, true FROM original WHERE NOT EXISTS (SELECT 1 FROM destination)`,
       [params.oldInboxHex, params.newInboxHex, params.nowMs]
     );
     const row = res.rows.at(0);
     if (!row) return { ok: false, reason: "NOT_FOUND" };
+    if (row["conflict"] === true) return { ok: false, reason: "CONFLICT" };
     return { ok: true, epoch: Number(row["epoch"] ?? 1) };
   }
 }
@@ -694,18 +756,25 @@ export class DirectoryHttpHandler {
 
   private async readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
     const chunks: Buffer[] = [];
+    let size = 0;
     for await (const chunk of req) {
-      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array));
+      const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
+      size += bytes.length;
+      if (size > 256 * 1024) throw new Error("Directory request too large");
+      chunks.push(bytes);
     }
     const raw = Buffer.concat(chunks).toString("utf8");
     return (raw ? JSON.parse(raw) : {}) as Record<string, unknown>;
   }
 
-  private verifyOwnerSig(ikSigPubHex: string, action: string, inboxHex: string, sigHex: string): boolean {
+  private async verifyOwnerSig(action: string, inboxHex: string, body: Readonly<Record<string, unknown>>, target = ""): Promise<boolean> {
+    if (!/^[0-9a-f]{32}$/.test(inboxHex)) return false;
+    const pin = await this.store.getInboxPin(inboxHex);
+    if (!pin) return false;
+    const { ikSigPubHex } = pin;
     const pub = new Uint8Array(Buffer.from(ikSigPubHex, "hex"));
-    const sig = new Uint8Array(Buffer.from(sigHex, "hex"));
-    const msg = new Uint8Array(Buffer.from(`Orbit-Dir-${action}-v1|${inboxHex}`, "utf8"));
-    return verifyEd25519Raw(pub, msg, sig);
+    const sig = Buffer.from(strField(body, "ownerSigHex"), "hex");
+    return verifyEd25519Raw(pub, directoryMutationTranscript(action, inboxHex, body, target), sig);
   }
 
   public async handle(req: IncomingMessage, res: ServerResponse): Promise<boolean> {
@@ -736,11 +805,34 @@ export class DirectoryHttpHandler {
         this.sendJson(res, 429, { error: "POW_REQUIRED" });
         return true;
       }
+      const authPubHashHex = strField(body, "authPubHashHex");
+      const ikSigPubHex = strField(body, "ikSigPubHex");
+      const ikDhPubHex = strField(body, "ikDhPubHex");
+      const deviceId = numField(body, "deviceId", 1);
+      const bundleHex = strField(body, "bundleHex");
+      try {
+        if (!/^[0-9a-f]{64}$/.test(authPubHashHex) || bundleHex.length % 2 !== 0 || !/^[0-9a-f]+$/.test(bundleHex)) {
+          throw new Error("Invalid registration fields");
+        }
+        const bundle = verifyPrekeyBundle(decodePrekeyBundle(Buffer.from(bundleHex, "hex")), nowMs);
+        const proof = Buffer.from(`Orbit-Dir-Register-v1|${inboxHex}|${authPubHashHex}`);
+        if (Buffer.from(bundle.inboxId).toString("hex") !== inboxHex ||
+            Buffer.from(bundle.ikSigPub).toString("hex") !== ikSigPubHex ||
+            Buffer.from(bundle.ikDhPub).toString("hex") !== ikDhPubHex ||
+            bundle.deviceId !== deviceId ||
+            !verifyEd25519Raw(bundle.ikSigPub, proof, Buffer.from(strField(body, "ownerSigHex"), "hex"))) {
+          throw new Error("Invalid registration proof");
+        }
+      } catch {
+        this.sendJson(res, 400, { error: "INVALID_REGISTRATION" });
+        return true;
+      }
       const reg = await this.store.registerInbox({
+        authPubHashHex,
         inboxHex,
-        ikSigPubHex: strField(body, "ikSigPubHex"),
-        ikDhPubHex: strField(body, "ikDhPubHex"),
-        deviceId: numField(body, "deviceId", 1),
+        ikSigPubHex,
+        ikDhPubHex,
+        deviceId,
         nowMs,
       });
       if (!reg.ok) {
@@ -754,7 +846,7 @@ export class DirectoryHttpHandler {
     if (method === "PUT" && pathOnly === "/v1/directory/bundle") {
       const body = await this.readJsonBody(req);
       const inboxHex = strField(body, "inboxHex");
-      if (!this.verifyOwnerSig(strField(body, "ikSigPubHex"), "Bundle", inboxHex, strField(body, "ownerSigHex"))) {
+      if (!await this.verifyOwnerSig("Bundle", inboxHex, body)) {
         this.sendJson(res, 401, { error: "UNAUTHORIZED" });
         return true;
       }
@@ -781,7 +873,7 @@ export class DirectoryHttpHandler {
     if (method === "POST" && pathOnly === "/v1/directory/otks") {
       const body = await this.readJsonBody(req);
       const inboxHex = strField(body, "inboxHex");
-      if (!this.verifyOwnerSig(strField(body, "ikSigPubHex"), "Otks", inboxHex, strField(body, "ownerSigHex"))) {
+      if (!await this.verifyOwnerSig("Otks", inboxHex, body)) {
         this.sendJson(res, 401, { error: "UNAUTHORIZED" });
         return true;
       }
@@ -861,7 +953,7 @@ export class DirectoryHttpHandler {
     if (method === "POST" && pathOnly === "/v1/directory/tokens") {
       const body = await this.readJsonBody(req);
       const inboxHex = strField(body, "inboxHex");
-      if (!this.verifyOwnerSig(strField(body, "ikSigPubHex"), "IssueToken", inboxHex, strField(body, "ownerSigHex"))) {
+      if (!await this.verifyOwnerSig("IssueToken", inboxHex, body)) {
         this.sendJson(res, 401, { error: "UNAUTHORIZED" });
         return true;
       }
@@ -880,7 +972,7 @@ export class DirectoryHttpHandler {
       const tokenHashHex = pathOnly.slice("/v1/directory/tokens/".length);
       const body = await this.readJsonBody(req);
       const inboxHex = strField(body, "inboxHex");
-      if (!this.verifyOwnerSig(strField(body, "ikSigPubHex"), "RevokeToken", inboxHex, strField(body, "ownerSigHex"))) {
+      if (!await this.verifyOwnerSig("RevokeToken", inboxHex, body, tokenHashHex)) {
         this.sendJson(res, 401, { error: "UNAUTHORIZED" });
         return true;
       }
@@ -893,7 +985,7 @@ export class DirectoryHttpHandler {
     if (method === "DELETE" && pathOnly === "/v1/directory/inbox") {
       const body = await this.readJsonBody(req);
       const inboxHex = strField(body, "inboxHex");
-      if (!this.verifyOwnerSig(strField(body, "ikSigPubHex"), "DeleteInbox", inboxHex, strField(body, "ownerSigHex"))) {
+      if (!await this.verifyOwnerSig("DeleteInbox", inboxHex, body)) {
         this.sendJson(res, 401, { error: "UNAUTHORIZED" });
         return true;
       }
@@ -907,7 +999,7 @@ export class DirectoryHttpHandler {
       const body = await this.readJsonBody(req);
       const oldInboxHex = strField(body, "oldInboxHex");
       const newInboxHex = strField(body, "newInboxHex");
-      if (!this.verifyOwnerSig(strField(body, "ikSigPubHex"), "RotateInbox", oldInboxHex, strField(body, "ownerSigHex"))) {
+      if (!await this.verifyOwnerSig("RotateInbox", oldInboxHex, body)) {
         this.sendJson(res, 401, { error: "UNAUTHORIZED" });
         return true;
       }

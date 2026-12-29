@@ -13,6 +13,7 @@ import {
   decodeSealedEnvelope,
   deriveLongTermIdentity,
   ed25519Sign,
+  ed25519FromSeed,
   encodeEpkUpdatePayload,
   encodePQXDHHeader,
   encodeSealedEnvelope,
@@ -20,6 +21,7 @@ import {
   generatePrekeyBundle,
   generateRecoveryPhrase,
   MAX_INIT_INNER_BUCKET,
+  MAX_OUTBOX_RETRY_WINDOW_MS,
   mnemonicToMasterSeed,
   OrbitCryptoError,
   type PendingNonInitBuffer,
@@ -43,6 +45,7 @@ import {
   type SignedEpkUpdate,
 } from "@orbit/core";
 import {
+  buildOwnerAuthTranscript,
   canonicalizeRelayOrigin,
   decodeRelayFrame,
   encodeRelayFrame,
@@ -58,6 +61,7 @@ import {
   type ClientContact,
   type ClientSessionRecord,
   type Tier1SecretStore,
+  type OutboxEntry,
 } from "./storage.js";
 
 export interface DirectoryClient {
@@ -108,37 +112,6 @@ export interface OrbitClientOptions {
   readonly onSessionBreak?: (identityHash: string) => void;
 }
 
-function buildOwnerAuthTranscript(options: {
-  readonly dialedOrigin: string;
-  readonly nonce: Uint8Array;
-  readonly inboxId: Uint8Array;
-  readonly deviceId: number;
-  readonly clientTsMs: number;
-}): Uint8Array {
-  const originBytes = Buffer.from(options.dialedOrigin, "utf8");
-  const header = Buffer.from("Orbit-Relay-Auth-v1", "utf8");
-  const buf = Buffer.allocUnsafe(2 + header.length + 2 + originBytes.length + options.nonce.length + options.inboxId.length + 4 + 8 + 1);
-  let off = 0;
-  buf.writeUInt16BE(header.length, off);
-  off += 2;
-  header.copy(buf, off);
-  off += header.length;
-  buf.writeUInt16BE(originBytes.length, off);
-  off += 2;
-  originBytes.copy(buf, off);
-  off += originBytes.length;
-  Buffer.from(options.nonce).copy(buf, off);
-  off += options.nonce.length;
-  Buffer.from(options.inboxId).copy(buf, off);
-  off += options.inboxId.length;
-  buf.writeUInt32BE(options.deviceId >>> 0, off);
-  off += 4;
-  buf.writeBigUInt64BE(BigInt(Math.floor(options.clientTsMs)), off);
-  off += 8;
-  buf.writeUInt8(0, off);
-  return new Uint8Array(buf);
-}
-
 function solvePowForChallenge(serverPowNonce: Uint8Array, destInboxId: Uint8Array, bucket: number, difficulty: number): bigint {
   const meta = Buffer.allocUnsafe(16);
   meta.writeBigUInt64BE(BigInt(bucket), 0);
@@ -163,6 +136,24 @@ function solvePowForChallenge(serverPowNonce: Uint8Array, destInboxId: Uint8Arra
   throw new Error("PoW solve failed");
 }
 
+export function deriveRelayAuthKey(receiveSecret: Uint8Array): ReturnType<typeof ed25519FromSeed> {
+  const label = Buffer.from("Orbit-Relay-AuthKey-v1");
+  const length = Buffer.alloc(2);
+  length.writeUInt16BE(label.length);
+  const seed = Uint8Array.from(createHash("sha256").update(length).update(label).update(receiveSecret).digest());
+  try {
+    return ed25519FromSeed(seed);
+  } finally {
+    seed.fill(0);
+  }
+}
+
+export function relayAuthPublicKeyHash(receiveSecret: Uint8Array): Uint8Array {
+  const authKey = deriveRelayAuthKey(receiveSecret);
+  authKey.priv.fill(0);
+  return createHash("sha256").update(authKey.pub).digest();
+}
+
 export class OrbitClient {
   public readonly store: Tier1SecretStore;
   public readonly dedupe = new BoundedEnvelopeDedupeStore();
@@ -179,6 +170,9 @@ export class OrbitClient {
   private readonly epkStore = new Map<string, SignedEpkUpdate>();
   private ownerWs: WebSocket | null = null;
   private sendReqId = 1;
+  private stateTail: Promise<void> = Promise.resolve();
+  private outboxRestored = false;
+  private outboxFlush: Promise<void> | undefined;
   private publicBundle: PublicPrekeyBundle | null = null;
   private epkSeq = 0;
 
@@ -254,7 +248,17 @@ export class OrbitClient {
     return contact;
   }
 
-  public async sendText(contactId: string, text: string): Promise<void> {
+  private updateState(work: () => Promise<void>): Promise<void> {
+    const pending = this.stateTail.then(work);
+    this.stateTail = pending.catch(() => undefined);
+    return pending;
+  }
+
+  public sendText(contactId: string, text: string): Promise<void> {
+    return this.updateState(() => this.prepareText(contactId, text));
+  }
+
+  private async prepareText(contactId: string, text: string): Promise<void> {
     const identity = await this.store.getIdentity();
     const contact = await this.store.getContact(contactId);
     if (!identity || !contact) throw new OrbitCryptoError("INVALID_STATE", "Missing identity or contact");
@@ -292,16 +296,17 @@ export class OrbitClient {
         sessionId: curSess?.sessionId ?? bytesToHex(randomBytes(8)),
         identityHash,
         state: out.nextState,
+        glarePair: curSess?.glarePair && { ...curSess.glarePair, canonicalState: out.nextState },
+        latestPeerSentAtMs: curSess?.latestPeerSentAtMs,
         awaitingFirstReply,
         handshakeStartedAtMs: awaitingFirstReply ? (handshakeStartedAtMs ?? nowMs) : undefined,
         initCountSent: awaitingFirstReply ? (curSess?.initCountSent ?? 0) + 1 : 0,
         lastPqxdhHeaderBytes: out.pqxdhHeader ? encodePQXDHHeader(out.pqxdhHeader) : curSess?.lastPqxdhHeaderBytes,
       };
-      await this.store.saveSession(nextSess);
 
       const authMode = contact.deliveryToken ? RELAY_AUTH_MODE.DELIVERY_TOKEN : RELAY_AUTH_MODE.REQUEST_TOKEN_AND_POW;
       const token = contact.deliveryToken ?? contact.requestToken ?? new Uint8Array(32);
-      this.outbox.enqueue({
+      const entry: OutboxEntry = {
         envelopeIdHex: bytesToHex(out.envelopeId),
         destInboxId: contact.inboxId,
         authMode,
@@ -310,7 +315,9 @@ export class OrbitClient {
         createdAtMs: nowMs,
         nextRetryAtMs: nowMs,
         attempts: 0,
-      });
+      };
+      await this.store.commitOutbound(nextSess, entry);
+      this.outbox.enqueue(entry);
       return nextSess;
     };
 
@@ -326,7 +333,11 @@ export class OrbitClient {
     await this.flushOutbox();
   }
 
-  public async sendEpkUpdateTo(contactId: string, epkUpdate: SignedEpkUpdate): Promise<void> {
+  public sendEpkUpdateTo(contactId: string, epkUpdate: SignedEpkUpdate): Promise<void> {
+    return this.updateState(() => this.prepareEpkUpdate(contactId, epkUpdate));
+  }
+
+  private async prepareEpkUpdate(contactId: string, epkUpdate: SignedEpkUpdate): Promise<void> {
     const identity = await this.store.getIdentity();
     const contact = await this.store.getContact(contactId);
     if (!identity || !contact) return;
@@ -346,10 +357,9 @@ export class OrbitClient {
       plaintext: encodeEpkUpdatePayload(epkUpdate, nowMs),
       nowMs,
     });
-    await this.store.saveSession({ ...sess, state: out.nextState });
     const authMode = contact.deliveryToken ? RELAY_AUTH_MODE.DELIVERY_TOKEN : RELAY_AUTH_MODE.REQUEST_TOKEN_AND_POW;
     const token = contact.deliveryToken ?? contact.requestToken ?? new Uint8Array(32);
-    this.outbox.enqueue({
+    const entry: OutboxEntry = {
       envelopeIdHex: bytesToHex(out.envelopeId),
       destInboxId: contact.inboxId,
       authMode,
@@ -358,7 +368,12 @@ export class OrbitClient {
       createdAtMs: nowMs,
       nextRetryAtMs: nowMs,
       attempts: 0,
-    });
+    };
+    await this.store.commitOutbound({
+      ...sess, state: out.nextState,
+      glarePair: sess.glarePair && { ...sess.glarePair, canonicalState: out.nextState },
+    }, entry);
+    this.outbox.enqueue(entry);
     await this.flushOutbox();
   }
 
@@ -371,14 +386,30 @@ export class OrbitClient {
     const identityHash = computeIdentityTupleHash(contact.identity);
     const cur = await this.store.getSession(identityHash);
     if (cur) {
+      await this.store.deleteSession(identityHash);
       zeroizeRatchetState(cur.state);
-      // Remove stale session so next sendText initiates fresh PQXDH
-      const freshStore = this.store as { sessions?: Map<string, ClientSessionRecord> };
-      freshStore.sessions?.delete(identityHash);
     }
   }
 
   public async flushOutbox(): Promise<void> {
+    this.outboxFlush ??= this.flushDueOutbox().finally(() => {
+      this.outboxFlush = undefined;
+    });
+    await this.outboxFlush;
+  }
+
+  private async flushDueOutbox(): Promise<void> {
+    if (!this.outboxRestored) {
+      const now = this.nowFn();
+      for (const entry of await this.store.listOutbox()) {
+        if (now - entry.createdAtMs > MAX_OUTBOX_RETRY_WINDOW_MS) {
+          await this.store.removeOutbox(entry.envelopeIdHex);
+        } else {
+          this.outbox.enqueue(entry);
+        }
+      }
+      this.outboxRestored = true;
+    }
     const due = this.outbox.dueItems(this.nowFn());
     if (due.length === 0) return;
 
@@ -387,12 +418,25 @@ export class OrbitClient {
       let challengeNonce: Uint8Array | null = null;
       let difficulty = 12;
       let idx = 0;
+      let settled = false;
+      const finish = (error?: Error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        ws.close();
+        if (error) {
+          for (const item of due.slice(idx)) this.outbox.markRetry(item.envelopeIdHex, this.nowFn());
+          reject(error);
+        } else {
+          resolve();
+        }
+      };
+      const timer = setTimeout(() => { finish(new Error("Relay send timed out")); }, 15_000);
 
       const sendNext = () => {
         const item = due.at(idx);
         if (!item || !challengeNonce) {
-          ws.close();
-          resolve();
+          finish();
           return;
         }
         const nowMs = this.nowFn();
@@ -420,24 +464,35 @@ export class OrbitClient {
       };
 
       ws.on("message", (data: Buffer) => {
-        const frame = decodeRelayFrame(new Uint8Array(data));
-        if (frame.opcode === RELAY_OPCODE.SEND_CHALLENGE) {
-          challengeNonce = frame.serverPowNonce;
-          difficulty = frame.defaultPowDifficulty;
-          sendNext();
-        } else if (frame.opcode === RELAY_OPCODE.RELAY_ACCEPT_ACK) {
-          const item = due.at(idx);
-          if (item) this.outbox.markAcked(item.envelopeIdHex);
-          idx += 1;
-          sendNext();
-        } else if (frame.opcode === RELAY_OPCODE.ERROR) {
-          const item = due.at(idx);
-          if (item) this.outbox.markRetry(item.envelopeIdHex, this.nowFn());
-          idx += 1;
-          sendNext();
+        if (settled) return;
+        try {
+          const frame = decodeRelayFrame(new Uint8Array(data));
+          if (frame.opcode === RELAY_OPCODE.SEND_CHALLENGE) {
+            challengeNonce = frame.serverPowNonce;
+            difficulty = frame.defaultPowDifficulty;
+            sendNext();
+          } else if (frame.opcode === RELAY_OPCODE.RELAY_ACCEPT_ACK) {
+            const item = due.at(idx);
+            if (!item || frame.requestId !== this.sendReqId || bytesToHex(frame.envelopeId) !== item.envelopeIdHex) return;
+            void this.store.removeOutbox(item.envelopeIdHex).then(() => {
+              this.outbox.markAcked(item.envelopeIdHex);
+              if (settled) return;
+              idx += 1;
+              sendNext();
+            }).catch(() => { finish(new Error("Could not commit relay acknowledgement")); });
+          } else if (frame.opcode === RELAY_OPCODE.ERROR) {
+            const item = due.at(idx);
+            if (!item || frame.requestId !== this.sendReqId) return;
+            this.outbox.markRetry(item.envelopeIdHex, this.nowFn());
+            idx += 1;
+            sendNext();
+          }
+        } catch (error) {
+          finish(error instanceof Error ? error : new Error("Invalid relay response"));
         }
       });
-      ws.on("error", reject);
+      ws.on("error", finish);
+      ws.on("close", () => { finish(new Error("Relay closed before acknowledging the outbox")); });
     });
   }
 
@@ -454,15 +509,21 @@ export class OrbitClient {
         void (async () => {
           const frame = decodeRelayFrame(new Uint8Array(data));
           if (frame.opcode === RELAY_OPCODE.AUTH_CHALLENGE) {
+            if (frame.relayOrigin !== this.relayOrigin) throw new Error("Unexpected relay origin");
             const ts = this.nowFn();
             const transcript = buildOwnerAuthTranscript({
               dialedOrigin: this.relayOrigin,
               nonce: frame.nonce,
+              serverTsMs: frame.serverTsMs,
+              hasTlsExporter: false,
+              tlsExporter: new Uint8Array(32),
               inboxId: identity.inboxId,
               deviceId: identity.deviceId,
               clientTsMs: ts,
             });
-            const sig = ed25519Sign(transcript, identity.ikSigPriv);
+            const authKey = deriveRelayAuthKey(identity.receiveSecret);
+            const sig = ed25519Sign(transcript, authKey.priv);
+            authKey.priv.fill(0);
             ws.send(
               encodeRelayFrame({
                 opcode: RELAY_OPCODE.AUTH_RESPONSE,
@@ -472,22 +533,30 @@ export class OrbitClient {
                 clientTsMs: ts,
                 hasTlsExporter: false,
                 tlsExporter: new Uint8Array(32),
-                authPub: identity.ikSigPub,
+                authPub: authKey.pub,
                 authSig: sig,
               })
             );
+          } else if (frame.opcode === RELAY_OPCODE.ERROR && !resolved) {
+            throw new Error("Relay rejected owner authentication");
           } else if (frame.opcode === RELAY_OPCODE.AUTH_OK) {
             if (!resolved) {
               resolved = true;
               resolve();
             }
           } else if (frame.opcode === RELAY_OPCODE.DELIVER) {
-            await this.handleDeliverFrame(ws, frame);
+            await this.updateState(() => this.handleDeliverFrame(ws, frame));
           }
-        })();
+        })().catch((error: unknown) => {
+          if (!resolved) reject(error instanceof Error ? error : new Error("Owner protocol error"));
+          ws.close();
+        });
       });
       ws.on("error", (err) => {
         if (!resolved) reject(err);
+      });
+      ws.on("close", () => {
+        if (!resolved) reject(new Error("Relay closed before owner authentication"));
       });
     });
   }
@@ -519,7 +588,7 @@ export class OrbitClient {
       sessions.map((s) => {
         const contact = contacts.find((c) => computeIdentityTupleHash(c.identity) === s.identityHash);
         const ident: PublicIdentityTuple = contact?.identity ?? { ikSigPub: new Uint8Array(32), ikDhPub: new Uint8Array(32), deviceId: 1 };
-        return [s.identityHash, { sessionId: s.sessionId, identity: ident, state: s.state, awaitingFirstReply: s.awaitingFirstReply }] as const;
+        return [s.identityHash, { sessionId: s.sessionId, identity: ident, state: s.state, awaitingFirstReply: s.awaitingFirstReply, glarePair: s.glarePair, latestPeerSentAtMs: s.latestPeerSentAtMs }] as const;
       })
     );
 
@@ -545,19 +614,21 @@ export class OrbitClient {
 
     if (res.kind === "message") {
       this.dedupe.add(envIdHex, nowMs);
-      let finalState = res.state;
-      if (res.glarePair) {
-        const pruned = pruneGlarePair(res.glarePair, nowMs);
-        finalState = pruned.pair.canonicalState;
-        for (const r of pruned.retiredStates) zeroizeRatchetState(r);
-      }
+      const previous = sessions.find((session) => session.identityHash === res.identityHash);
+      const pruned = res.glarePair && pruneGlarePair(res.glarePair, nowMs);
+      const awaitingFirstReply = res.glareResolution === "keep_outbound" && previous?.awaitingFirstReply === true;
       await this.store.saveSession({
         sessionId: res.sessionId,
         identityHash: res.identityHash,
-        state: finalState,
-        awaitingFirstReply: false,
-        initCountSent: 0,
+        state: pruned ? pruned.pair.canonicalState : res.state,
+        glarePair: pruned?.pair,
+        latestPeerSentAtMs: res.latestPeerSentAtMs,
+        awaitingFirstReply,
+        initCountSent: awaitingFirstReply ? previous.initCountSent : 0,
+        handshakeStartedAtMs: awaitingFirstReply ? previous.handshakeStartedAtMs : undefined,
+        lastPqxdhHeaderBytes: awaitingFirstReply ? previous.lastPqxdhHeaderBytes : undefined,
       });
+      for (const state of pruned?.retiredStates ?? []) zeroizeRatchetState(state);
 
       const inner = decodeInnerPayload(unpadPlaintext(res.plaintext));
       const matchedContact = contacts.find((c) => computeIdentityTupleHash(c.identity) === res.identityHash);

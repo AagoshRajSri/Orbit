@@ -16,6 +16,7 @@ export interface SessionEntry {
   readonly sessionId: string;
   readonly state: RatchetState;
   readonly identity: PublicIdentityTuple;
+  readonly latestPeerSentAtMs?: number | undefined;
   readonly awaitingFirstReply?: boolean | undefined;
   readonly glarePair?: GlareSessionPair | undefined;
 }

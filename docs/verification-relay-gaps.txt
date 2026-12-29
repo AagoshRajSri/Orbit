@@ -1,0 +1,32 @@
+Local Ubuntu CI-mode run
+v22.13.1
+OpenSSL 3.5.0 8 Apr 2025 (Library: OpenSSL 3.5.0 8 Apr 2025)
+postgres (PostgreSQL) 17.12
+Redis server v=7.0.15 sha=00000000:0 malloc=jemalloc-5.3.0 bits=64 build=d064f9f48c901a92
+
+ RUN  v3.2.7 /tmp/orbit-local-ci.NvfdUmtI/repo
+
+ ✓ packages/relay-protocol/tests/scaffold.test.ts > @orbit/relay-protocol scaffold > exports P0 scaffold marker 1ms
+ ✓ packages/relay-protocol/tests/codec.test.ts > @orbit/relay-protocol framing codec & vectors (P3b) > matches committed relay framing KAT vectors 3ms
+ ✓ packages/relay-protocol/tests/codec.test.ts > @orbit/relay-protocol framing codec & vectors (P3b) > canonicalizes relay origins and rejects non-zero reserved byte, unknown flags, and oversized payloads 2ms
+ ✓ packages/core/tests/openssl_interop.test.ts > OpenSSL >= 3.5 CLI ML-KEM-768 Interop > interoperates OpenSSL >= 3.5 ML-KEM-768 encap/decap in both directions with @noble/post-quantum 100ms
+ ✓ packages/client-sdk/tests/scaffold.test.ts > @orbit/client-sdk scaffold > resolves workspace project references 3ms
+ ✓ apps/relay/tests/relay_p3b.test.ts > P3b Relay Milestone 1 (WS + In-Memory Queue + Auth/PoW/Partitioning) > binds SEND proof validation to the destination and server nonce 14ms
+ ✓ apps/relay/tests/relay_p3b.test.ts > P3b Relay Milestone 1 (WS + In-Memory Queue + Auth/PoW/Partitioning) > rejects a new ID when the dedupe set is full and accepts an existing ID as a duplicate 4ms
+ ✓ apps/relay/tests/relay_p3b.test.ts > P3b Relay Milestone 1 (WS + In-Memory Queue + Auth/PoW/Partitioning) > reports aggregate SEND and connection rate limits without retaining peer data in telemetry or the queue 51ms
+ ✓ packages/client-sdk/tests/vault_v1.test.ts > Client SDK Tier-1 Vault Format (ORBV v1) KAT & Negative Tests > matches ORBV v1 raw-key and Argon2id KAT vectors byte-for-byte 71ms
+ ✓ packages/client-sdk/tests/vault_v1.test.ts > Client SDK Tier-1 Vault Format (ORBV v1) KAT & Negative Tests > rejects wrong password, tampered blob, truncated blob, and old/unsupported format versions 24ms
+ ✓ apps/relay/tests/relay_p3b_m2.test.ts > P3b Relay Milestone 2: Redis Lua Queue + Orphan Reaper & Directory API > Redis Lua queue: noeviction check, partitioned quotas, 64 in-flight FIFO & multi-instance chaos reaper (#11, #12, #14, #21) 253ms
+ ✓ packages/client-sdk/tests/persistent_outbox.test.ts > recovers the persisted ratchet and exact outbox envelope after a disconnect before ACK 560ms
+ ✓ apps/relay/tests/relay_p3b_m2.test.ts > P3b Relay Milestone 2: Redis Lua Queue + Orphan Reaper & Directory API > Directory HTTP API (#16, #17, #23): PoW register, bundle_seq, OTK pop vs last-resort, revoke, delete, rotate, <5ms cache-miss 323ms
+ ✓ apps/relay/tests/relay_p3b_m2.test.ts > P3b Relay Milestone 2: Redis Lua Queue + Orphan Reaper & Directory API > refuses startup when Redis snapshot persistence is enabled 32ms
+ ✓ apps/relay/tests/relay_p3b.test.ts > P3b Relay Milestone 1 (WS + In-Memory Queue + Auth/PoW/Partitioning) > enforces OWNER vs SEND separation, origin canonicalization, tls-exporter guard, and 4001 supersede 794ms
+ ✓ apps/relay/tests/relay_p3b.test.ts > P3b Relay Milestone 1 (WS + In-Memory Queue + Auth/PoW/Partitioning) > enforces PoW, queue partitioning, token revocation, global budget, dedupe, max payload, and disconnect reclaim 50ms
+ ✓ packages/client-sdk/tests/e2e_client.test.ts > Client SDK E2E Acceptance Test (Two Clients + Live Relay) > invite -> handshake -> messages both ways -> offline delivery -> relay restart -> key rotation -> session break recovery 964ms
+ ✓ apps/relay/tests/relay_p3b.test.ts > P3b Relay Milestone 1 (WS + In-Memory Queue + Auth/PoW/Partitioning) > rejects auth timestamp skew > 60s (#20), enforces 64 in-flight FIFO + 1h ts bucket (#21), idle timeout & maxConnections (#22) 156ms
+ ✓ apps/relay/tests/relay_p3b_m2.test.ts > P3b Relay Milestone 2: Redis Lua Queue + Orphan Reaper & Directory API > runs PostgreSQL migrations and concurrent prekey claims, supersedes across relay instances, and drains live traffic on SIGTERM 14526ms
+
+ Test Files  9 passed (9)
+      Tests  19 passed (19)
+   Start at  16:36:53
+   Duration  16.41s (transform 1.21s, setup 0ms, collect 4.75s, tests 17.97s, environment 11ms, prepare 2.06s)

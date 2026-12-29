@@ -8,7 +8,7 @@
   - [`orbit_turn3_pcs.pv`](orbit_turn3_pcs.pv) — **3-Turn Ratchet-State Compromise & Passive-Adversary Healing** (`rk1` + `dhsA` leaked without identity-key compromise: Turn 2 secrecy `FALSE` [attack found], Turn 3 secrecy `TRUE` + `inj-event` `TRUE` after fresh `dhsA2`; on a real compromised device where identity keys also leak, recovery holds only against a passive adversary afterwards)
   - [`orbit_hybrid_classical_leak.pv`](orbit_hybrid_classical_leak.pv) — Hybrid handshake with ALL classical private keys leaked (`m1` stays secret due to ML-KEM-768)
   - [`orbit_hybrid_pq_leak.pv`](orbit_hybrid_pq_leak.pv) — Hybrid handshake with ML-KEM-768 secret key `pqB` leaked (`m1` stays secret due to classical DH)
-- **Execution Date:** 2026-12-07
+- **Execution Date:** 2026-12-11. The six raw results record the source Git HEAD used for the rerun.
 
 ---
 
@@ -86,10 +86,10 @@ Query not event(RecvHybridPqLeak(m1_2)) is false.
 
 | Property | Coverage Status | Details |
 |---|---|---|
-| **Forward Secrecy (FS)** | **Modelled (`is true`)** | `orbit_protocol.pv` uses per-session `new m1` and leaks `(ikA_sig, ikA_dh, ikB_sig, ikB_dh)` in `phase 1`; `m1` remains secret (`is true`) while `secret_sanity_static_dh` is recovered (`is false`). |
+| **Forward Secrecy (FS)** | **Identity-key leakage only (`is true`)** | `orbit_protocol.pv` uses per-session `new m1` and leaks `(ikA_sig, ikA_dh, ikB_sig, ikB_dh)` in `phase 1`; `m1` remains secret (`is true`) while `secret_sanity_static_dh` is recovered (`is false`). The approximately 18-day SPK/EPK retention window and leakage during it are outside this model. |
 | **Hybrid Resilience (Classical Leak & PQ Leak)** | **Modelled (`is true`)** | `orbit_hybrid_classical_leak.pv` leaks all classical keys (`m1` secret via ML-KEM-768); `orbit_hybrid_pq_leak.pv` leaks `pqB` (`m1` secret via classical DH). |
 | **Ratchet-State Compromise Recovery (3-Turn, Uncompromised Identity Keys)** | **Modelled (`Turn 2 false`, `Turn 3 true`)** | `orbit_turn3_pcs.pv` leaks Turn-1 ratchet state `(rk1, dhsA)` **without** leaking identity keys: Turn 2 secrecy is `false` (attack found), and after fresh `dhsA2` Turn 3 secrecy and `inj-event` are `true`. **Real-device caveat:** on a real compromised device, long-term identity keys leak alongside ratchet state, so post-compromise recovery covers **only a passive adversary** afterwards (an active adversary with `IK_sig`/`IK_dh` can impersonate). `orbit_turn2.pv` is explicitly scoped as *root-key leak alone is insufficient*. |
-| **Injective Correspondence & Replay Table** | **Modelled (`is true` in bounded Phase 0)** | `orbit_protocol_replay.pv` (`table seen_init`) and `orbit_turn2.pv` (`table seen_turn2`) prove `inj-event` (`is true`) with per-session fresh secrets (`new m1`, `new m2`). |
+| **Injective Correspondence & Replay Table** | **Modelled (`is true` in phase 0 of these symbolic models)** | `orbit_protocol_replay.pv` (`table seen_init`) and `orbit_turn2.pv` (`table seen_turn2`) prove `inj-event` (`is true`) with per-session fresh secrets (`new m1`, `new m2`). |
 | **Sender-Hiding / Unlinkability** | **NOT Modelled** | Observational equivalence (`choice[...]`) for Sealed Sender metadata unlinkability across multiple senders/recipients is not modelled in ProVerif. |
 | **Key-Compromise Impersonation (KCI)** | **NOT Modelled** | Compromise of the recipient's own `IK_B_dh` allowing an attacker to forge `ss_mac` toward that recipient (documented in ADR 0003) is not queried in ProVerif. |
 | **Unknown-Key-Share (UKS)** | **NOT Modelled** | Multi-party identity confusion / UKS attacks across >2 honest principals are not modelled in ProVerif. |

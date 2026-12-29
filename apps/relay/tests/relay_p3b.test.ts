@@ -1,20 +1,21 @@
+import { connectWs } from "./wsTestPeer.js";
+import { createHash } from "node:crypto";
 import { generateKeyPairSync, randomBytes, sign } from "node:crypto";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import {
   canonicalizeRelayOrigin,
-  decodeRelayFrame,
   encodeRelayFrame,
   MAX_SEALED_PAYLOAD_BYTES,
   RELAY_AUTH_MODE,
   RELAY_ERROR_CODE,
   RELAY_OPCODE,
   RELAY_WS_CLOSE,
-  type RelayFrame,
 } from "@orbit/relay-protocol";
 import {
   buildOwnerAuthTranscript,
   computePowDigest,
+  verifyPowSolution,
   countLeadingZeroBits,
   InMemoryRelayQueue,
   InMemoryTokenVerifier,
@@ -36,45 +37,6 @@ function solvePow(serverPowNonce: Uint8Array, destInboxId: Uint8Array, powEpochB
   throw new Error("PoW solve exceeded limit");
 }
 
-function connectWs(url: string): Promise<{ ws: WebSocket; frames: RelayFrame[]; nextFrame: () => Promise<RelayFrame>; closed: Promise<number> }> {
-  return new Promise((resolve, reject) => {
-    const ws = new WebSocket(url);
-    const frames: RelayFrame[] = [];
-    const waiters: Array<(f: RelayFrame) => void> = [];
-    let closeResolve!: (code: number) => void;
-    const closed = new Promise<number>((res) => {
-      closeResolve = res;
-    });
-
-    ws.on("message", (data: Buffer) => {
-      const frame = decodeRelayFrame(new Uint8Array(data));
-      const w = waiters.shift();
-      if (w) {
-        w(frame);
-      } else {
-        frames.push(frame);
-      }
-    });
-    ws.on("close", (code) => {
-      closeResolve(code);
-    });
-    ws.on("open", () => {
-      resolve({
-        ws,
-        frames,
-        closed,
-        nextFrame: () => {
-          const existing = frames.shift();
-          if (existing) return Promise.resolve(existing);
-          return new Promise<RelayFrame>((res) => {
-            waiters.push(res);
-          });
-        },
-      });
-    });
-    ws.on("error", reject);
-  });
-}
 
 describe("P3b Relay Milestone 1 (WS + In-Memory Queue + Auth/PoW/Partitioning)", () => {
   const servers: OrbitRelayServer[] = [];
@@ -86,8 +48,70 @@ describe("P3b Relay Milestone 1 (WS + In-Memory Queue + Auth/PoW/Partitioning)",
     }
   });
 
+  it("binds SEND proof validation to the destination and server nonce", () => {
+    const serverPowNonce = new Uint8Array(16).fill(1);
+    const destInboxId = new Uint8Array(16).fill(2);
+    const options = { serverPowNonce, destInboxId, powEpochBucket: 1, nowMs: 60_000, difficulty: 8 };
+    const powNonce = solvePow(serverPowNonce, destInboxId, 1, 8);
+    expect(verifyPowSolution({ ...options, powNonce })).toBe(true);
+    expect(verifyPowSolution({ ...options, powNonce, destInboxId: new Uint8Array(16).fill(3) })).toBe(false);
+    expect(verifyPowSolution({ ...options, powNonce, serverPowNonce: new Uint8Array(16).fill(4) })).toBe(false);
+  });
+
+  it("rejects a new ID when the dedupe set is full and accepts an existing ID as a duplicate", async () => {
+    const queue = new InMemoryRelayQueue({ maxDedupePerInbox: 1 });
+    const entry = {
+      destInboxHex: "aa".repeat(16), authMode: RELAY_AUTH_MODE.DELIVERY_TOKEN,
+      cryptoVersion: 1, sealedPayload: Uint8Array.of(1), nowMs: 1000,
+    };
+    const envelopeIdHex = "bb".repeat(16);
+    expect(await queue.enqueue({ ...entry, envelopeIdHex })).toMatchObject({ ok: true, status: "queued" });
+    expect(await queue.enqueue({ ...entry, envelopeIdHex })).toMatchObject({ ok: true, status: "duplicate" });
+    expect(await queue.enqueue({ ...entry, envelopeIdHex: "cc".repeat(16) })).toMatchObject({ ok: false });
+    expect((await queue.getInboxStats(entry.destInboxHex)).count).toBe(1);
+  });
+
+  it("reports aggregate SEND and connection rate limits without retaining peer data in telemetry or the queue", async () => {
+    const server = new OrbitRelayServer({
+      relayOrigin: "https://relay.example.com",
+      connectionsPerMinute: 1,
+      sendFramesPerSecond: 1,
+    });
+    servers.push(server);
+    const { port } = await server.listen();
+    const url = `ws://127.0.0.1:${String(port)}/v1/ws/send`;
+    const peer = await connectWs(url, { headers: { "X-Forwarded-For": "192.0.2.8" } });
+    await peer.nextFrame();
+    const inboxId = randomBytes(16);
+    const frame = encodeRelayFrame({
+      opcode: RELAY_OPCODE.SEND, requestId: 1, envelopeId: randomBytes(16),
+      destInboxId: inboxId, cryptoVersion: 1, authMode: RELAY_AUTH_MODE.DELIVERY_TOKEN,
+      token: randomBytes(32), sealedPayload: Uint8Array.of(1),
+    });
+    peer.ws.send(frame);
+    expect(await peer.nextFrame()).toMatchObject({ errorCode: RELAY_ERROR_CODE.INVALID_TOKEN });
+    peer.ws.send(frame);
+    expect(await peer.nextFrame()).toMatchObject({ errorCode: RELAY_ERROR_CODE.RATE_LIMITED });
+    const report = vi.spyOn(console, "error");
+    const log = vi.spyOn(console, "log");
+    const warn = vi.spyOn(console, "warn");
+    try {
+      await expect(connectWs(url, { headers: { "X-Forwarded-For": "192.0.2.99" } })).rejects.toThrow();
+      expect(report).not.toHaveBeenCalled();
+      expect(log).not.toHaveBeenCalled();
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      report.mockRestore();
+      log.mockRestore();
+      warn.mockRestore();
+    }
+    expect(server.getRateLimitCounts()).toEqual({ connection: 1, send: 1 });
+    expect(await server.getRelayQueue().getInboxStats(inboxId.toString("hex"))).toEqual({ count: 0, bytes: 0 });
+    peer.ws.close();
+  });
+
   it("enforces OWNER vs SEND separation, origin canonicalization, tls-exporter guard, and 4001 supersede", async () => {
-    const now = 1_700_000_000_000;
+    let now = 1_700_000_000_000;
     const verifier = new InMemoryTokenVerifier(1000);
     const server = new OrbitRelayServer({
       relayOrigin: "https://RELAY.Example.COM:443/",
@@ -95,6 +119,10 @@ describe("P3b Relay Milestone 1 (WS + In-Memory Queue + Auth/PoW/Partitioning)",
       directTls: false,
       defaultPowDifficulty: 8,
       nowFn: () => now,
+      lookupOwnerAuthHash: (id, device) => Promise.resolve(
+        id === Buffer.from(inboxId).toString("hex") && device === 1
+          ? createHash("sha256").update(ownerKeys.rawPub).digest() : null
+      ),
     });
     servers.push(server);
     const { port } = await server.listen(0, "127.0.0.1");
@@ -118,20 +146,21 @@ describe("P3b Relay Milestone 1 (WS + In-Memory Queue + Auth/PoW/Partitioning)",
     // 2. OWNER auth: mismatched dialed origin fails; tls-exporter rejected when directTls=false; matching origin succeeds
     const ownerKeys = makeEd25519Raw();
     const inboxId = new Uint8Array(randomBytes(16));
-    const owner1 = await connectWs(`ws://127.0.0.1:${String(port)}/v1/ws/owner`);
-    const authCh1 = await owner1.nextFrame();
+    const badOwner = await connectWs(`ws://127.0.0.1:${String(port)}/v1/ws/owner`);
+    const authCh1 = await badOwner.nextFrame();
     if (authCh1.opcode !== RELAY_OPCODE.AUTH_CHALLENGE) throw new Error("expected AUTH_CHALLENGE");
 
     const badOriginTranscript = buildOwnerAuthTranscript({
       dialedOrigin: "https://evil.example:443",
       nonce: authCh1.nonce,
+      serverTsMs: authCh1.serverTsMs,
       inboxId,
       deviceId: 1,
       clientTsMs: now,
       hasTlsExporter: false,
       tlsExporter: new Uint8Array(32),
     });
-    owner1.ws.send(
+    badOwner.ws.send(
       encodeRelayFrame({
         opcode: RELAY_OPCODE.AUTH_RESPONSE,
         requestId: 1,
@@ -144,16 +173,22 @@ describe("P3b Relay Milestone 1 (WS + In-Memory Queue + Auth/PoW/Partitioning)",
         authSig: new Uint8Array(sign(null, Buffer.from(badOriginTranscript), ownerKeys.privateKey)),
       })
     );
-    const badOriginErr = await owner1.nextFrame();
+    const badOriginErr = await badOwner.nextFrame();
     expect(badOriginErr.opcode).toBe(RELAY_OPCODE.ERROR);
     if (badOriginErr.opcode === RELAY_OPCODE.ERROR) {
       expect(badOriginErr.errorCode).toBe(RELAY_ERROR_CODE.UNAUTHORIZED);
     }
 
+    badOwner.ws.close();
+    const owner1 = await connectWs(`ws://127.0.0.1:${String(port)}/v1/ws/owner`);
+    const validChallenge = await owner1.nextFrame();
+    if (validChallenge.opcode !== RELAY_OPCODE.AUTH_CHALLENGE) throw new Error("expected AUTH_CHALLENGE");
+
     // Valid web client (no tls-exporter) with matching canonical origin succeeds
     const goodTranscript = buildOwnerAuthTranscript({
       dialedOrigin: canonicalizeRelayOrigin("https://relay.example.com"),
-      nonce: authCh1.nonce,
+      nonce: validChallenge.nonce,
+      serverTsMs: validChallenge.serverTsMs,
       inboxId,
       deviceId: 1,
       clientTsMs: now,
@@ -176,6 +211,47 @@ describe("P3b Relay Milestone 1 (WS + In-Memory Queue + Auth/PoW/Partitioning)",
     const authOk1 = await owner1.nextFrame();
     expect(authOk1.opcode).toBe(RELAY_OPCODE.AUTH_OK);
 
+    const ownerUrl = `ws://127.0.0.1:${String(port)}/v1/ws/owner`;
+    const unregisteredKeys = makeEd25519Raw();
+    const attempt = async (targetInbox: Uint8Array, keys: typeof ownerKeys, nonce?: Uint8Array, expire = false, hasTlsExporter = false) => {
+      const peer = await connectWs(ownerUrl);
+      const challenge = await peer.nextFrame();
+      if (challenge.opcode !== RELAY_OPCODE.AUTH_CHALLENGE) throw new Error("expected AUTH_CHALLENGE");
+      if (expire) now += 61_000;
+      const fields = {
+        inboxId: targetInbox,
+        deviceId: 1,
+        clientTsMs: now,
+        hasTlsExporter,
+        tlsExporter: new Uint8Array(32),
+      };
+      const transcript = buildOwnerAuthTranscript({
+        ...fields,
+        dialedOrigin: challenge.relayOrigin,
+        nonce: nonce ?? challenge.nonce,
+        serverTsMs: challenge.serverTsMs,
+      });
+      const startedAt = performance.now();
+      peer.ws.send(encodeRelayFrame({
+        ...fields,
+        opcode: RELAY_OPCODE.AUTH_RESPONSE,
+        requestId: 5,
+        authPub: keys.rawPub,
+        authSig: new Uint8Array(sign(null, transcript, keys.privateKey)),
+      }));
+      const response = await peer.nextFrame();
+      expect(performance.now() - startedAt).toBeGreaterThanOrEqual(115);
+      peer.ws.close();
+      return response;
+    };
+    const wrongKey = await attempt(inboxId, unregisteredKeys);
+    expect(wrongKey).toMatchObject({ opcode: RELAY_OPCODE.ERROR, errorCode: RELAY_ERROR_CODE.UNAUTHORIZED });
+    expect(await attempt(randomBytes(16), unregisteredKeys)).toEqual(wrongKey);
+    expect(await attempt(inboxId, ownerKeys, validChallenge.nonce)).toEqual(wrongKey);
+    expect(await attempt(inboxId, ownerKeys, undefined, true)).toEqual(wrongKey);
+    expect(await attempt(inboxId, ownerKeys, undefined, false, true)).toEqual(wrongKey);
+    expect(owner1.ws.readyState).toBe(WebSocket.OPEN);
+
     // 3. Newest OWNER connection wins and closes prior with 4001
     const owner2 = await connectWs(`ws://127.0.0.1:${String(port)}/v1/ws/owner`);
     const authCh2 = await owner2.nextFrame();
@@ -183,6 +259,7 @@ describe("P3b Relay Milestone 1 (WS + In-Memory Queue + Auth/PoW/Partitioning)",
     const t2 = buildOwnerAuthTranscript({
       dialedOrigin: canonicalizeRelayOrigin("https://relay.example.com"),
       nonce: authCh2.nonce,
+      serverTsMs: authCh2.serverTsMs,
       inboxId,
       deviceId: 1,
       clientTsMs: now,
@@ -222,6 +299,10 @@ describe("P3b Relay Milestone 1 (WS + In-Memory Queue + Auth/PoW/Partitioning)",
       tokenVerifier: verifier,
       defaultPowDifficulty: 8,
       nowFn: () => now,
+      lookupOwnerAuthHash: (id, device) => Promise.resolve(
+        id === Buffer.from(inboxId).toString("hex") && device === 1
+          ? createHash("sha256").update(ownerKeys.rawPub).digest() : null
+      ),
     });
     servers.push(server);
     const { port } = await server.listen(0, "127.0.0.1");
@@ -362,6 +443,7 @@ describe("P3b Relay Milestone 1 (WS + In-Memory Queue + Auth/PoW/Partitioning)",
     const tr1 = buildOwnerAuthTranscript({
       dialedOrigin: "https://relay.example.com:443",
       nonce: chO1.nonce,
+      serverTsMs: chO1.serverTsMs,
       inboxId,
       deviceId: 1,
       clientTsMs: now,
@@ -395,6 +477,7 @@ describe("P3b Relay Milestone 1 (WS + In-Memory Queue + Auth/PoW/Partitioning)",
     const tr2 = buildOwnerAuthTranscript({
       dialedOrigin: "https://relay.example.com:443",
       nonce: chO2.nonce,
+      serverTsMs: chO2.serverTsMs,
       inboxId,
       deviceId: 1,
       clientTsMs: now,
@@ -442,6 +525,10 @@ describe("P3b Relay Milestone 1 (WS + In-Memory Queue + Auth/PoW/Partitioning)",
       idleTimeoutMs: 500,
       pingIntervalMs: 0,
       nowFn: () => now,
+      lookupOwnerAuthHash: (id, device) => Promise.resolve(
+        id === Buffer.from(inboxId).toString("hex") && device === 1
+          ? createHash("sha256").update(ownerKeys.rawPub).digest() : null
+      ),
     });
     servers.push(server);
     const { port } = await server.listen(0, "127.0.0.1");
@@ -460,6 +547,7 @@ describe("P3b Relay Milestone 1 (WS + In-Memory Queue + Auth/PoW/Partitioning)",
     const trBad = buildOwnerAuthTranscript({
       dialedOrigin: "https://relay.example.com:443",
       nonce: chBad.nonce,
+      serverTsMs: chBad.serverTsMs,
       inboxId,
       deviceId: 1,
       clientTsMs: staleTs,
@@ -516,6 +604,7 @@ describe("P3b Relay Milestone 1 (WS + In-Memory Queue + Auth/PoW/Partitioning)",
     const trO1 = buildOwnerAuthTranscript({
       dialedOrigin: "https://relay.example.com:443",
       nonce: chO1.nonce,
+      serverTsMs: chO1.serverTsMs,
       inboxId,
       deviceId: 1,
       clientTsMs: now,

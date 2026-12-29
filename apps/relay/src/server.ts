@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import {
   createServer as createHttpServer,
   type IncomingMessage,
@@ -6,6 +6,8 @@ import {
   type ServerResponse,
 } from "node:http";
 import { createServer as createHttpsServer, type Server as HttpsServer } from "node:https";
+import type { Socket } from "node:net";
+import { setTimeout as delay } from "node:timers/promises";
 import { WebSocketServer, type WebSocket } from "ws";
 import {
   canonicalizeRelayOrigin,
@@ -32,9 +34,10 @@ export interface RelayServerOptions {
   readonly relayOrigin: string;
   readonly queue?: RelayQueue;
   readonly tokenVerifier?: TokenVerifier;
+  readonly lookupOwnerAuthHash?: (inboxHex: string, deviceId: number) => Promise<Uint8Array | null>;
   readonly directoryHandler?: DirectoryHttpHandler;
   readonly directTls?: boolean;
-  readonly tlsOptions?: { readonly key: string | Buffer; readonly cert: string | Buffer };
+  readonly tlsOptions?: { readonly key: string | Buffer; readonly cert: string | Buffer; readonly minVersion?: "TLSv1.3" };
   readonly defaultPowDifficulty?: number;
   readonly sessionTtlMs?: number;
   readonly maxClockSkewMs?: number;
@@ -42,28 +45,44 @@ export interface RelayServerOptions {
   readonly pingIntervalMs?: number;
   readonly maxConnections?: number;
   readonly nowFn?: () => number;
-  readonly onOwnerSupersedePublish?: (inboxHex: string, newSessionId: string) => void;
+  readonly ownerRegistry?: {
+    replaceOwner(inboxHex: string, sessionId: string): Promise<string | null>;
+    refreshOwner(inboxHex: string, sessionId: string): Promise<boolean>;
+    releaseOwner(inboxHex: string, sessionId: string): Promise<void>;
+  };
+  readonly notifyQueueReady?: (inboxHex: string) => Promise<void>;
+  readonly connectionsPerMinute?: number;
+  readonly sendFramesPerSecond?: number;
+  readonly sendBytesPerSecond?: number;
   readonly verifyTlsExporter?: (socket: unknown, claimedExporter: Uint8Array) => boolean;
 }
 
 interface OwnerSessionState {
   readonly sessionId: string;
-  readonly inboxHex: string;
+  inboxHex: string;
   readonly ws: WebSocket;
   authenticated: boolean;
+  ready: boolean;
+  authAttempted: boolean;
+  readonly challengeIssuedAtMs: number;
   readonly challengeNonce: Uint8Array;
   readonly serverPowNonce: Uint8Array;
 }
 
 interface SendSessionState {
+  window: { since: number; frames: number; bytes: number };
   readonly sessionId: string;
   readonly ws: WebSocket;
   readonly serverPowNonce: Uint8Array;
 }
 
+const UNKNOWN_OWNER_HASH = randomBytes(32);
+const OWNER_FAILURE_FLOOR_MS = 125;
+
 const ZERO_REF_ID = new Uint8Array(16);
 
 export class OrbitRelayServer {
+  private readonly lookupOwnerAuthHash: NonNullable<RelayServerOptions["lookupOwnerAuthHash"]>;
   private readonly relayOrigin: string;
   private readonly queue: RelayQueue;
   private readonly tokenVerifier: TokenVerifier;
@@ -75,7 +94,18 @@ export class OrbitRelayServer {
   private readonly pingIntervalMs: number;
   private readonly maxConnections: number;
   private readonly nowFn: () => number;
-  private readonly onOwnerSupersedePublish: ((inboxHex: string, newSessionId: string) => void) | undefined;
+  private readonly ownerRegistry: RelayServerOptions["ownerRegistry"];
+  private readonly notifyQueueReady: RelayServerOptions["notifyQueueReady"];
+  private readonly connectionsPerMinute: number;
+  private readonly sendFramesPerSecond: number;
+  private readonly sendBytesPerSecond: number;
+  private readonly peerKey = randomBytes(32);
+  private readonly peerWindows = new Map<string, number>();
+  private peerWindow = -1;
+  private readonly rateLimitCounts = { connection: 0, send: 0 };
+  private readonly tcpSockets = new Set<Socket>();
+  private readonly ownerCleanup = new Set<Promise<void>>();
+  private closing: Promise<void> | undefined;
   private readonly verifyTlsExporter: ((socket: unknown, claimedExporter: Uint8Array) => boolean) | undefined;
   private readonly httpServer: HttpServer | HttpsServer;
   private readonly wss: WebSocketServer;
@@ -84,9 +114,10 @@ export class OrbitRelayServer {
   private readonly lastActivityBySocket = new Map<WebSocket, number>();
   private idleTimer: ReturnType<typeof setInterval> | undefined;
   private draining = false;
-  private seq = 0;
+
 
   public constructor(options: RelayServerOptions) {
+    this.lookupOwnerAuthHash = options.lookupOwnerAuthHash ?? (() => Promise.resolve(null));
     this.relayOrigin = canonicalizeRelayOrigin(options.relayOrigin);
     this.queue = options.queue ?? new InMemoryRelayQueue();
     this.tokenVerifier = options.tokenVerifier ?? new InMemoryTokenVerifier();
@@ -98,16 +129,28 @@ export class OrbitRelayServer {
     this.pingIntervalMs = options.pingIntervalMs ?? 30_000;
     this.maxConnections = options.maxConnections ?? 10_000;
     this.nowFn = options.nowFn ?? (() => Date.now());
-    this.onOwnerSupersedePublish = options.onOwnerSupersedePublish;
+    this.ownerRegistry = options.ownerRegistry;
+    this.notifyQueueReady = options.notifyQueueReady;
+    this.connectionsPerMinute = options.connectionsPerMinute ?? 300;
+    this.sendFramesPerSecond = options.sendFramesPerSecond ?? 120;
+    this.sendBytesPerSecond = options.sendBytesPerSecond ?? 8 * 1024 * 1024;
     this.verifyTlsExporter = options.verifyTlsExporter;
 
     const onHttpRequest = (req: IncomingMessage, res: ServerResponse) => {
+      if (this.draining) {
+        res.writeHead(503, { Connection: "close" });
+        res.end();
+        return;
+      }
       if (options.directoryHandler) {
         void options.directoryHandler.handle(req, res).then((handled) => {
           if (!handled && !res.headersSent) {
             res.writeHead(404);
             res.end();
           }
+        }).catch(() => {
+          if (!res.headersSent) res.writeHead(503);
+          res.end();
         });
       } else {
         res.writeHead(404);
@@ -119,12 +162,24 @@ export class OrbitRelayServer {
       ? createHttpsServer(options.tlsOptions, onHttpRequest)
       : createHttpServer(onHttpRequest);
 
+    this.httpServer.on("connection", (socket: Socket) => {
+      if (this.draining || !this.admitPeer(socket.remoteAddress)) {
+        socket.destroy();
+        return;
+      }
+      this.tcpSockets.add(socket);
+      socket.once("close", () => { this.tcpSockets.delete(socket); });
+    });
     this.wss = new WebSocketServer({
       server: this.httpServer,
       maxPayload: MAX_WS_BINARY_FRAME_BYTES,
     });
 
     this.wss.on("connection", (ws, req) => {
+      if (this.draining) {
+        ws.close(1012, "Restarting");
+        return;
+      }
       if (this.liveSockets.size >= this.maxConnections) {
         ws.close(1013, "Max connections reached");
         return;
@@ -150,6 +205,15 @@ export class OrbitRelayServer {
     if (this.pingIntervalMs > 0) {
       this.idleTimer = setInterval(() => {
         this.sweepIdleAndPing();
+        if (this.ownerRegistry) {
+          const registry = this.ownerRegistry;
+          for (const [inbox, owner] of this.activeOwners) {
+            void registry.refreshOwner(inbox, owner.sessionId).then(async (current) => {
+              if (current) await this.flushInboxToOwner(inbox, owner);
+              else this.handleExternalSupersede(inbox, owner.sessionId);
+            }).catch(() => undefined);
+          }
+        }
       }, Math.min(this.pingIntervalMs, this.idleTimeoutMs));
       this.idleTimer.unref();
     }
@@ -171,8 +235,10 @@ export class OrbitRelayServer {
   }
 
   public async listen(port = 0, host = "127.0.0.1"): Promise<{ readonly port: number; readonly host: string }> {
-    await new Promise<void>((resolve) => {
+    await new Promise<void>((resolve, reject) => {
+      this.httpServer.once("error", reject);
       this.httpServer.listen(port, host, () => {
+        this.httpServer.off("error", reject);
         resolve();
       });
     });
@@ -183,44 +249,72 @@ export class OrbitRelayServer {
     return { port: addr.port, host: addr.address };
   }
 
-  public async close(): Promise<void> {
+  public close(drainMs = 0): Promise<void> {
     this.draining = true;
-    if (this.idleTimer) {
-      clearInterval(this.idleTimer);
-      this.idleTimer = undefined;
+    this.closing ??= this.finishClose(drainMs);
+    return this.closing;
+  }
+
+  private async finishClose(drainMs: number): Promise<void> {
+    if (this.idleTimer) clearInterval(this.idleTimer);
+    const deadline = performance.now() + drainMs;
+    while (this.liveSockets.size && performance.now() < deadline - 1000) {
+      await delay(Math.min(25, deadline - 1000 - performance.now()));
     }
-    for (const ws of this.liveSockets) {
-      try {
-        ws.close(1001, "Server shutting down");
-      } catch {
-        // ignore close error
-      }
-    }
+    for (const ws of this.liveSockets) ws.close(1001, "Server shutting down");
     await new Promise<void>((resolve) => {
+      const timeout = setTimeout(() => {
+        for (const socket of this.tcpSockets) socket.destroy();
+      }, Math.max(0, Math.min(1000, deadline - performance.now())));
       this.wss.close(() => {
         this.httpServer.close(() => {
+          clearTimeout(timeout);
           resolve();
         });
       });
     });
+    await Promise.allSettled(this.ownerCleanup);
   }
 
-  public async handleExternalSupersede(inboxHex: string, newSessionId: string): Promise<void> {
+  public handleExternalSupersede(inboxHex: string, displacedSessionId: string): void {
     const existing = this.activeOwners.get(inboxHex);
-    if (existing && existing.sessionId !== newSessionId) {
-      this.activeOwners.delete(inboxHex);
-      await this.queue.reclaimSession(inboxHex, existing.sessionId);
-      existing.ws.close(RELAY_WS_CLOSE.SUPERSEDED, "SUPERSEDED");
+    if (existing?.sessionId !== displacedSessionId) return;
+    this.activeOwners.delete(inboxHex);
+    existing.ws.close(RELAY_WS_CLOSE.SUPERSEDED, "SUPERSEDED");
+  }
+
+  public async handleQueueReady(inboxHex: string): Promise<void> {
+    const owner = this.activeOwners.get(inboxHex);
+    if (owner) await this.flushInboxToOwner(inboxHex, owner);
+  }
+
+  public getRateLimitCounts(): Readonly<{ connection: number; send: number }> {
+    return { ...this.rateLimitCounts };
+  }
+
+  private admitPeer(address: string | undefined): boolean {
+    const window = Math.floor(this.nowFn() / 60_000);
+    if (this.peerWindow !== window) {
+      this.peerWindow = window;
+      this.peerWindows.clear();
     }
+    const tag = createHmac("sha256", this.peerKey).update(address ?? "").digest("hex");
+    const count = this.peerWindows.get(tag);
+    if ((count === undefined && this.peerWindows.size >= 8192) ||
+        (count ?? 0) >= this.connectionsPerMinute) {
+      this.rateLimitCounts.connection += 1;
+      return false;
+    }
+    this.peerWindows.set(tag, (count ?? 0) + 1);
+    return true;
   }
 
   public getRelayQueue(): RelayQueue {
     return this.queue;
   }
 
-  private nextSessionId(): string {
-    this.seq += 1;
-    return `sess-${String(this.seq)}`;
+  private accepting(ws: WebSocket): boolean {
+    return !this.draining && ws.readyState === ws.OPEN;
   }
 
   private sendFrame(ws: WebSocket, bytes: Uint8Array): void {
@@ -244,10 +338,13 @@ export class OrbitRelayServer {
 
   private handleOwnerConnection(ws: WebSocket, rawSocket: unknown): void {
     const session: OwnerSessionState = {
-      sessionId: this.nextSessionId(),
+      sessionId: randomUUID(),
       inboxHex: "",
       ws,
       authenticated: false,
+      ready: false,
+      authAttempted: false,
+      challengeIssuedAtMs: this.nowFn(),
       challengeNonce: new Uint8Array(randomBytes(32)),
       serverPowNonce: new Uint8Array(randomBytes(16)),
     };
@@ -260,13 +357,13 @@ export class OrbitRelayServer {
         relayOrigin: this.relayOrigin,
         nonce: session.challengeNonce,
         serverPowNonce: session.serverPowNonce,
-        serverTsMs: this.nowFn(),
+        serverTsMs: session.challengeIssuedAtMs,
         defaultPowDifficulty: this.defaultPowDifficulty,
       })
     );
 
     ws.on("message", (data: Buffer | ArrayBuffer | Buffer[], isBinary: boolean) => {
-      void this.onOwnerMessage(session, rawSocket, data, isBinary);
+      void this.onOwnerMessage(session, rawSocket, data, isBinary).catch(() => { ws.close(1011); });
     });
 
     ws.on("close", () => {
@@ -276,7 +373,13 @@ export class OrbitRelayServer {
         if (current?.sessionId === session.sessionId) {
           this.activeOwners.delete(session.inboxHex);
         }
-        void this.queue.reclaimSession(session.inboxHex, session.sessionId);
+        const cleanup = (async () => {
+          await this.queue.reclaimSession(session.inboxHex, session.sessionId);
+          await this.ownerRegistry?.releaseOwner(session.inboxHex, session.sessionId);
+          await this.notifyQueueReady?.(session.inboxHex);
+        })().catch(() => undefined);
+        this.ownerCleanup.add(cleanup);
+        void cleanup.finally(() => { this.ownerCleanup.delete(cleanup); });
       }
     });
   }
@@ -319,52 +422,69 @@ export class OrbitRelayServer {
     }
 
     if (!session.authenticated) {
-      if (frame.opcode !== RELAY_OPCODE.AUTH_RESPONSE) {
+      if (frame.opcode !== RELAY_OPCODE.AUTH_RESPONSE || session.authAttempted) {
         this.sendError(session.ws, frame.requestId, RELAY_ERROR_CODE.UNAUTHORIZED);
         return;
       }
-      if (frame.hasTlsExporter && !this.directTls) {
-        this.sendError(session.ws, frame.requestId, RELAY_ERROR_CODE.UNAUTHORIZED);
-        return;
-      }
-      if (frame.hasTlsExporter && this.verifyTlsExporter && !this.verifyTlsExporter(rawSocket, frame.tlsExporter)) {
-        this.sendError(session.ws, frame.requestId, RELAY_ERROR_CODE.UNAUTHORIZED);
-        return;
-      }
+      session.authAttempted = true;
+      const startedAt = performance.now();
       const nowMs = this.nowFn();
-      if (Math.abs(nowMs - frame.clientTsMs) > this.maxClockSkewMs) {
-        this.sendError(session.ws, frame.requestId, RELAY_ERROR_CODE.UNAUTHORIZED);
-        return;
-      }
       const transcript = buildOwnerAuthTranscript({
         dialedOrigin: this.relayOrigin,
         nonce: session.challengeNonce,
+        serverTsMs: session.challengeIssuedAtMs,
         inboxId: frame.inboxId,
         deviceId: frame.deviceId,
         clientTsMs: frame.clientTsMs,
         hasTlsExporter: frame.hasTlsExporter,
         tlsExporter: frame.tlsExporter,
       });
-      if (!verifyEd25519Raw(frame.authPub, transcript, frame.authSig)) {
+      const inboxHex = Buffer.from(frame.inboxId).toString("hex");
+      const registered = await this.lookupOwnerAuthHash(inboxHex, frame.deviceId).catch(() => null);
+      const pinned = registered?.length === 32 ? registered : null;
+      const pubHash = createHash("sha256").update(frame.authPub).digest();
+      const pinMatches = timingSafeEqual(pubHash, pinned ?? UNKNOWN_OWNER_HASH);
+      const signatureValid = verifyEd25519Raw(frame.authPub, transcript, frame.authSig);
+      const exporterValid = !frame.hasTlsExporter ||
+        (this.directTls && this.verifyTlsExporter?.(rawSocket, frame.tlsExporter) === true);
+      const challengeAge = nowMs - session.challengeIssuedAtMs;
+      if (!pinned || !pinMatches || !signatureValid || !exporterValid ||
+          challengeAge < 0 || challengeAge > this.maxClockSkewMs ||
+          Math.abs(nowMs - frame.clientTsMs) > this.maxClockSkewMs) {
+        await delay(Math.max(0, OWNER_FAILURE_FLOOR_MS - (performance.now() - startedAt)));
         this.sendError(session.ws, frame.requestId, RELAY_ERROR_CODE.UNAUTHORIZED);
         return;
       }
+      if (!this.accepting(session.ws)) return;
 
-      const inboxHex = Buffer.from(frame.inboxId).toString("hex");
-      const prior = this.activeOwners.get(inboxHex);
-      if (prior && prior.sessionId !== session.sessionId) {
-        this.activeOwners.delete(inboxHex);
-        await this.queue.reclaimSession(inboxHex, prior.sessionId);
-        prior.ws.close(RELAY_WS_CLOSE.SUPERSEDED, "SUPERSEDED");
+      const previous = await this.ownerRegistry?.replaceOwner(inboxHex, session.sessionId);
+      if (previous) await this.queue.reclaimSession(inboxHex, previous);
+      if (!this.accepting(session.ws)) {
+        await this.ownerRegistry?.releaseOwner(inboxHex, session.sessionId);
+        return;
       }
-
-      const mutableSession = session as { inboxHex: string; authenticated: boolean };
-      mutableSession.inboxHex = inboxHex;
-      mutableSession.authenticated = true;
+      if (this.ownerRegistry && !await this.ownerRegistry.refreshOwner(inboxHex, session.sessionId)) {
+        session.ws.close(RELAY_WS_CLOSE.SUPERSEDED, "SUPERSEDED");
+        return;
+      }
+      const prior = this.activeOwners.get(inboxHex);
+      session.inboxHex = inboxHex;
+      session.authenticated = true;
       this.activeOwners.set(inboxHex, session);
-      this.onOwnerSupersedePublish?.(inboxHex, session.sessionId);
+      if (prior && prior.sessionId !== session.sessionId) {
+        prior.ws.close(RELAY_WS_CLOSE.SUPERSEDED, "SUPERSEDED");
+        await this.queue.reclaimSession(inboxHex, prior.sessionId);
+      }
+      if (this.activeOwners.get(inboxHex) !== session) return;
 
       const stats = await this.queue.getInboxStats(inboxHex);
+      if (this.activeOwners.get(inboxHex) !== session) return;
+      if (this.ownerRegistry && !await this.ownerRegistry.refreshOwner(inboxHex, session.sessionId)) {
+        this.handleExternalSupersede(inboxHex, session.sessionId);
+        return;
+      }
+      if (this.activeOwners.get(inboxHex) !== session) return;
+      session.ready = true;
       this.sendFrame(
         session.ws,
         encodeRelayFrame({
@@ -379,7 +499,7 @@ export class OrbitRelayServer {
       return;
     }
 
-    if (frame.opcode === RELAY_OPCODE.DELIVER_ACK) {
+    if (frame.opcode === RELAY_OPCODE.DELIVER_ACK && this.activeOwners.get(session.inboxHex) === session) {
       const deliveryIdHex = Buffer.from(frame.deliveryId).toString("hex");
       const acked = await this.queue.ack(session.inboxHex, deliveryIdHex, session.sessionId);
       if (acked) {
@@ -392,7 +512,7 @@ export class OrbitRelayServer {
   }
 
   private async flushInboxToOwner(inboxHex: string, owner: OwnerSessionState): Promise<void> {
-    if (!owner.authenticated || owner.ws.readyState !== owner.ws.OPEN) return;
+    if (!owner.ready || this.activeOwners.get(inboxHex) !== owner || owner.ws.readyState !== owner.ws.OPEN) return;
     const batch = await this.queue.claimBatch(inboxHex, owner.sessionId, 64, this.nowFn());
     for (const item of batch) {
       this.sendFrame(
@@ -411,7 +531,8 @@ export class OrbitRelayServer {
 
   private handleSendConnection(ws: WebSocket): void {
     const session: SendSessionState = {
-      sessionId: this.nextSessionId(),
+      window: { since: this.nowFn(), frames: 0, bytes: 0 },
+      sessionId: randomUUID(),
       ws,
       serverPowNonce: new Uint8Array(randomBytes(16)),
     };
@@ -429,7 +550,7 @@ export class OrbitRelayServer {
     );
 
     ws.on("message", (data: Buffer | ArrayBuffer | Buffer[], isBinary: boolean) => {
-      void this.onSendMessage(session, data, isBinary);
+      void this.onSendMessage(session, data, isBinary).catch(() => { ws.close(1011); });
     });
 
     ws.on("close", () => {
@@ -483,12 +604,20 @@ export class OrbitRelayServer {
       return;
     }
 
-    if (this.draining) {
+    if (!this.accepting(session.ws)) {
       this.sendError(session.ws, frame.requestId, RELAY_ERROR_CODE.RETRY_LATER, frame.envelopeId, 5000);
       return;
     }
 
     const nowMs = this.nowFn();
+    if (nowMs - session.window.since >= 1000) session.window = { since: nowMs, frames: 0, bytes: 0 };
+    session.window.frames += 1;
+    session.window.bytes += frame.sealedPayload.byteLength;
+    if (session.window.frames > this.sendFramesPerSecond || session.window.bytes > this.sendBytesPerSecond) {
+      this.rateLimitCounts.send += 1;
+      this.sendError(session.ws, frame.requestId, RELAY_ERROR_CODE.RATE_LIMITED, frame.envelopeId, 1000);
+      return;
+    }
     const destInboxHex = Buffer.from(frame.destInboxId).toString("hex");
     const tokenOk = await this.tokenVerifier.verifyToken(destInboxHex, frame.authMode, frame.token, nowMs);
     if (!tokenOk) {
@@ -514,6 +643,10 @@ export class OrbitRelayServer {
       }
     }
 
+    if (!this.accepting(session.ws)) {
+      this.sendError(session.ws, frame.requestId, RELAY_ERROR_CODE.RETRY_LATER, frame.envelopeId, 5000);
+      return;
+    }
     const enq = await this.queue.enqueue({
       envelopeIdHex: Buffer.from(frame.envelopeId).toString("hex"),
       destInboxHex,
@@ -538,10 +671,8 @@ export class OrbitRelayServer {
       })
     );
 
-    const activeOwner = this.activeOwners.get(destInboxHex);
-    if (activeOwner) {
-      await this.flushInboxToOwner(destInboxHex, activeOwner);
-    }
+    await this.handleQueueReady(destInboxHex);
+    await this.notifyQueueReady?.(destInboxHex);
   }
 }
 

@@ -1,0 +1,73 @@
+
+ RUN  v3.2.7 C:/Aagosh/CODE/Orbit
+
+ ❯ packages/core/tests/p2j_symmetry_sim.test.ts (2 tests | 1 failed | 1 skipped) 5821ms
+   ↓ Core v1 rc4 Symmetry & Model-Based Simulation (Item 2) > supports >= 4 alternating DH ratchet turns in both initiator and responder roles via prepareOutbound/receiveEnvelope
+   × Core v1 rc4 Symmetry & Model-Based Simulation (Item 2) > fast-check stateful model simulation: loss, dup, reorder, delay, rotation, restart, glare via prepareOutbound/receiveEnvelope only 5820ms
+     → Property failed after 1 tests
+{ seed: 1190906523, path: "0:5:5", endOnFailure: true }
+Counterexample: [[{"op":"sendA","text":" "},{"op":"sendB","text":" "},{"op":"deliver","idxSeed":3,"dup":false},{"op":"sendA","text":" "},{"op":"deliver","idxSeed":3,"dup":false},{"op":"sendA","text":" "},{"op":"deliver","idxSeed":0,"dup":false}]]
+Shrunk 2 time(s)
+Got OrbitCryptoError: INVALID_PN: pn cannot be less than Nr on existing chain
+    at ratchetDecrypt (C:\Aagosh\CODE\Orbit\packages\core\src\ratchet.ts:356:15)
+    at decryptOnExisting (C:\Aagosh\CODE\Orbit\packages\core\src\receive.ts:243:19)
+    at Module.receiveEnvelope (C:\Aagosh\CODE\Orbit\packages\core\src\receive.ts:280:14)
+    at deliverOne (C:\Aagosh\CODE\Orbit\packages\core\tests\p2j_symmetry_sim.test.ts:217:30)
+    at C:\Aagosh\CODE\Orbit\packages\core\tests\p2j_symmetry_sim.test.ts:348:13
+    at Property.predicate (file:///C:/Aagosh/CODE/Orbit/node_modules/.pnpm/fast-check@3.23.2/node_modules/fast-check/lib/esm/check/property/Property.js:14:54)
+    at Property.run (file:///C:/Aagosh/CODE/Orbit/node_modules/.pnpm/fast-check@3.23.2/node_modules/fast-check/lib/esm/check/property/Property.generic.js:46:33)
+    at runIt (file:///C:/Aagosh/CODE/Orbit/node_modules/.pnpm/fast-check@3.23.2/node_modules/fast-check/lib/esm/check/runner/Runner.js:18:30)
+    at check (file:///C:/Aagosh/CODE/Orbit/node_modules/.pnpm/fast-check@3.23.2/node_modules/fast-check/lib/esm/check/runner/Runner.js:62:11)
+    at Module.assert (file:///C:/Aagosh/CODE/Orbit/node_modules/.pnpm/fast-check@3.23.2/node_modules/fast-check/lib/esm/check/runner/Runner.js:65:17)
+
+Hint: Enable verbose mode in order to have the list of all failing values encountered during the run
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  packages/core/tests/p2j_symmetry_sim.test.ts > Core v1 rc4 Symmetry & Model-Based Simulation (Item 2) > fast-check stateful model simulation: loss, dup, reorder, delay, rotation, restart, glare via prepareOutbound/receiveEnvelope only
+Error: Property failed after 1 tests
+{ seed: 1190906523, path: "0:5:5", endOnFailure: true }
+Counterexample: [[{"op":"sendA","text":" "},{"op":"sendB","text":" "},{"op":"deliver","idxSeed":3,"dup":false},{"op":"sendA","text":" "},{"op":"deliver","idxSeed":3,"dup":false},{"op":"sendA","text":" "},{"op":"deliver","idxSeed":0,"dup":false}]]
+Shrunk 2 time(s)
+Got OrbitCryptoError: INVALID_PN: pn cannot be less than Nr on existing chain
+    at ratchetDecrypt (C:\Aagosh\CODE\Orbit\packages\core\src\ratchet.ts:356:15)
+    at decryptOnExisting (C:\Aagosh\CODE\Orbit\packages\core\src\receive.ts:243:19)
+    at Module.receiveEnvelope (C:\Aagosh\CODE\Orbit\packages\core\src\receive.ts:280:14)
+    at deliverOne (C:\Aagosh\CODE\Orbit\packages\core\tests\p2j_symmetry_sim.test.ts:217:30)
+    at C:\Aagosh\CODE\Orbit\packages\core\tests\p2j_symmetry_sim.test.ts:348:13
+    at Property.predicate (file:///C:/Aagosh/CODE/Orbit/node_modules/.pnpm/fast-check@3.23.2/node_modules/fast-check/lib/esm/check/property/Property.js:14:54)
+    at Property.run (file:///C:/Aagosh/CODE/Orbit/node_modules/.pnpm/fast-check@3.23.2/node_modules/fast-check/lib/esm/check/property/Property.generic.js:46:33)
+    at runIt (file:///C:/Aagosh/CODE/Orbit/node_modules/.pnpm/fast-check@3.23.2/node_modules/fast-check/lib/esm/check/runner/Runner.js:18:30)
+    at check (file:///C:/Aagosh/CODE/Orbit/node_modules/.pnpm/fast-check@3.23.2/node_modules/fast-check/lib/esm/check/runner/Runner.js:62:11)
+    at Module.assert (file:///C:/Aagosh/CODE/Orbit/node_modules/.pnpm/fast-check@3.23.2/node_modules/fast-check/lib/esm/check/runner/Runner.js:65:17)
+
+Hint: Enable verbose mode in order to have the list of all failing values encountered during the run
+ ❯ ratchetDecrypt packages/core/src/ratchet.ts:356:15
+    354|       // Skip remaining keys on previous receiving chain
+    355|       if (packet.header.pn < working.Nr) {
+    356|         throw new OrbitCryptoError("INVALID_PN", "pn cannot be less th…
+       |               ^
+    357|       }
+    358|       if (packet.header.pn - working.Nr > MAX_SKIP_PER_CALL) {
+ ❯ decryptOnExisting packages/core/src/receive.ts:243:19
+ ❯ Module.receiveEnvelope packages/core/src/receive.ts:280:14
+ ❯ deliverOne packages/core/tests/p2j_symmetry_sim.test.ts:217:30
+ ❯ packages/core/tests/p2j_symmetry_sim.test.ts:348:13
+ ❯ Property.predicate node_modules/.pnpm/fast-check@3.23.2/node_modules/fast-check/lib/esm/check/property/Property.js:14:54
+ ❯ Property.run node_modules/.pnpm/fast-check@3.23.2/node_modules/fast-check/lib/esm/check/property/Property.generic.js:46:33
+ ❯ runIt node_modules/.pnpm/fast-check@3.23.2/node_modules/fast-check/lib/esm/check/runner/Runner.js:18:30
+ ❯ check node_modules/.pnpm/fast-check@3.23.2/node_modules/fast-check/lib/esm/check/runner/Runner.js:62:11
+ ❯ Module.assert node_modules/.pnpm/fast-check@3.23.2/node_modules/fast-check/lib/esm/check/runner/Runner.js:65:17
+ ❯ buildError node_modules/.pnpm/fast-check@3.23.2/node_modules/fast-check/lib/esm/check/runner/utils/RunDetailsFormatter.js:126:15
+ ❯ throwIfFailed node_modules/.pnpm/fast-check@3.23.2/node_modules/fast-check/lib/esm/check/runner/utils/RunDetailsFormatter.js:138:11
+ ❯ reportRunDetails node_modules/.pnpm/fast-check@3.23.2/node_modules/fast-check/lib/esm/check/runner/utils/RunDetailsFormatter.js:151:16
+ ❯ Module.assert node_modules/.pnpm/fast-check@3.23.2/node_modules/fast-check/lib/esm/check/runner/Runner.js:69:9
+ ❯ packages/core/tests/p2j_symmetry_sim.test.ts:181:8
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 1 skipped (2)
+   Start at  22:17:04
+   Duration  9.17s (transform 286ms, setup 0ms, collect 2.29s, tests 5.82s, environment 0ms, prepare 454ms)

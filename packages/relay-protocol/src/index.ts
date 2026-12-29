@@ -241,6 +241,30 @@ class Writer {
   }
 }
 
+export function buildOwnerAuthTranscript(options: {
+  readonly dialedOrigin: string;
+  readonly nonce: Uint8Array;
+  readonly inboxId: Uint8Array;
+  readonly deviceId: number;
+  readonly serverTsMs: number;
+  readonly clientTsMs: number;
+  readonly hasTlsExporter: boolean;
+  readonly tlsExporter: Uint8Array;
+}): Uint8Array {
+  const encoder = new TextEncoder();
+  return new Writer()
+    .varU16(encoder.encode("Orbit-Relay-AuthSig-v1"))
+    .varU16(encoder.encode(canonicalizeRelayOrigin(options.dialedOrigin)))
+    .u8(options.hasTlsExporter ? 1 : 0)
+    .fixed(options.tlsExporter, 32, "TLS exporter")
+    .fixed(options.inboxId, 16, "inbox ID")
+    .u32(options.deviceId)
+    .fixed(options.nonce, 32, "owner challenge nonce")
+    .u64(options.serverTsMs)
+    .u64(options.clientTsMs)
+    .done();
+}
+
 class Reader {
   private readonly view: DataView;
   private off = 0;

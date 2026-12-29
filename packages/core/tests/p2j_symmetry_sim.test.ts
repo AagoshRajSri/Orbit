@@ -142,6 +142,7 @@ describe("Core v1 rc4 Symmetry & Model-Based Simulation (Item 2)", () => {
       pubBundle: core.PublicPrekeyBundle;
       session: core.RatchetState | null;
       glarePair: core.GlareSessionPair | null;
+      latestPeerSentAtMs?: number | undefined;
       awaitingFirstReply: boolean;
       handshakeStartedAtMs: number;
       initCountSent: number;
@@ -160,8 +161,7 @@ describe("Core v1 rc4 Symmetry & Model-Based Simulation (Item 2)", () => {
       readonly idHex: string;
     }
 
-    const createParty = (t0: number): PartyState => {
-      const identity = id(1);
+    const createParty = (t0: number, identity: core.LongTermIdentity): PartyState => {
       const gen = core.generatePrekeyBundle(identity, { nowMs: t0 });
       return {
         identity,
@@ -193,10 +193,16 @@ describe("Core v1 rc4 Symmetry & Model-Based Simulation (Item 2)", () => {
           ),
           { minLength: 6, maxLength: 20 }
         ),
-        (cmds) => {
+        fc.boolean(),
+        (cmds, reverseGlareOrder) => {
           let now = 1_700_000_000_000;
-          const a = createParty(now);
-          const b = createParty(now);
+          const identities = [id(1, new Uint8Array(32).fill(1)), id(1, new Uint8Array(32).fill(2))].sort((a, b) =>
+            core.bytesToHex(b.ikSigPub).localeCompare(core.bytesToHex(a.ikSigPub)));
+          if (reverseGlareOrder) identities.reverse();
+          const [first, second] = identities;
+          if (!first || !second) throw new Error("Missing test identities");
+          const a = createParty(now, first);
+          const b = createParty(now, second);
           const network: WireMsg[] = [];
           const sentById = new Map<string, WireMsg>();
           let msgSeq = 0;
@@ -211,6 +217,7 @@ describe("Core v1 rc4 Symmetry & Model-Based Simulation (Item 2)", () => {
                 state: target.session,
                 awaitingFirstReply: target.awaitingFirstReply,
                 glarePair: target.glarePair ?? undefined,
+                latestPeerSentAtMs: target.latestPeerSentAtMs,
               });
             }
             const res = core.receiveEnvelope({
@@ -227,6 +234,7 @@ describe("Core v1 rc4 Symmetry & Model-Based Simulation (Item 2)", () => {
             });
 
             if (res.kind === "message") {
+              target.latestPeerSentAtMs = res.latestPeerSentAtMs;
               // At-most-once delivery to app invariant
               expect(target.deliveredAppIds.has(msg.idHex)).toBe(false);
               target.deliveredAppIds.add(msg.idHex);
@@ -373,7 +381,15 @@ describe("Core v1 rc4 Symmetry & Model-Based Simulation (Item 2)", () => {
           }
         }
       ),
-      { numRuns: 10 }
+      {
+        numRuns: 10,
+        examples: [[[
+          { op: "sendA", text: " " }, { op: "sendB", text: " " },
+          { op: "deliver", idxSeed: 3, dup: false }, { op: "sendA", text: " " },
+          { op: "deliver", idxSeed: 3, dup: false }, { op: "sendA", text: "." },
+          { op: "deliver", idxSeed: 8, dup: false },
+        ], false]],
+      }
     );
   }, 30_000);
 });

@@ -1,6 +1,6 @@
 # ADR 0009: Rate Limiting Without IP Logging
 
-- **Status:** Accepted (P3a Architecture — no relay feature code yet)
+- **Status:** Accepted (process-local connection and SEND limits implemented)
 - **Date:** 2026-12-06
 - **Related:** [`THREAT_MODEL.md`](../THREAT_MODEL.md), [`CLAIMS.md`](../CLAIMS.md) C-04, [`RELAY_PROTOCOL.md`](../spec/RELAY_PROTOCOL.md) §3–§5
 
@@ -23,6 +23,10 @@ Orbit guarantees **zero IP logging** in application logs, databases, and Redis (
    - **Strict Privacy Invariant:** Raw IP addresses and IP-derived counters are **NEVER** written to stdout/stderr logs, error reports, metrics exporters, SQLite/Postgres, or Redis. On process exit, `boot_ephemeral_key` and all in-memory counters vanish.
 
 ---
+
+## Current implementation
+
+The TCP admission guard uses a per-boot HMAC of the raw peer address, a one-minute window, and a bounded in-process table. SEND uses per-connection frame and payload-byte limits. The server exposes aggregate rejection counts without address labels. Shared Redis rate-limit buckets per token and target inbox, plus adaptive PoW, remain deferred.
 
 ## Tradeoffs Documented
 

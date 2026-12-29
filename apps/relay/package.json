@@ -4,17 +4,22 @@
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
+  "files": ["dist"],
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "dependencies": {
-    "@orbit/relay-protocol": "workspace:*"
+    "@orbit/core": "workspace:*",
+    "@orbit/relay-protocol": "workspace:*",
+    "ioredis": "^6.1.1",
+    "pg": "^8.23.1",
+    "ws": "8.23.1"
   },
   "devDependencies": {
-    "ioredis": "^6.1.1"
+    "@types/pg": "^8.23.1"
   },
   "scripts": {
+    "start": "node dist/main.js",
     "build": "tsc -b",
     "typecheck": "tsc --noEmit"
   }
 }
-

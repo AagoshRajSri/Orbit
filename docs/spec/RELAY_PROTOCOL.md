@@ -1,6 +1,6 @@
 # Orbit Blind Relay & Directory Protocol Specification (`v1` — P3b)
 
-- **Status:** P3b Active Implementation (P2d/P2e/P2f/P3a gates closed; `packages/relay-protocol` codec & vectors frozen, `apps/relay` Milestone 1 in-memory WS skeleton complete, Milestone 2 Redis/Postgres in progress)
+- **Status:** P3b Active Implementation (P2d/P2e/P2f/P3a gates closed; `packages/relay-protocol` codec & vectors frozen, `apps/relay` Milestone 1 and Milestone 2 partial; see [coverage](../RELAY_COVERAGE.md))
 - **Date:** 2026-12-10
 - **Related:** [`ORBIT_PROTOCOL.md`](ORBIT_PROTOCOL.md) §8, [`ARCHITECTURE.md`](../ARCHITECTURE.md), [`THREAT_MODEL.md`](../THREAT_MODEL.md), [ADR 0005](../adr/0005-relay-websocket-transport-ws.md), [ADR 0006](../adr/0006-ram-only-redis-queue-and-adaptive-pow.md), [ADR 0007](../adr/0007-p3-relay-performance-targets.md), [ADR 0008](../adr/0008-key-directory-store-postgres.md), [ADR 0009](../adr/0009-rate-limiting-without-ip-logging.md)
 
@@ -63,11 +63,11 @@ Single source of truth: `@orbit/core`'s `SealedEnvelope` does **not** carry `tok
 2. **`0x02` `AUTH_RESPONSE` (Client -> Relay):**
    `inbox_id (16 B) || device_id (u32) || client_ts_ms (u64) || has_tls_exporter (u8) || tls_exporter (32 B, zeros if has_tls_exporter=0) || auth_pub (32 B) || auth_sig (64 B)`
    - **Required Origin Binding & Canonical Origin Format:** Both client and relay MUST canonicalize origin strings to `scheme://punycode_host:explicit_port` with lowercase scheme/host, explicit port (including `:443`), and **no trailing slash** (e.g. `wss://relay.example.com:443`). The client MUST verify `challenge.relay_origin === dialed_origin` (aborting immediately if they differ) and MUST sign the **`dialed_origin`** it actually connected to (never the untrusted challenge field).
-   - **Optional Native Channel Binding (RFC 9266 `tls-exporter` — Direct TLS Only):** `has_tls_exporter = 1` is supported **only when the relay terminates TLS 1.3 directly** on the Node `TLSSocket` (`TLSSocket.prototype.exportKeyingMaterial(32, "EXPORTER-Channel-Binding", Buffer.alloc(0))` verified on Node `v22.13.1`). If direct TLS termination is disabled (unsupported proxy mode), the relay MUST disable `tls-exporter` and reject `has_tls_exporter = 1` with `ERROR(BAD_FRAME)`. **Web browser clients cannot access `tls-exporter` via browser WebSocket APIs** and set `has_tls_exporter = 0` + `0^32` (relying on required canonical `dialed_origin` binding + TLS 1.3 WebPKI).
+   - **Optional Native Channel Binding (RFC 9266 `tls-exporter` — Direct TLS Only):** `has_tls_exporter = 1` is supported **only when the relay terminates TLS 1.3 directly** on the Node `TLSSocket` (`TLSSocket.prototype.exportKeyingMaterial(32, "EXPORTER-Channel-Binding", Buffer.alloc(0))` verified on Node `v22.13.1`). If direct TLS termination is disabled (unsupported proxy mode), the relay MUST disable `tls-exporter` and reject `has_tls_exporter = 1` with `ERROR(UNAUTHORIZED)`. **Web browser clients cannot access `tls-exporter` via browser WebSocket APIs** and set `has_tls_exporter = 0` + `0^32` (relying on required canonical `dialed_origin` binding + TLS 1.3 WebPKI).
    - `auth_sig = Ed25519_Sign(auth_priv, lp("Orbit-Relay-AuthSig-v1") || lp(dialed_origin) || has_tls_exporter || tls_exporter || inbox_id || device_id || nonce || server_ts_ms || client_ts_ms)`.
    - Relay verifies `SHA-256(auth_pub) == auth_pub_hash`, `|server_ts_ms - client_ts_ms| <= 60_000 ms` (`60 s`), `tls_exporter` match whenever `has_tls_exporter == 1`, and `Ed25519_Verify(auth_pub, ..., auth_sig)` against its own canonical `relay_origin`. **A challenge forwarded from another relay fails origin verification.**
 3. **`0x03` `AUTH_OK` (Relay -> Client):** `session_ttl_ms (u32) || active_queue_count (u32) || active_queue_bytes (u64)`
-   - **`OWNER` Multi-Session Rule (Single Device & Cross-Instance Supersede):** For any `(inbox_id, device_id)`, **newest authenticated `OWNER` connection wins** — upon `AUTH_OK`, the relay closes any local prior `OWNER` WebSocket AND publishes `(inbox_id, device_id, new_conn_id)` on Redis `PUB/SUB` channel `orbit:owner:supersede` so any other relay instance holding a prior `OWNER` socket immediately closes it with WebSocket close code `4001` (`SUPERSEDED`). **Clients MUST NOT auto-reconnect after receiving close code `4001`.**
+   - **`OWNER` Multi-Session Rule (Single Device & Cross-Instance Supersede):** For any `(inbox_id, device_id)`, **newest authenticated `OWNER` connection wins** — before `AUTH_OK`, the relay atomically replaces the current session and publishes the inbox ID and displaced connection ID on `orbit:owner:supersede`. The directory pins exactly one device per inbox. Redis queue claims and acknowledgements are fenced by the current session ID. A subscriber holding the displaced session closes it with WebSocket close code `4001` (`SUPERSEDED`). **Clients MUST NOT auto-reconnect after receiving close code `4001`.**
 
 ### 3.2 `ANONYMOUS SEND` Challenge & Envelope Routing (`0x04`, `0x10` – `0x13`)
 
@@ -140,9 +140,19 @@ Single source of truth: `@orbit/core`'s `SealedEnvelope` does **not** carry `tok
 
 ---
 
+### Registration pinning
+
+The first valid registration pins `IK_sig`, the device ID, and `auth_pub_hash`. Send the canonical encoded signed bundle as lowercase `bundleHex`. The directory verifies its identity binding, bundle signature, routing ID, device ID, and public keys. The owner signs the UTF-8 registration proof `Orbit-Dir-Register-v1|<inboxHex>|<authPubHashHex>`. Existing pins cannot be replaced by registration. The relay hashes the presented owner key and compares against the registered pin using a constant-time comparison. Unknown inbox and incorrect-key requests share the same error and a common minimum rejection delay.
+
+The directory cannot establish who first chose a random inbox ID. A valid first registration with different keys can deny use of that ID. Every invite must carry the initiator-verified identity keys or fingerprint, and the client must reject fetched bundles whose identity differs from that pin. Obtain the invite or fingerprint over a trusted channel and create a fresh inbox if the intended ID was already claimed.
+
+Directory mutation proofs use `Orbit-Dir-Mutation-v1|<action>|<inboxHex>|<target>|<digest>`. The digest is lowercase SHA-256 hex over the UTF-8 JSON body with `ownerSigHex` omitted, recursively ordered object keys, and normal JSON scalar encoding. Array order is preserved. The target is the token hash for revocation and empty for other mutations. Existing operation-specific sequence checks still apply.
+
+During shutdown, the relay rejects new directory traffic and SEND admission, keeps existing OWNER acknowledgements available during the drain window, and force-closes lingering sockets at its deadline. Connection admission uses short-lived, bounded, process-local counters keyed by a per-boot HMAC of the peer address. Each SEND connection also has a process-local frame and payload-byte budget. The only rate-limit telemetry is aggregate rejection counts per limit class. Peer addresses and derived tags are excluded from telemetry and shared storage.
+
 ## 7. Failing-First Test List for P3b
 
-1. `relay_rejects_startup_when_redis_persistence_enabled_or_not_noeviction` (plus `ORBIT_ALLOW_MANAGED_REDIS_CONFIG_SKIP=1`).
+1. `relay_rejects_startup_when_redis_persistence_enabled_or_not_noeviction`.
 2. `relay_send_session_cannot_read_or_ack_any_queue_and_leaks_no_sender_inbox`.
 3. `relay_owner_auth_rejects_forwarded_challenge_with_mismatched_dialed_origin_or_tls_exporter`.
 4. `relay_owner_auth_allows_web_client_without_tls_exporter_when_dialed_origin_matches`.
@@ -165,3 +175,5 @@ Single source of truth: `@orbit/core`'s `SealedEnvelope` does **not** carry `tok
 21. `relay_deliver_respects_64_in_flight_window_fifo_order_and_1h_ts_bucket`.
 22. `relay_idle_socket_closes_after_120s_without_ping_pong_and_enforces_max_connections`.
 23. `relay_token_cache_miss_queries_directory_and_meets_5ms_p99_target`.
+
+OWNER pinning regressions cover a mismatched key, the identical unknown-inbox response and shared rejection latency floor, replay against a new nonce, expired challenges, valid owner acceptance, and preservation of the original session when a mismatched key is rejected. Network and database scheduling can still introduce jitter.

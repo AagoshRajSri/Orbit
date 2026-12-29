@@ -12,6 +12,7 @@ import {
   XCHACHA_NONCE_BYTES,
   zeroize,
   type ContactRecord,
+  type GlareSessionPair,
   type LongTermIdentity,
   type PublicPrekeyBundle,
   type RatchetState,
@@ -44,6 +45,8 @@ export interface ClientSessionRecord {
   readonly identityHash: string;
   readonly state: RatchetState;
   readonly awaitingFirstReply: boolean;
+  readonly latestPeerSentAtMs?: number | undefined;
+  readonly glarePair?: GlareSessionPair | undefined;
   readonly handshakeStartedAtMs?: number | undefined;
   readonly initCountSent: number;
   readonly lastPqxdhHeaderBytes?: Uint8Array | undefined;
@@ -60,6 +63,10 @@ export interface Tier1SecretStore {
   getSession(identityHash: string): Promise<ClientSessionRecord | null>;
   listSessions(): Promise<readonly ClientSessionRecord[]>;
   saveSession(session: ClientSessionRecord): Promise<void>;
+  deleteSession(identityHash: string): Promise<void>;
+  commitOutbound(session: ClientSessionRecord, entry: OutboxEntry): Promise<void>;
+  listOutbox(): Promise<readonly OutboxEntry[]>;
+  removeOutbox(envelopeIdHex: string): Promise<void>;
 }
 
 export const VAULT_MAGIC = UTF8_ENCODER.encode("ORBV");
@@ -192,6 +199,27 @@ export class XChaChaVault implements OptionalVault {
 }
 
 export class InMemoryTier1Store implements Tier1SecretStore {
+  private readonly outgoing = new Map<string, OutboxEntry>();
+
+  public deleteSession(identityHash: string): Promise<void> {
+    this.sessions.delete(identityHash);
+    return Promise.resolve();
+  }
+
+  public commitOutbound(session: ClientSessionRecord, entry: OutboxEntry): Promise<void> {
+    this.sessions.set(session.identityHash, session);
+    this.outgoing.set(entry.envelopeIdHex, entry);
+    return Promise.resolve();
+  }
+
+  public listOutbox(): Promise<readonly OutboxEntry[]> {
+    return Promise.resolve([...this.outgoing.values()]);
+  }
+
+  public removeOutbox(envelopeIdHex: string): Promise<void> {
+    this.outgoing.delete(envelopeIdHex);
+    return Promise.resolve();
+  }
   private identity: LongTermIdentity | null = null;
   private bundleSecrets: BundleSecrets | null = null;
   private readonly contacts = new Map<string, ClientContact>();
