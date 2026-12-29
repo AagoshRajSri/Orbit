@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta name="referrer" content="no-referrer">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Orbit Messages</title>
   <link rel="stylesheet" href="/app.css">
@@ -13,6 +14,7 @@
     <section id="locked" class="welcome">
       <h1>Open your vault</h1>
       <p>Use your existing passphrase, or create a profile on this browser.</p>
+      <p id="invite-pending" class="invite-notice" hidden>Open your vault to review the invitation.</p>
       <form id="unlock">
         <label for="passphrase">Vault passphrase</label>
         <input id="passphrase" type="password" minlength="12" required autocomplete="current-password">
@@ -24,18 +26,47 @@
         <h1>Messages</h1>
         <label for="contact">Conversation</label>
         <select id="contact"></select>
-        <details>
+        <details id="add-contact">
           <summary>Add a contact</summary>
-          <form id="accept">
-            <label for="contact-name">Contact name</label><input id="contact-name" maxlength="80" required>
-            <label for="invite-input">Invite URI</label><textarea id="invite-input" required rows="3"></textarea>
-            <button type="submit">Accept invite</button>
+          <form id="review-invite">
+            <label for="invite-input">Invite link</label>
+            <textarea id="invite-input" required rows="2" spellcheck="false" autocomplete="off"></textarea>
+            <button type="submit">Review invite</button>
           </form>
+          <form id="accept" class="invite-card" hidden>
+            <h2>Verify contact</h2>
+            <p id="invite-sender"></p>
+            <p>Ask the sender for their fingerprint in person or through a channel you already trust.</p>
+            <div><span class="field-title">Fingerprint in this invite</span><output id="invite-fingerprint" class="fingerprint"></output></div>
+            <label for="fingerprint-input">Fingerprint from the sender</label>
+            <input id="fingerprint-input" required spellcheck="false" autocomplete="off" maxlength="100">
+            <p id="fingerprint-status" aria-live="polite"></p>
+            <label for="contact-name">Contact name</label>
+            <input id="contact-name" maxlength="80" required autocomplete="off">
+            <button id="add-button" type="submit" disabled>Add verified contact</button>
+          </form>
+          <div id="return-invite" class="invite-card" hidden>
+            <p>Send an invite back so your contact can verify you before you start chatting.</p>
+            <button id="share-back" type="button">Share a return invite</button>
+          </div>
         </details>
-        <details>
+        <details id="share-invite">
           <summary>Share an invite</summary>
-          <button id="make-invite" type="button">Create invite</button>
-          <label for="invite-output">Your invite URI</label><textarea id="invite-output" readonly rows="3"></textarea>
+          <form id="make-invite">
+            <label for="display-name">Your name on the invite</label>
+            <input id="display-name" maxlength="80" required autocomplete="nickname">
+            <button type="submit">Create invite link</button>
+          </form>
+          <section id="share-card" class="invite-card" aria-label="Your invitation" hidden>
+            <label for="invite-output">Your invite link</label>
+            <textarea id="invite-output" readonly rows="2" spellcheck="false"></textarea>
+            <button id="copy-link" type="button">Copy invite link</button>
+            <p>The link expires in 24 hours. Send it directly to the person you want to add.</p>
+            <div><span class="field-title">Your fingerprint</span><output id="own-fingerprint" class="fingerprint"></output></div>
+            <button id="copy-fingerprint" type="button">Copy fingerprint</button>
+            <p>Share the fingerprint through a separate trusted channel.</p>
+            <p id="copy-status" aria-live="polite"></p>
+          </section>
         </details>
       </aside>
       <section class="conversation" aria-label="Conversation">

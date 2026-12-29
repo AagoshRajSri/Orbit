@@ -1,5 +1,6 @@
 import { randomBytes } from "@orbit/core";
 import { HttpDirectoryClient, OrbitClient } from "@orbit/client-sdk/browser";
+import { formatFingerprint, inviteFingerprint, makeInviteLink, matchesFingerprint, readInvite } from "./inviteLink.js";
 import { IndexedDbTier1Store } from "./indexedStore.js";
 
 function element<T extends HTMLElement>(id: string, kind: { new(): T }): T {
@@ -14,7 +15,17 @@ const select = element("contact", HTMLSelectElement);
 const name = element("contact-name", HTMLInputElement);
 const inviteInput = element("invite-input", HTMLTextAreaElement);
 const inviteOutput = element("invite-output", HTMLTextAreaElement);
-const makeInvite = element("make-invite", HTMLButtonElement);
+const makeInvite = element("make-invite", HTMLFormElement);
+const addContact = element("add-contact", HTMLDetailsElement);
+const shareInvite = element("share-invite", HTMLDetailsElement);
+const displayName = element("display-name", HTMLInputElement);
+const accept = element("accept", HTMLFormElement);
+const addButton = element("add-button", HTMLButtonElement);
+const fingerprintInput = element("fingerprint-input", HTMLInputElement);
+const fingerprintStatus = element("fingerprint-status", HTMLParagraphElement);
+const returnInvite = element("return-invite", HTMLDivElement);
+let reviewedInvite: { uri: string; fingerprint: string } | undefined;
+let linkedInvite: string | undefined;
 const sendButton = element("send-button", HTMLButtonElement);
 const text = element("text", HTMLInputElement);
 const status = element("status", HTMLParagraphElement);
@@ -33,6 +44,7 @@ function render() {
     return item;
   }));
   sendButton.disabled = !select.value;
+  addButton.disabled = !reviewedInvite || !matchesFingerprint(fingerprintInput.value, reviewedInvite.fingerprint);
 }
 
 function addMessage(contact: string, message: string, sent: boolean) {
@@ -86,6 +98,11 @@ unlockForm.addEventListener("submit", (event) => {
       element("workspace", HTMLDivElement).hidden = false;
       lock.hidden = false;
       status.textContent = "Connected";
+      if (linkedInvite) {
+        const uri = linkedInvite;
+        linkedInvite = undefined;
+        reviewInvite(uri);
+      }
       await client.flushOutbox().catch(() => undefined);
       if ((await store.listOutbox()).length) status.textContent = "Connected · outgoing messages queued";
     } catch (error) {
@@ -97,27 +114,123 @@ unlockForm.addEventListener("submit", (event) => {
   });
 });
 
-makeInvite.addEventListener("click", () => {
+function clearReview() {
+  reviewedInvite = undefined;
+  accept.reset();
+  fingerprintStatus.textContent = "";
+  accept.hidden = true;
+  render();
+}
+
+function reviewInvite(input: string) {
+  clearReview();
+  returnInvite.hidden = true;
+  const { uri, invite } = readInvite(input, window.location.origin);
+  const fingerprint = inviteFingerprint(invite);
+  reviewedInvite = { uri, fingerprint };
+  const label = invite.label?.trim().slice(0, 80);
+  element("invite-sender", HTMLParagraphElement).textContent = label
+    ? `Name on the invite: ${label}`
+    : "The sender did not include a name.";
+  element("invite-fingerprint", HTMLOutputElement).textContent = formatFingerprint(fingerprint);
+  name.value = label ?? "";
+  addContact.open = true;
+  accept.hidden = false;
+  fingerprintInput.focus();
+  render();
+}
+
+function readLinkedInvite() {
+  if (!new URLSearchParams(window.location.hash.slice(1)).has("invite")) return;
+  const link = window.location.href;
+  // Remove the bearer token from the current history entry before any directory lookup.
+  window.history.replaceState(null, "", "/");
+  linkedInvite = undefined;
+  alert.hidden = true;
+  const notice = element("invite-pending", HTMLParagraphElement);
+  notice.hidden = true;
+  try {
+    const { uri } = readInvite(link, window.location.origin);
+    if (unlocked) {
+      reviewInvite(uri);
+    } else {
+      linkedInvite = uri;
+      notice.hidden = false;
+    }
+  } catch (error) {
+    alert.textContent = error instanceof Error ? error.message : "Invalid invite";
+    alert.hidden = false;
+  }
+}
+
+readLinkedInvite();
+window.addEventListener("hashchange", readLinkedInvite);
+
+makeInvite.addEventListener("submit", (event) => {
+  event.preventDefault();
   busy(makeInvite, async () => {
     if (!unlocked) return;
+    const sender = displayName.value.trim();
+    if (!sender) throw new Error("Enter the name your contact knows you by");
     const token = randomBytes(32);
     await unlocked.directory.issueDeliveryToken(token);
-    inviteOutput.value = await unlocked.client.createInvite(token);
+    const uri = await unlocked.client.createInvite(token, sender);
+    inviteOutput.value = makeInviteLink(uri, window.location.origin);
+    const { invite } = readInvite(uri, window.location.origin);
+    element("own-fingerprint", HTMLOutputElement).textContent = formatFingerprint(inviteFingerprint(invite));
+    element("share-card", HTMLElement).hidden = false;
   });
 });
 
-const accept = element("accept", HTMLFormElement);
+function copyValue(buttonId: string, getValue: () => string, confirmation: string) {
+  const button = element(buttonId, HTMLButtonElement);
+  button.addEventListener("click", () => {
+    busy(button, async () => {
+      await navigator.clipboard.writeText(getValue());
+      element("copy-status", HTMLParagraphElement).textContent = confirmation;
+    });
+  });
+}
+
+copyValue("copy-link", () => inviteOutput.value, "Invite link copied");
+copyValue("copy-fingerprint", () => element("own-fingerprint", HTMLOutputElement).value, "Fingerprint copied");
+
+const reviewForm = element("review-invite", HTMLFormElement);
+reviewForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  busy(reviewForm, () => {
+    reviewInvite(inviteInput.value);
+    return Promise.resolve();
+  });
+});
+inviteInput.addEventListener("input", clearReview);
+fingerprintInput.addEventListener("input", () => {
+  fingerprintStatus.textContent = !fingerprintInput.value.trim() || !reviewedInvite
+    ? ""
+    : matchesFingerprint(fingerprintInput.value, reviewedInvite.fingerprint)
+      ? "Fingerprints match"
+      : "Fingerprints do not match";
+  render();
+});
+
 accept.addEventListener("submit", (event) => {
   event.preventDefault();
   busy(accept, async () => {
-    if (!unlocked) return;
+    const pending = reviewedInvite;
+    if (!unlocked || !pending || !matchesFingerprint(fingerprintInput.value, pending.fingerprint)) return;
     const contact = name.value.trim();
     if (!contact) throw new Error("Enter a contact name");
     if (await unlocked.store.getContact(contact)) throw new Error("That contact name is already in use");
-    await unlocked.client.acceptInvite(contact, inviteInput.value.trim());
-    accept.reset();
+    await unlocked.client.acceptInvite(contact, pending.uri);
+    inviteInput.value = "";
+    clearReview();
+    returnInvite.hidden = false;
     await refreshContacts(unlocked.store, contact);
   });
+});
+element("share-back", HTMLButtonElement).addEventListener("click", () => {
+  shareInvite.open = true;
+  displayName.focus();
 });
 
 const send = element("send", HTMLFormElement);
