@@ -11,8 +11,13 @@
     "@orbit/core": "workspace:*"
   },
   "scripts": {
-    "build": "tsc -b",
+    "build": "tsc -b && pnpm bundle",
+    "bundle": "node bundle.mjs",
+    "test:browser": "node browser-smoke.mjs",
     "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "playwright-core": "1.58.2"
   }
 }
-

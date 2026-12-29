@@ -1,6 +1,6 @@
 # Orbit
 
-Orbit is a pre-audit TypeScript prototype for 1:1 end-to-end encrypted messaging. The SDK and relay exchange sealed text envelopes over WebSockets. The Node CLI supports local messaging. The web package is a scaffold.
+Orbit is a pre-audit TypeScript prototype for 1:1 end-to-end encrypted messaging. The SDK and relay exchange sealed text envelopes over WebSockets. The Node CLI supports local messaging. The browser client supports direct messaging through the local TLS relay.
 
 The protocol uses seed-derived identity, signed prekeys, an X25519 + ML-KEM-768 handshake, Double Ratchet, and sealed sender. The relay routes ciphertext through volatile Redis queues. PostgreSQL holds directory records, public keys, and token hashes. The relay can observe routing IDs, message sizes, and connection timing. Follow the [claims ledger](docs/CLAIMS.md) and [threat model](docs/THREAT_MODEL.md) when describing privacy or security guarantees.
 
@@ -34,3 +34,13 @@ Use `node apps/cli/dist/main.js` with one of these commands.
 | `flush` | Retries eligible messages in the persisted outbox. |
 
 Exchange invites through a trusted channel. For a two-profile smoke test, initialize Alice and Bob, exchange invites in both directions, send from Alice, receive as Bob, then send a reply and receive as Alice. The CLI currently uses delivery-token invites and one-message receive. It has no recovery command or long-running chat session.
+
+## Local browser client
+
+Run `pnpm build` and `pnpm --filter @orbit/web bundle`. Start the local relay with `ORBIT_WEB_ROOT` set to the absolute path to `apps/web/dist/browser`. Open the configured HTTPS relay origin in the browser. The relay serves the app and directory on the same origin, with the message socket on WSS.
+
+Open a vault with a passphrase of at least 12 characters. On a fresh browser profile this creates and registers an identity. Use **Share an invite** and **Add a contact** to exchange delivery-token invites, then send from the conversation. Each browser profile keeps its own encrypted IndexedDB vault. Contacts, ratchet state, and outgoing messages survive reload. The displayed conversation history is in memory. Locking the vault closes the owner connection and reloads the app.
+
+Use two separate browser profiles for two accounts, and open each profile in one tab at a time. The IndexedDB store rejects a write if another tab has already advanced its revision. Browser code is served by the relay origin, so trust in that origin remains part of the browser security model.
+
+Run `pnpm --filter @orbit/web test:browser` against a disposable local TLS relay with the app enabled. Set `ORBIT_RELAY_ORIGIN` and `ORBIT_BROWSER_PATH` to its HTTPS origin and a Chromium executable. For a self-signed test certificate, `ORBIT_BROWSER_TEST_CERT` lets the harness pin that certificate’s public key for the test browser.

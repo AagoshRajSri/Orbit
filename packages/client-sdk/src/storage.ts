@@ -63,6 +63,7 @@ export interface Tier1SecretStore {
   getSession(identityHash: string): Promise<ClientSessionRecord | null>;
   listSessions(): Promise<readonly ClientSessionRecord[]>;
   saveSession(session: ClientSessionRecord): Promise<void>;
+  commitInbound?(session: ClientSessionRecord, secrets: BundleSecrets): Promise<void>;
   deleteSession(identityHash: string): Promise<void>;
   commitOutbound(session: ClientSessionRecord, entry: OutboxEntry): Promise<void>;
   listOutbox(): Promise<readonly OutboxEntry[]>;

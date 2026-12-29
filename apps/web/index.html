@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Orbit Messages</title>
+  <link rel="stylesheet" href="/app.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="top"><a href="/" class="brand">Orbit</a><p id="status" role="status">Vault locked</p><button id="lock" type="button" hidden>Lock vault</button></header>
+  <main>
+    <section id="locked" class="welcome">
+      <h1>Open your vault</h1>
+      <p>Use your existing passphrase, or create a profile on this browser.</p>
+      <form id="unlock">
+        <label for="passphrase">Vault passphrase</label>
+        <input id="passphrase" type="password" minlength="12" required autocomplete="current-password">
+        <button type="submit">Open vault</button>
+      </form>
+    </section>
+    <div id="workspace" class="workspace" hidden>
+      <aside>
+        <h1>Messages</h1>
+        <label for="contact">Conversation</label>
+        <select id="contact"></select>
+        <details>
+          <summary>Add a contact</summary>
+          <form id="accept">
+            <label for="contact-name">Contact name</label><input id="contact-name" maxlength="80" required>
+            <label for="invite-input">Invite URI</label><textarea id="invite-input" required rows="3"></textarea>
+            <button type="submit">Accept invite</button>
+          </form>
+        </details>
+        <details>
+          <summary>Share an invite</summary>
+          <button id="make-invite" type="button">Create invite</button>
+          <label for="invite-output">Your invite URI</label><textarea id="invite-output" readonly rows="3"></textarea>
+        </details>
+      </aside>
+      <section class="conversation" aria-label="Conversation">
+        <h2 id="conversation-title">Select a contact</h2>
+        <ol id="messages" aria-live="polite" aria-label="Messages"></ol>
+        <form id="send">
+          <label for="text">Message</label>
+          <div class="compose"><input id="text" required autocomplete="off"><button id="send-button" type="submit">Send</button></div>
+        </form>
+      </section>
+    </div>
+    <p id="error" role="alert" hidden></p>
+  </main>
+</body>
+</html>

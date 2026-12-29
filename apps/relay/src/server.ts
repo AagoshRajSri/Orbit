@@ -35,6 +35,7 @@ export interface RelayServerOptions {
   readonly queue?: RelayQueue;
   readonly tokenVerifier?: TokenVerifier;
   readonly lookupOwnerAuthHash?: (inboxHex: string, deviceId: number) => Promise<Uint8Array | null>;
+  readonly webAssets?: ReadonlyMap<string, { readonly body: Buffer; readonly contentType: string }>;
   readonly directoryHandler?: DirectoryHttpHandler;
   readonly directTls?: boolean;
   readonly tlsOptions?: { readonly key: string | Buffer; readonly cert: string | Buffer; readonly minVersion?: "TLSv1.3" };
@@ -140,6 +141,18 @@ export class OrbitRelayServer {
       if (this.draining) {
         res.writeHead(503, { Connection: "close" });
         res.end();
+        return;
+      }
+      const asset = req.method === "GET" ? options.webAssets?.get(req.url ?? "/") : undefined;
+      if (asset) {
+        const wssOrigin = this.relayOrigin.replace(/^https:/, "wss:");
+        res.writeHead(200, {
+          "Content-Type": asset.contentType,
+          "Content-Security-Policy": `default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' ${wssOrigin}; form-action 'none'; frame-ancestors 'none'; base-uri 'none'`,
+          "X-Content-Type-Options": "nosniff",
+          "Cache-Control": "no-store",
+        });
+        res.end(asset.body);
         return;
       }
       if (options.directoryHandler) {

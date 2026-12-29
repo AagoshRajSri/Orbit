@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { createSecureContext, TLSSocket } from "node:tls";
 import { timingSafeEqual } from "node:crypto";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Redis } from "ioredis";
 import { Pool } from "pg";
@@ -25,6 +26,14 @@ export async function startRelay(env: NodeJS.ProcessEnv = process.env) {
   ]);
   const tlsOptions = { key, cert, minVersion: "TLSv1.3" as const };
   createSecureContext(tlsOptions);
+  const webRoot = env["ORBIT_WEB_ROOT"];
+  const assets = [
+    ["/", "index.html", "text/html; charset=utf-8"],
+    ["/app.js", "app.js", "text/javascript; charset=utf-8"],
+    ["/app.css", "app.css", "text/css; charset=utf-8"],
+  ] as const;
+  const webAssets = webRoot ? new Map(await Promise.all(assets.map(async ([route, file, contentType]) =>
+    [route, { body: await readFile(join(webRoot, file)), contentType }] as const))) : undefined;
   const redisUrl = required(env, "ORBIT_REDIS_URL");
   const pgUrl = required(env, "ORBIT_DATABASE_URL");
   const redis = new Redis(redisUrl, {
@@ -48,6 +57,7 @@ export async function startRelay(env: NodeJS.ProcessEnv = process.env) {
     await subscriber.connect();
     const server = new OrbitRelayServer({
       relayOrigin, tlsOptions, queue, tokenVerifier, ownerRegistry: queue,
+      ...(webAssets ? { webAssets } : {}),
       notifyQueueReady: async (inboxHex) => { await redis.publish(QUEUE_READY_CHANNEL, inboxHex); },
       directoryHandler: new DirectoryHttpHandler({ store, tokenVerifier }),
       lookupOwnerAuthHash: async (inboxHex, deviceId) => {

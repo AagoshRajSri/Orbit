@@ -1,7 +1,5 @@
-import { createHash } from "node:crypto";
-import { request } from "node:https";
 import {
-  bytesToHex, createSignedEpkUpdate, decodePrekeyBundle, ed25519Sign, encodePrekeyBundle, hexToBytes,
+  bytesToHex, sha256Hash, createSignedEpkUpdate, decodePrekeyBundle, ed25519Sign, encodePrekeyBundle, hexToBytes,
   signOneTimePrekey, verifyEpkUpdateRecord, verifyPrekeyBundle,
   type BundleSecrets, type LongTermIdentity, type PublicPrekeyBundle, type SignedEpkUpdate,
 } from "@orbit/core";
@@ -9,7 +7,7 @@ import { encodeDirectoryMutationTranscript, RELAY_AUTH_MODE } from "@orbit/relay
 import { relayAuthPublicKeyHash, type DirectoryClient } from "./client.js";
 import type { Tier1SecretStore } from "./storage.js";
 
-const hashHex = (value: Uint8Array | string) => createHash("sha256").update(value).digest("hex");
+const hashHex = (value: Uint8Array) => bytesToHex(sha256Hash(value));
 const utf8 = new TextEncoder();
 
 function object(value: unknown): Record<string, unknown> {
@@ -30,7 +28,7 @@ function unsignedInteger(value: unknown, upper = Number.MAX_SAFE_INTEGER): numbe
   return value;
 }
 
-class DirectoryHttpError extends Error {
+export class DirectoryHttpError extends Error {
   public constructor(method: string, public readonly status: number) {
     super(`Directory ${method} failed (HTTP ${String(status)})`);
   }
@@ -43,10 +41,44 @@ function oneTimeKey(value: unknown, pubBytes: number) {
   return { id, pub: hexToBytes(hex(record["pubHex"], pubBytes)), sig: hexToBytes(hex(record["sigHex"], 64)) };
 }
 
+type DirectoryMethod = "GET" | "POST" | "PUT" | "DELETE";
+
+export type DirectoryRequest = (
+  url: URL, method: DirectoryMethod, headers: Record<string, string>, json?: string,
+) => Promise<Record<string, unknown>>;
+
+export function decodeDirectoryJson(text: string): Record<string, unknown> {
+  return object(JSON.parse(text) as unknown);
+}
+
+async function fetchDirectory(url: URL, method: DirectoryMethod, headers: Record<string, string>, json?: string) {
+  const response = await fetch(url, {
+    method, headers, ...(json ? { body: json } : {}),
+    credentials: "omit", redirect: "error", signal: AbortSignal.timeout(10_000),
+  });
+  if (!response.ok) throw new DirectoryHttpError(method, response.status);
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error("Missing directory response");
+  const decoder = new TextDecoder();
+  let text = "";
+  let size = 0;
+  for (;;) {
+    const chunk = await reader.read();
+    if (chunk.done) break;
+    size += chunk.value.length;
+    if (size > 128 * 1024) {
+      await reader.cancel();
+      throw new Error("Directory response exceeded the size limit");
+    }
+    text += decoder.decode(chunk.value, { stream: true });
+  }
+  return decodeDirectoryJson(text + decoder.decode());
+}
+
 export interface HttpDirectoryOptions {
   readonly origin: string;
   readonly store: Tier1SecretStore;
-  readonly tlsCa?: string | Buffer;
+  readonly request?: DirectoryRequest;
   readonly nowFn?: () => number;
 }
 
@@ -63,43 +95,13 @@ export class HttpDirectoryClient implements DirectoryClient {
     this.now = options.nowFn ?? Date.now;
   }
 
-  private call(
-    method: "GET" | "POST" | "PUT" | "DELETE",
-    path: string,
-    body?: Readonly<Record<string, unknown>>,
-    token?: Uint8Array
-  ): Promise<Record<string, unknown>> {
-    return new Promise((resolve, reject) => {
-      const json = body && JSON.stringify(body);
-      const headers: Record<string, string> = { Accept: "application/json" };
-      if (json) {
-        headers["Content-Type"] = "application/json";
-        headers["Content-Length"] = String(Buffer.byteLength(json));
-      }
-      if (token) headers["x-orbit-token"] = bytesToHex(token);
-      const req = request(new URL(`/v1/directory${path}`, this.origin), {
-        method, headers, ca: this.options.tlsCa, minVersion: "TLSv1.3",
-        signal: AbortSignal.timeout(10_000),
-      }, (response) => {
-        void (async () => {
-          const chunks: Buffer[] = [];
-          let size = 0;
-          for await (const chunk of response as AsyncIterable<Buffer>) {
-            size += chunk.length;
-            if (size > 128 * 1024) {
-              response.destroy();
-              throw new Error("Directory response exceeded the size limit");
-            }
-            chunks.push(chunk);
-          }
-          const status = response.statusCode ?? 0;
-          if (status < 200 || status >= 300) throw new DirectoryHttpError(method, status);
-          resolve(object(JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown));
-        })().catch(reject);
-      });
-      req.on("error", reject);
-      req.end(json);
-    });
+  private call(method: DirectoryMethod, path: string, body?: Readonly<Record<string, unknown>>, token?: Uint8Array) {
+    const headers: Record<string, string> = { Accept: "application/json" };
+    const json = body && JSON.stringify(body);
+    if (json) headers["Content-Type"] = "application/json";
+    if (token) headers["x-orbit-token"] = bytesToHex(token);
+    const url = new URL(`/v1/directory${path}`, this.origin);
+    return (this.options.request ?? fetchDirectory)(url, method, headers, json);
   }
 
   private async identity(): Promise<LongTermIdentity> {
@@ -130,7 +132,7 @@ export class HttpDirectoryClient implements DirectoryClient {
         typeof difficulty !== "number" || !Number.isInteger(difficulty) || difficulty < 0 || difficulty > 20) {
       throw new Error("Invalid registration challenge");
     }
-    const powNonce = this.registrationNonce(inboxHex, mac, difficulty);
+    const powNonce = await this.registrationNonce(inboxHex, mac, difficulty);
     const authPubHashHex = bytesToHex(relayAuthPublicKeyHash(identity.receiveSecret));
     const proof = utf8.encode(`Orbit-Dir-Register-v1|${inboxHex}|${authPubHashHex}`);
     await this.call("POST", "/register", {
@@ -149,11 +151,13 @@ export class HttpDirectoryClient implements DirectoryClient {
     });
   }
 
-  private registrationNonce(inboxHex: string, mac: string, difficulty: number): string {
-    const prefix = createHash("sha256").update(`Orbit-HTTP-PoW-Sol-v1|${mac}|${inboxHex}|`);
+  private async registrationNonce(inboxHex: string, mac: string, difficulty: number): Promise<string> {
+    const prefix = `Orbit-HTTP-PoW-Sol-v1|${mac}|${inboxHex}|`;
     for (let nonce = 0; nonce < 4_194_304; nonce += 1) {
-      const digest = prefix.copy().update(String(nonce)).digest();
-      if (digest.readUInt32BE(0) >>> (32 - difficulty) === 0 || difficulty === 0) return String(nonce);
+      const digest = sha256Hash(utf8.encode(prefix + String(nonce)));
+      const word = new DataView(digest.buffer, digest.byteOffset, digest.byteLength).getUint32(0);
+      if (Math.clz32(word) >= difficulty) return String(nonce);
+      if ((nonce & 2047) === 2047) await new Promise<void>((resolve) => { setTimeout(resolve, 0); });
     }
     throw new Error("Registration proof search reached its work limit");
   }

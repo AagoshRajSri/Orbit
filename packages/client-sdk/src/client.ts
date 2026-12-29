@@ -1,9 +1,9 @@
-import { createHash } from "node:crypto";
-import { WebSocket } from "ws";
 import {
   applyEpkUpdate,
   bytesToHex,
   computeIdentityTupleHash,
+  concatBytes,
+  sha256Hash,
   createPendingNonInitBuffer,
   createQuarantineStore,
   createSeenInitCache,
@@ -107,7 +107,7 @@ export interface ReceivedTextMessage {
 export interface OrbitClientOptions {
   readonly relayUrl: string;
   readonly relayOrigin: string;
-  readonly tlsCa?: string | Buffer;
+  readonly socketFactory?: (url: string) => RelaySocket;
   readonly directory: DirectoryClient;
   readonly store?: Tier1SecretStore;
   readonly nowFn?: () => number;
@@ -115,35 +115,46 @@ export interface OrbitClientOptions {
   readonly onSessionBreak?: (identityHash: string) => void;
 }
 
+export interface RelaySocket {
+  send(bytes: Uint8Array): void;
+  close(): void;
+  onMessage(handler: (bytes: Uint8Array) => void): void;
+  onError(handler: (error: Error) => void): void;
+  onClose(handler: () => void): void;
+}
+
+function browserSocket(url: string): RelaySocket {
+  const socket = new WebSocket(url);
+  socket.binaryType = "arraybuffer";
+  return {
+    send: (bytes) => { socket.send(Uint8Array.from(bytes)); },
+    close: () => { socket.close(); },
+    onMessage: (handler) => { socket.addEventListener("message", (event: { readonly data: unknown }) => {
+      if (event.data instanceof ArrayBuffer) handler(new Uint8Array(event.data));
+    }); },
+    onError: (handler) => { socket.addEventListener("error", () => { handler(new Error("WebSocket connection failed")); }); },
+    onClose: (handler) => { socket.addEventListener("close", handler); },
+  };
+}
+
 function solvePowForChallenge(serverPowNonce: Uint8Array, destInboxId: Uint8Array, bucket: number, difficulty: number): bigint {
-  const meta = Buffer.allocUnsafe(16);
-  meta.writeBigUInt64BE(BigInt(bucket), 0);
-  for (let n = 0n; n < 10_000_000n; n += 1n) {
-    meta.writeBigUInt64BE(n, 8);
-    const h = createHash("sha256");
-    h.update("Orbit-Relay-PoW-v1");
-    h.update(serverPowNonce);
-    h.update(destInboxId);
-    h.update(meta);
-    const d = h.digest();
-    let zeros = 0;
-    for (const byte of d) {
-      if (byte === 0) zeros += 8;
-      else {
-        zeros += Math.clz32(byte) - 24;
-        break;
-      }
-    }
-    if (zeros >= difficulty) return n;
+  const input = concatBytes(new TextEncoder().encode("Orbit-Relay-PoW-v1"), serverPowNonce, destInboxId, new Uint8Array(16));
+  const view = new DataView(input.buffer);
+  view.setBigUint64(input.length - 16, BigInt(bucket));
+  for (let nonce = 0n; nonce < 10_000_000n; nonce += 1n) {
+    view.setBigUint64(input.length - 8, nonce);
+    const digest = sha256Hash(input);
+    const word = new DataView(digest.buffer, digest.byteOffset, digest.byteLength).getUint32(0);
+    if (Math.clz32(word) >= difficulty) return nonce;
   }
-  throw new Error("PoW solve failed");
+  throw new Error("Could not satisfy relay proof of work");
 }
 
 export function deriveRelayAuthKey(receiveSecret: Uint8Array): ReturnType<typeof ed25519FromSeed> {
-  const label = Buffer.from("Orbit-Relay-AuthKey-v1");
-  const length = Buffer.alloc(2);
-  length.writeUInt16BE(label.length);
-  const seed = Uint8Array.from(createHash("sha256").update(length).update(label).update(receiveSecret).digest());
+  const label = new TextEncoder().encode("Orbit-Relay-AuthKey-v1");
+  const material = concatBytes(Uint8Array.of(0, label.length), label, receiveSecret);
+  const seed = sha256Hash(material);
+  material.fill(0);
   try {
     return ed25519FromSeed(seed);
   } finally {
@@ -154,7 +165,7 @@ export function deriveRelayAuthKey(receiveSecret: Uint8Array): ReturnType<typeof
 export function relayAuthPublicKeyHash(receiveSecret: Uint8Array): Uint8Array {
   const authKey = deriveRelayAuthKey(receiveSecret);
   authKey.priv.fill(0);
-  return createHash("sha256").update(authKey.pub).digest();
+  return sha256Hash(authKey.pub);
 }
 
 export class OrbitClient {
@@ -162,7 +173,7 @@ export class OrbitClient {
   public readonly dedupe = new BoundedEnvelopeDedupeStore();
   public readonly outbox = new OutboxStore();
   private readonly relayUrl: string;
-  private readonly tlsCa: string | Buffer | undefined;
+  private readonly socketFactory: (url: string) => RelaySocket;
   private readonly relayOrigin: string;
   private readonly directory: DirectoryClient;
   private readonly nowFn: () => number;
@@ -172,7 +183,7 @@ export class OrbitClient {
   private readonly pendingNonInit: PendingNonInitBuffer = createPendingNonInitBuffer();
   private readonly quarantine: QuarantineStore = createQuarantineStore();
   private readonly epkStore = new Map<string, SignedEpkUpdate>();
-  private ownerWs: WebSocket | null = null;
+  private ownerWs: RelaySocket | null = null;
   private sendReqId = 1;
   private stateTail: Promise<void> = Promise.resolve();
   private outboxRestored = false;
@@ -181,7 +192,7 @@ export class OrbitClient {
   private epkSeq = 0;
 
   public constructor(options: OrbitClientOptions) {
-    this.tlsCa = options.tlsCa;
+    this.socketFactory = options.socketFactory ?? browserSocket;
     this.relayUrl = options.relayUrl.replace(/\/$/, "");
     this.relayOrigin = canonicalizeRelayOrigin(options.relayOrigin);
     this.directory = options.directory;
@@ -420,7 +431,7 @@ export class OrbitClient {
     if (due.length === 0) return;
 
     await new Promise<void>((resolve, reject) => {
-      const ws = new WebSocket(`${this.relayUrl}/v1/ws/send`, { ca: this.tlsCa, handshakeTimeout: 10_000 });
+      const ws = this.socketFactory(`${this.relayUrl}/v1/ws/send`);
       let challengeNonce: Uint8Array | null = null;
       let difficulty = 12;
       let idx = 0;
@@ -469,7 +480,7 @@ export class OrbitClient {
         );
       };
 
-      ws.on("message", (data: Buffer) => {
+      ws.onMessage((data) => {
         if (settled) return;
         try {
           const frame = decodeRelayFrame(new Uint8Array(data));
@@ -497,8 +508,8 @@ export class OrbitClient {
           finish(error instanceof Error ? error : new Error("Invalid relay response"));
         }
       });
-      ws.on("error", finish);
-      ws.on("close", () => { finish(new Error("Relay closed before acknowledging the outbox")); });
+      ws.onError(finish);
+      ws.onClose(() => { finish(new Error("Relay closed before acknowledging the outbox")); });
     });
   }
 
@@ -507,11 +518,11 @@ export class OrbitClient {
     if (!identity) throw new OrbitCryptoError("INVALID_STATE", "Identity not initialized");
 
     await new Promise<void>((resolve, reject) => {
-      const ws = new WebSocket(`${this.relayUrl}/v1/ws/owner`, { ca: this.tlsCa, handshakeTimeout: 10_000 });
+      const ws = this.socketFactory(`${this.relayUrl}/v1/ws/owner`);
       this.ownerWs = ws;
       let resolved = false;
 
-      ws.on("message", (data: Buffer) => {
+      ws.onMessage((data) => {
         void (async () => {
           const frame = decodeRelayFrame(new Uint8Array(data));
           if (frame.opcode === RELAY_OPCODE.AUTH_CHALLENGE) {
@@ -558,10 +569,10 @@ export class OrbitClient {
           ws.close();
         });
       });
-      ws.on("error", (err) => {
+      ws.onError((err) => {
         if (!resolved) reject(err);
       });
-      ws.on("close", () => {
+      ws.onClose(() => {
         if (!resolved) reject(new Error("Relay closed before owner authentication"));
       });
     });
@@ -573,7 +584,7 @@ export class OrbitClient {
   }
 
   private async handleDeliverFrame(
-    ws: WebSocket,
+    ws: RelaySocket,
     frame: Extract<RelayFrame, { readonly opcode: typeof RELAY_OPCODE.DELIVER }>
   ): Promise<void> {
     const identity = await this.store.getIdentity();
@@ -623,7 +634,7 @@ export class OrbitClient {
       const previous = sessions.find((session) => session.identityHash === res.identityHash);
       const pruned = res.glarePair && pruneGlarePair(res.glarePair, nowMs);
       const awaitingFirstReply = res.glareResolution === "keep_outbound" && previous?.awaitingFirstReply === true;
-      await this.store.saveSession({
+      const session: ClientSessionRecord = {
         sessionId: res.sessionId,
         identityHash: res.identityHash,
         state: pruned ? pruned.pair.canonicalState : res.state,
@@ -633,7 +644,9 @@ export class OrbitClient {
         initCountSent: awaitingFirstReply ? previous.initCountSent : 0,
         handshakeStartedAtMs: awaitingFirstReply ? previous.handshakeStartedAtMs : undefined,
         lastPqxdhHeaderBytes: awaitingFirstReply ? previous.lastPqxdhHeaderBytes : undefined,
-      });
+      };
+      if (this.store.commitInbound && !res.continuedExistingSession) await this.store.commitInbound(session, secrets);
+      else await this.store.saveSession(session);
       for (const state of pruned?.retiredStates ?? []) zeroizeRatchetState(state);
 
       const inner = decodeInnerPayload(unpadPlaintext(res.plaintext));

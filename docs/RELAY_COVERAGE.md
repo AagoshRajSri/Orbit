@@ -38,6 +38,8 @@ Source tests are under [relay tests](../apps/relay/tests), [relay codec tests](.
 
 ## Verification evidence
 
+- The [browser/TLS smoke run](verification-web-tls.txt) used two isolated Chromium contexts against the local TLS relay. Both exchanged messages. Bob reopened the encrypted IndexedDB vault after a reload, restored the contact, and sent the reply. A wrong vault passphrase was rejected.
+
 - The [CLI/TLS full Linux run](verification-cli-tls.txt) passed 123 tests with zero skips. Two separate vault profiles registered over HTTPS, exchanged delivery-token invites, retrieved a signed envelope key, exchanged text over WSS, acknowledged both envelopes, and rejected a revoked token.
 
 - [Focused Linux relay verification](verification-relay-gaps.txt) passed 19 tests with zero skips against live Redis 7.0.15, PostgreSQL 17.12, and OpenSSL 3.5.0, including relay codec and client SDK checks. All services were disposable and local.
