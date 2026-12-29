@@ -12,6 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { deriveLongTermIdentity, ed25519FromSeed, ed25519Sign, encodePrekeyBundle, generatePrekeyBundle } from "@orbit/core";
 import { Redis } from "ioredis";
 import { startRelay } from "../src/main.js";
+import { FileTier1SecretStore, HttpDirectoryClient } from "../../../packages/client-sdk/src/index.js";
 import { assertBundleMatchesInvite } from "../../../packages/client-sdk/src/invites.js";
 import { buildOwnerAuthTranscript, encodeRelayFrame, RELAY_AUTH_MODE, RELAY_ERROR_CODE, RELAY_OPCODE } from "@orbit/relay-protocol";
 import {
@@ -24,6 +25,38 @@ import {
   startOrphanReaper,
   verifyRedisNoEviction,
 } from "../src/index.js";
+
+async function freeLoopbackPort(): Promise<number> {
+  const server = createServer();
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const address = server.address();
+  await new Promise<void>((resolve, reject) => {
+    server.close((error) => { if (error) reject(error); else resolve(); });
+  });
+  if (!address || typeof address === "string") throw new Error("No loopback TCP port");
+  return address.port;
+}
+
+function runCli(env: NodeJS.ProcessEnv, args: string[], input = ""): Promise<string> {
+  const entry = fileURLToPath(new URL("../../cli/dist/main.js", import.meta.url));
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [entry, ...args], { env, timeout: 20_000 });
+    let output = "";
+    let errors = "";
+    child.stdout.setEncoding("utf8").on("data", (chunk: string) => { output += chunk; });
+    child.stderr.setEncoding("utf8").on("data", (chunk: string) => { errors += chunk; });
+    child.once("error", reject);
+    child.stdin.on("error", reject);
+    child.once("close", (code) => {
+      if (code === 0) resolve(output.trim());
+      else reject(new Error(`CLI ${args[0] ?? ""} failed (${String(code)}): ${errors.trim()}`));
+    });
+    child.stdin.end(input);
+  });
+}
 
 function signDirAction(privateKey: KeyObject, action: string, inboxHex: string): string {
   return sign(null, Buffer.from(`Orbit-Dir-${action}-v1|${inboxHex}`, "utf8"), privateKey).toString("hex");
@@ -498,7 +531,7 @@ describe("P3b Relay Milestone 2: Redis Lua Queue + Orphan Reaper & Directory API
     }
   });
 
-  it("runs PostgreSQL migrations and concurrent prekey claims, supersedes across relay instances, and drains live traffic on SIGTERM", async (ctx) => {
+  it("runs PostgreSQL migrations, exchanges CLI messages over TLS, supersedes owners, and drains live traffic on SIGTERM", async (ctx) => {
     const url = process.env.ORBIT_TEST_DATABASE_URL;
     if (!url) {
       if (process.env.CI) throw new Error("PostgreSQL is required in CI");
@@ -592,22 +625,25 @@ describe("P3b Relay Milestone 2: Redis Lua Queue + Orphan Reaper & Directory API
 
       if (redisAvailable) {
         const dir = await mkdtemp(join(tmpdir(), "orbit-relay-start-"));
+        const port = await freeLoopbackPort();
+        const origin = `https://127.0.0.1:${String(port)}`;
         const key = join(dir, "key.pem");
         const cert = join(dir, "cert.pem");
         try {
           execFileSync("openssl", ["req", "-x509", "-newkey", "ed25519", "-nodes",
-            "-subj", "/CN=localhost", "-keyout", key, "-out", cert, "-days", "1"], { stdio: "ignore" });
+            "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1",
+            "-keyout", key, "-out", cert, "-days", "1"], { stdio: "ignore" });
           const scopedUrl = new URL(url);
           scopedUrl.searchParams.set("options", `-c search_path=${schema}`);
           const env = {
-            PORT: "0", ORBIT_BIND_HOST: "127.0.0.1", ORBIT_RELAY_ORIGIN: "https://localhost",
+            PORT: String(port), ORBIT_BIND_HOST: "127.0.0.1", ORBIT_RELAY_ORIGIN: origin,
             ORBIT_TLS_KEY_FILE: key, ORBIT_TLS_CERT_FILE: cert, ORBIT_REDIS_URL: REDIS_URL,
             ORBIT_DATABASE_URL: scopedUrl.href,
           };
           const relay = await startRelay(env);
           const peers: Awaited<ReturnType<typeof connectWs>>[] = [];
           const child = spawn(process.execPath, [fileURLToPath(new URL("../dist/main.js", import.meta.url))], {
-            env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"],
+            env: { ...process.env, ...env, PORT: "0" }, stdio: ["ignore", "pipe", "pipe"],
           });
           const exited = new Promise<number | null>((resolve) => { child.once("close", resolve); });
           try {
@@ -621,7 +657,44 @@ describe("P3b Relay Milestone 2: Redis Lua Queue + Orphan Reaper & Directory API
               child.once("error", reject);
               child.once("close", (code) => { reject(new Error(`Second relay exited before readiness (${String(code)})`)); });
             });
+            const profile = (name: string) => ({
+              ...process.env, ORBIT_RELAY_ORIGIN: origin, ORBIT_TLS_CA_FILE: cert,
+              ORBIT_VAULT_FILE: join(dir, `${name}.vault`), ORBIT_VAULT_KEY: randomBytes(32).toString("hex"),
+            });
+            const alice = profile("alice");
+            const bob = profile("bob");
+            const [aliceInbox, bobInbox] = await Promise.all([runCli(alice, ["init"]), runCli(bob, ["init"])]);
+            expect(aliceInbox).toMatch(/^[a-f0-9]{32}$/);
+            expect(bobInbox).toMatch(/^[a-f0-9]{32}$/);
+            expect(bobInbox).not.toBe(aliceInbox);
+            const [aliceInvite, bobInvite] = await Promise.all([runCli(alice, ["invite"]), runCli(bob, ["invite"])]);
+            await Promise.all([runCli(alice, ["accept", "bob"], bobInvite), runCli(bob, ["accept", "alice"], aliceInvite)]);
             const ca = await readFile(cert);
+            const aliceStore = await FileTier1SecretStore.open(
+              alice.ORBIT_VAULT_FILE, Buffer.from(alice.ORBIT_VAULT_KEY, "hex"),
+            );
+            const httpDirectory = new HttpDirectoryClient({ origin, store: aliceStore, tlsCa: ca });
+            const bobContact = await aliceStore.getContact("bob");
+            if (!bobContact?.deliveryToken) throw new Error("Missing pinned contact or delivery token");
+            expect(await httpDirectory.fetchEpk(bobContact.inboxId, bobContact.deliveryToken)).toMatchObject({
+              inboxId: bobContact.inboxId, epkId: bobContact.latestBundle?.epkId,
+            });
+            await runCli(alice, ["send", "bob"], "hello from Alice");
+            expect(await runCli(bob, ["receive"])).toBe(JSON.stringify({ from: "alice", text: "hello from Alice" }));
+            await runCli(bob, ["send", "alice"], "reply from Bob");
+            expect(await runCli(alice, ["receive"])).toBe(JSON.stringify({ from: "bob", text: "reply from Bob" }));
+
+            const bobStore = await FileTier1SecretStore.open(
+              bob.ORBIT_VAULT_FILE, Buffer.from(bob.ORBIT_VAULT_KEY, "hex"),
+            );
+            const bobDirectory = new HttpDirectoryClient({ origin, store: bobStore, tlsCa: ca });
+            await bobDirectory.revokeDeliveryToken(bobContact.deliveryToken);
+            await expect(httpDirectory.fetchBundle(bobContact.inboxId, bobContact.deliveryToken)).rejects.toThrow("HTTP 401");
+            if (!redisClient) throw new Error("Missing Redis connection");
+            const deliveryQueue = new RedisRelayQueue(redisClient);
+            await expect.poll(async () => (await deliveryQueue.getInboxStats(aliceInbox)).count).toBe(0);
+            await expect.poll(async () => (await deliveryQueue.getInboxStats(bobInbox)).count).toBe(0);
+
             const openPeer = async (port: number, kind: "owner" | "send") => {
               const peer = await connectWs(`wss://127.0.0.1:${String(port)}/v1/ws/${kind}`, { ca, servername: "localhost" });
               peers.push(peer);
@@ -697,7 +770,6 @@ describe("P3b Relay Milestone 2: Redis Lua Queue + Orphan Reaper & Directory API
               second.ws.send(encodeRelayFrame({
                 opcode: RELAY_OPCODE.DELIVER_ACK, requestId: 4, deliveryId: original.deliveryId,
               }));
-              if (!redisClient) throw new Error("Redis connection unavailable");
               const queue = new RedisRelayQueue(redisClient);
               await expect.poll(async () => (await queue.getInboxStats(liveInbox)).count).toBe(0);
               expect(await sender.closed).toBe(1001);
@@ -722,5 +794,5 @@ describe("P3b Relay Milestone 2: Redis Lua Queue + Orphan Reaper & Directory API
         await admin.end();
       }
     }
-  }, 25_000);
+  }, 45_000);
 });

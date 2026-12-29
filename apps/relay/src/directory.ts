@@ -1,18 +1,8 @@
 import { decodePrekeyBundle, verifyPrekeyBundle } from "@orbit/core";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { type IncomingMessage, type ServerResponse } from "node:http";
-import { RELAY_AUTH_MODE } from "@orbit/relay-protocol";
+import { encodeDirectoryMutationTranscript, RELAY_AUTH_MODE } from "@orbit/relay-protocol";
 import { countLeadingZeroBits, type TokenVerifier, verifyEd25519Raw } from "./auth.js";
-
-function canonicalJson(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
-  if (value && typeof value === "object") {
-    const entries = Object.entries(value as Record<string, unknown>);
-    entries.sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0);
-    return `{${entries.map(([key, entry]) => `${JSON.stringify(key)}:${canonicalJson(entry)}`).join(",")}}`;
-  }
-  return JSON.stringify(value);
-}
 
 export function directoryMutationTranscript(
   action: string,
@@ -20,9 +10,8 @@ export function directoryMutationTranscript(
   body: Readonly<Record<string, unknown>>,
   target = ""
 ): Uint8Array {
-  const fields = Object.fromEntries(Object.entries(body).filter(([key]) => key !== "ownerSigHex"));
-  const digest = createHash("sha256").update(canonicalJson(fields)).digest("hex");
-  return Buffer.from(`Orbit-Dir-Mutation-v1|${action}|${inboxHex}|${target}|${digest}`);
+  return encodeDirectoryMutationTranscript(action, inboxHex, body, (bytes) =>
+    createHash("sha256").update(bytes).digest("hex"), target);
 }
 
 export interface SqlExecutor {
@@ -75,6 +64,7 @@ export interface DirectoryEnvelopeKeyResponse {
   readonly epkPubHex: string;
   readonly epkExpiresAtMs: number;
   readonly epkRecordSeq: number;
+  readonly epkSigHex?: string | undefined;
 }
 
 export interface DirectoryTokenEntry {
@@ -294,6 +284,7 @@ export class InMemoryDirectoryStore implements DirectoryStore {
       epkPubHex: bundle.epkPubHex,
       epkExpiresAtMs: bundle.epkExpiresAtMs,
       epkRecordSeq: bundle.epkRecordSeq,
+      epkSigHex: strField(bundle.payloadJson, "epkSigHex") || undefined,
     });
   }
 
@@ -551,7 +542,8 @@ export class PostgresDirectoryStore implements DirectoryStore {
 
   public async fetchEnvelopeKey(inboxHex: string): Promise<DirectoryEnvelopeKeyResponse | null> {
     const res = await this.sql.query(
-      `SELECT b.epk_id, encode(b.epk_pub, 'hex') AS epk_pub_hex, b.epk_expires_at_ms, b.epk_record_seq
+      `SELECT b.epk_id, encode(b.epk_pub, 'hex') AS epk_pub_hex, b.epk_expires_at_ms, b.epk_record_seq,
+              b.bundle_json->>'epkSigHex' AS epk_sig_hex
        FROM inboxes i
        JOIN bundles b ON b.inbox_id = i.inbox_id
        WHERE i.inbox_id = decode($1, 'hex') AND i.deleted_at_ms IS NULL`,
@@ -565,6 +557,7 @@ export class PostgresDirectoryStore implements DirectoryStore {
       epkPubHex: strField(row, "epk_pub_hex"),
       epkExpiresAtMs: Number(row["epk_expires_at_ms"] ?? 0),
       epkRecordSeq: Number(row["epk_record_seq"] ?? 0),
+      epkSigHex: strField(row, "epk_sig_hex") || undefined,
     };
   }
 

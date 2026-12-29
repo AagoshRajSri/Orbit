@@ -545,3 +545,5 @@ export function decodeRelayFrame(bytes: Uint8Array): RelayFrame {
   r.assertEnd();
   return frame;
 }
+
+export { encodeDirectoryMutationTranscript } from "./directory.js";

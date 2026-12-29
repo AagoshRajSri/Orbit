@@ -38,6 +38,8 @@ Source tests are under [relay tests](../apps/relay/tests), [relay codec tests](.
 
 ## Verification evidence
 
+- The [CLI/TLS full Linux run](verification-cli-tls.txt) passed 123 tests with zero skips. Two separate vault profiles registered over HTTPS, exchanged delivery-token invites, retrieved a signed envelope key, exchanged text over WSS, acknowledged both envelopes, and rejected a revoked token.
+
 - [Focused Linux relay verification](verification-relay-gaps.txt) passed 19 tests with zero skips against live Redis 7.0.15, PostgreSQL 17.12, and OpenSSL 3.5.0, including relay codec and client SDK checks. All services were disposable and local.
 - The latest [full Linux workspace run](verification-ratchet-full-suite.txt) passed 123 tests across 27 files with zero skips and no worker timeout. It used live Redis 7.0.15, PostgreSQL 17.12, and OpenSSL 3.5.0.
 - The [earlier full run](verification-relay-full-suite.txt) logged the Vitest worker update timeout alongside 63 fast-check shrinks. The [isolated pre-fix case](verification-ratchet-before.txt) reproduced the ratchet failure in under 10 seconds without the timeout. The final full run passed at the existing timeout settings. The evidence is consistent with the long failing run contributing to the timeout.

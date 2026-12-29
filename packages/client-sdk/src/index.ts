@@ -11,3 +11,4 @@ export * from "./storage.js";
 export * from "./invites.js";
 export * from "./client.js";
 export * from "./fileStore.js";
+export * from "./httpDirectory.js";

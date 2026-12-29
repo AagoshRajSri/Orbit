@@ -150,6 +150,8 @@ Directory mutation proofs use `Orbit-Dir-Mutation-v1|<action>|<inboxHex>|<target
 
 During shutdown, the relay rejects new directory traffic and SEND admission, keeps existing OWNER acknowledgements available during the drain window, and force-closes lingering sockets at its deadline. Connection admission uses short-lived, bounded, process-local counters keyed by a per-boot HMAC of the peer address. Each SEND connection also has a process-local frame and payload-byte budget. The only rate-limit telemetry is aggregate rejection counts per limit class. Peer addresses and derived tags are excluded from telemetry and shared storage.
 
+The Node directory client publishes the canonical signed bundle as `payloadJson.bundleHex` with both optional one-time keys omitted. The directory returns claimed one-time keys as separate records. The client verifies those signatures against the returned bundle and falls back to signed last-resort material when no valid one-time key is available. Invitation acceptance supplies the delivery token to the HTTP bundle lookup and checks the invite identity before pinning the contact.
+
 ## 7. Failing-First Test List for P3b
 
 1. `relay_rejects_startup_when_redis_persistence_enabled_or_not_noeviction`.

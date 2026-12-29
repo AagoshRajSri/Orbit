@@ -42,6 +42,7 @@ import {
   type PartitionedReplayCache,
   type PublicIdentityTuple,
   type PublicPrekeyBundle,
+  type BundleSecrets,
   type SignedEpkUpdate,
 } from "@orbit/core";
 import {
@@ -65,9 +66,10 @@ import {
 } from "./storage.js";
 
 export interface DirectoryClient {
+  registerInbox?(bundle: PublicPrekeyBundle, secrets: BundleSecrets): Promise<void>;
   publishBundle(bundle: PublicPrekeyBundle): Promise<void>;
-  fetchBundle(inboxId: Uint8Array): Promise<PublicPrekeyBundle>;
-  fetchEpk(inboxId: Uint8Array): Promise<SignedEpkUpdate | null>;
+  fetchBundle(inboxId: Uint8Array, deliveryToken?: Uint8Array): Promise<PublicPrekeyBundle>;
+  fetchEpk(inboxId: Uint8Array, deliveryToken?: Uint8Array): Promise<SignedEpkUpdate | null>;
 }
 
 export class InMemoryDirectory implements DirectoryClient {
@@ -105,6 +107,7 @@ export interface ReceivedTextMessage {
 export interface OrbitClientOptions {
   readonly relayUrl: string;
   readonly relayOrigin: string;
+  readonly tlsCa?: string | Buffer;
   readonly directory: DirectoryClient;
   readonly store?: Tier1SecretStore;
   readonly nowFn?: () => number;
@@ -159,6 +162,7 @@ export class OrbitClient {
   public readonly dedupe = new BoundedEnvelopeDedupeStore();
   public readonly outbox = new OutboxStore();
   private readonly relayUrl: string;
+  private readonly tlsCa: string | Buffer | undefined;
   private readonly relayOrigin: string;
   private readonly directory: DirectoryClient;
   private readonly nowFn: () => number;
@@ -177,6 +181,7 @@ export class OrbitClient {
   private epkSeq = 0;
 
   public constructor(options: OrbitClientOptions) {
+    this.tlsCa = options.tlsCa;
     this.relayUrl = options.relayUrl.replace(/\/$/, "");
     this.relayOrigin = canonicalizeRelayOrigin(options.relayOrigin);
     this.directory = options.directory;
@@ -201,6 +206,7 @@ export class OrbitClient {
     await this.store.setIdentity(identity);
     await this.store.setBundleSecrets(gen.secrets);
     this.publicBundle = gen.publicBundle;
+    await this.directory.registerInbox?.(gen.publicBundle, gen.secrets);
     await this.directory.publishBundle(gen.publicBundle);
     return { phrase, identity, bundle: gen.publicBundle, label };
   }
@@ -233,7 +239,7 @@ export class OrbitClient {
 
   public async acceptInvite(contactId: string, inviteUri: string): Promise<ClientContact> {
     const invite = decodeOrbitInvite(inviteUri);
-    const bundle = await this.directory.fetchBundle(invite.inboxId);
+    const bundle = await this.directory.fetchBundle(invite.inboxId, invite.deliveryToken);
     assertBundleMatchesInvite(bundle, invite);
     verifyPrekeyBundle(bundle, this.nowFn());
     const contact: ClientContact = {
@@ -266,7 +272,7 @@ export class OrbitClient {
     const identityHash = computeIdentityTupleHash(contact.identity);
     let sess = await this.store.getSession(identityHash);
 
-    const bundle = contact.latestBundle ?? (await this.directory.fetchBundle(contact.inboxId));
+    const bundle = contact.latestBundle ?? (await this.directory.fetchBundle(contact.inboxId, contact.deliveryToken));
     const rawPayload = encodeTextPayload(text, nowMs);
 
     const enqueuePrepared = async (
@@ -344,7 +350,7 @@ export class OrbitClient {
     const identityHash = computeIdentityTupleHash(contact.identity);
     const sess = await this.store.getSession(identityHash);
     if (!sess) return;
-    const bundle = contact.latestBundle ?? (await this.directory.fetchBundle(contact.inboxId));
+    const bundle = contact.latestBundle ?? (await this.directory.fetchBundle(contact.inboxId, contact.deliveryToken));
     const nowMs = this.nowFn();
     const out = prepareOutbound({
       senderIdentity: identity,
@@ -380,7 +386,7 @@ export class OrbitClient {
   public async forceRehandshake(contactId: string): Promise<void> {
     const contact = await this.store.getContact(contactId);
     if (!contact) return;
-    const freshBundle = await this.directory.fetchBundle(contact.inboxId);
+    const freshBundle = await this.directory.fetchBundle(contact.inboxId, contact.deliveryToken);
     verifyPrekeyBundle(freshBundle, this.nowFn(), { minBundleSeq: contact.minBundleSeq });
     await this.store.upsertContact({ ...contact, latestBundle: freshBundle, minBundleSeq: freshBundle.bundleSeq });
     const identityHash = computeIdentityTupleHash(contact.identity);
@@ -414,7 +420,7 @@ export class OrbitClient {
     if (due.length === 0) return;
 
     await new Promise<void>((resolve, reject) => {
-      const ws = new WebSocket(`${this.relayUrl}/v1/ws/send`);
+      const ws = new WebSocket(`${this.relayUrl}/v1/ws/send`, { ca: this.tlsCa, handshakeTimeout: 10_000 });
       let challengeNonce: Uint8Array | null = null;
       let difficulty = 12;
       let idx = 0;
@@ -501,7 +507,7 @@ export class OrbitClient {
     if (!identity) throw new OrbitCryptoError("INVALID_STATE", "Identity not initialized");
 
     await new Promise<void>((resolve, reject) => {
-      const ws = new WebSocket(`${this.relayUrl}/v1/ws/owner`);
+      const ws = new WebSocket(`${this.relayUrl}/v1/ws/owner`, { ca: this.tlsCa, handshakeTimeout: 10_000 });
       this.ownerWs = ws;
       let resolved = false;
 
