@@ -42,6 +42,10 @@ Source tests are under [relay tests](../apps/relay/tests), [relay codec tests](.
 
 - The [desktop and mobile keyboard run](verification-accessibility-tls.txt) used two isolated Chromium profiles at 1366 px and 320 px against the local TLS relay. Keyboard checks covered opening the vault, making an invite, cancelling and reopening review, verifying fingerprints, returning an invite, and sending the first message. The run checked focus order, focus visibility, layout overflow, and the incoming-message live region. The mobile layout was emulated in Chromium.
 
+- The [local NVDA run](verification-screen-reader-tls.txt) verified reciprocal invites and first-message delivery between two Chromium profiles. NVDA's speech log confirmed the verification heading, fingerprint instructions, mismatch and match feedback, and the incoming message. A separate Chromium accessibility-tree check confirmed that a mismatch exposed the invalid state and disabled approval.
+
+- The physical Android check reached the local TLS relay over private Wi-Fi and registered a disposable vault. The phone hit a reachability issue during the return-invite handoff. First-message delivery and TalkBack output on the handset remain unverified.
+
 - The [browser reconnect and delivery run](verification-delivery-tls.txt) passed 123 workspace tests with zero skips and the two-profile Chromium smoke test. Alice queued a message offline and the relay accepted it while Bob remained offline. Bob reconnected and his authenticated receipt advanced the sender to Delivered. The test also verified that disabling confirmations leaves the sender at Accepted and that an OWNER superseded by another tab does not reconnect automatically.
 
 - The [local beta invite smoke run](verification-invite-tls.txt) opens an invite in a fresh Chromium profile and the return invite in an already-unlocked tab. Both profiles reject a mismatched fingerprint without fetching a bundle, then approve a matching fingerprint and exchange encrypted messages over the local TLS relay. The test also checks that the invite fragments do not appear in HTTP navigation requests.
