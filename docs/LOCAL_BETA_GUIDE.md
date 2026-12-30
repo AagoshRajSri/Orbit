@@ -24,6 +24,10 @@ If you are hosting the test, build and serve the web client from the [local TLS 
 | **Accepted by relay** | The relay acknowledged the message. Queued messages at the relay can expire or be lost if Redis restarts. |
 | **Delivered** | The other device confirmed delivery. This does not indicate that the person read it. If they turned off delivery confirmations, your message can stay at **Accepted by relay** after it arrives. |
 
+## Try an attachment
+
+To try an attachment, open a chat, choose **Attach a file**, select a disposable file up to 32 KiB, and choose **Send file**. Both profiles need the updated client. The recipient can open the attachment in Orbit as text or hexadecimal bytes. **Close preview** returns to the chat. **Close & wipe** clears that browser's transcript and attachments. The sender's original file, the other profile's transcript, and any file saved with **Save a copy** have their own lifetimes. Closing a chat also allows pending encrypted sends to finish.
+
 ## Try backup and recovery
 
 1. Open **Back up this vault** and download an encrypted backup with a separate test passphrase. Keep the file and passphrase separate, then choose **Wipe & lock** in the original profile.

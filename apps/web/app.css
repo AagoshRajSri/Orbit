@@ -76,6 +76,12 @@ details form { margin-block: .75rem; }
 .sent small { color: inherit; }
 time { font-size: .7rem; }
 #send { padding: .75rem 1rem; border-top: 1px solid var(--line); }
+#attach { margin: 0; padding: .25rem 1rem; }
+#attach form { margin: 0 0 .5rem; }
+#file-viewer { max-width: min(36rem, 92vw); max-height: 85vh; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 16px; overflow-wrap: anywhere; }
+#file-viewer::backdrop { background: rgb(51 42 33 / 35%); }
+#file-content { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow: auto; background: var(--well); padding: .75rem; }
+#save-file { color: var(--accent); margin-right: 1rem; }
 #send label { position: absolute; clip-path: inset(50%); }
 .compose { display: flex; gap: .5rem; }
 .compose input { border-radius: 9999px; }

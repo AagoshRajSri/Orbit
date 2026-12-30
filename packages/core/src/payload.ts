@@ -30,7 +30,14 @@ export interface SignedEpkUpdate {
   readonly sig: Uint8Array;
 }
 
+export interface InlineFile {
+  readonly name: string;
+  readonly bytes: Uint8Array;
+}
+export const MAX_INLINE_FILE_BYTES = 32 * 1024;
+
 export type InnerPayload =
+  | { readonly type: "INLINE_FILE"; readonly sentTsMs: number; readonly file: InlineFile }
   | { readonly type: "TEXT"; readonly sentTsMs: number; readonly text: string }
   | { readonly type: "DELIVERY_RECEIPT"; readonly sentTsMs: number; readonly targetEnvelopeId: Uint8Array }
   | { readonly type: "EPK_UPDATE"; readonly sentTsMs: number; readonly record: SignedEpkUpdate };
@@ -38,6 +45,7 @@ export type InnerPayload =
 const TYPE_TEXT = 0x01;
 const TYPE_DELIVERY_RECEIPT = 0x02;
 const TYPE_EPK_UPDATE = 0x03;
+const TYPE_INLINE_FILE = 0x05;
 
 export interface EpkUpdateSignContext {
   readonly protocolVersion?: number | undefined;
@@ -162,7 +170,7 @@ export function applyEpkUpdate(
 
 /** Control messages (EPK_UPDATE, DELIVERY_RECEIPT) MUST NEVER trigger delivery receipts. */
 export function shouldSendDeliveryReceipt(payload: InnerPayload): boolean {
-  return payload.type === "TEXT";
+  return payload.type === "TEXT" || payload.type === "INLINE_FILE";
 }
 
 export function encodeEpkUpdatePayload(
@@ -190,6 +198,21 @@ export function encodeTextPayload(text: string, sentTsMs: number = Date.now()): 
     .toBytes();
 }
 
+function checkedFilename(name: string): Uint8Array {
+  const encoded = UTF8_ENCODER.encode(name);
+  if (!encoded.length || encoded.length > 255 || /[/\\\p{Cc}\p{Bidi_Control}]/u.test(name)
+      || UTF8_DECODER.decode(encoded) !== name) {
+    throw new OrbitCryptoError("INVALID_PAYLOAD", "Choose a shorter filename without path or control characters");
+  }
+  return encoded;
+}
+
+export function encodeInlineFilePayload(file: InlineFile, sentTsMs = Date.now()): Uint8Array {
+  if (file.bytes.length > MAX_INLINE_FILE_BYTES) throw new OrbitCryptoError("INVALID_LENGTH", "Files must be 32 KiB or smaller");
+  return new BinaryWriter().writeU8(TYPE_INLINE_FILE).writeU64(sentTsMs)
+    .writeVarU16(checkedFilename(file.name)).writeVarU32(file.bytes).toBytes();
+}
+
 export function encodeDeliveryReceiptPayload(
   targetEnvelopeId: Uint8Array,
   sentTsMs: number = Date.now()
@@ -205,6 +228,14 @@ export function decodeInnerPayload(bytes: Uint8Array): InnerPayload {
   const r = new BinaryReader(bytes);
   const payloadType = r.readU8();
   const sentTsMs = r.readU64Number();
+
+  if (payloadType === TYPE_INLINE_FILE) {
+    const name = UTF8_DECODER.decode(r.readVarU16(255));
+    checkedFilename(name);
+    const content = r.readVarU32(MAX_INLINE_FILE_BYTES);
+    r.assertEnd();
+    return { type: "INLINE_FILE", sentTsMs, file: { name, bytes: content } };
+  }
 
   if (payloadType === TYPE_TEXT) {
     const textBytes = r.readVarU32(MAX_PLAINTEXT_FRAME);

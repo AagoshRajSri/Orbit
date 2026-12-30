@@ -255,6 +255,9 @@ The browser shows Queued after the encrypted envelope and ratchet transition are
   - **No read receipts in v1.**
 - `0x03` (`EPK_UPDATE`): signed in-band rotating envelope-key record (`Orbit-EpkUpdate-v1`: `inbox_id (16 B) || epk_id (u32) || epk_pub (32 B) || expires_at_ms (u64) || record_seq (u64) || sig (64 B)`), sent on every `EPK_env` rotation and with each reply.
 - `0x04` (`MEDIA_REF`, reserved P8): chunked `XChaCha20-Poly1305` blob reference fields.
+- `0x05` (`INLINE_FILE`, local beta): `name_len (u16) || utf8_name || content_len (u32) || content`. One encrypted envelope carries at most 32 KiB of file bytes, including empty files. The filename is 1–255 UTF-8 bytes, with no path separators, control characters or bidirectional formatting controls. Decoders reject invalid UTF-8, length violations and trailing bytes. Older clients reject this unknown payload type. Upgraded web clients can return the same optional delivery confirmation as for text.
+
+  The browser keeps the decoded attachment in the open local transcript. Closing that chat removes its preview and bytes from application state. Saved copies and the other participant's transcript remain under their owners' control. Queued encrypted envelopes follow the existing retry and expiry rules. Filenames and file bodies are excluded from outbox delivery metadata and vault backups.
 
 ### 8.3 Sender Outbox, Delivery States & Relay Loss Semantics
 - **Distinct Protocol/UI States:**

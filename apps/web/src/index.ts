@@ -1,4 +1,4 @@
-import { computeIdentityTupleHash, randomBytes, restorePrekeyBundle } from "@orbit/core";
+import { computeIdentityTupleHash, MAX_INLINE_FILE_BYTES, randomBytes, restorePrekeyBundle, type InlineFile } from "@orbit/core";
 import { HttpDirectoryClient, OrbitClient, type OutgoingTextStatus } from "@orbit/client-sdk/browser";
 import { formatFingerprint, inviteFingerprint, makeInviteLink, matchesFingerprint, readInvite } from "./inviteLink.js";
 import { openBackup, sealBackup } from "./backup.js";
@@ -50,12 +50,59 @@ const lock = element("lock", HTMLButtonElement);
 type MessageState = OutgoingTextStatus["state"] | "delivered";
 interface Message {
   text: string;
+  file?: InlineFile;
   time: number;
   envelopeId?: string;
   identityHash?: string;
   state?: MessageState;
 }
 const conversations = new Map<string, Message[]>();
+const pendingFiles = new WeakMap<InlineFile, Message[]>();
+const fileForm = element("file-send", HTMLFormElement);
+const attach = element("attach", HTMLDetailsElement);
+const viewer = element("file-viewer", HTMLDialogElement);
+const saveFile = element("save-file", HTMLAnchorElement);
+const fileContent = element("file-content", HTMLPreElement);
+let previewUrl: string | undefined;
+let renderedContact = "";
+
+function clearPreview() {
+  if (previewUrl) URL.revokeObjectURL(previewUrl);
+  previewUrl = undefined;
+  saveFile.removeAttribute("href");
+  saveFile.removeAttribute("download");
+  fileContent.textContent = "";
+  element("file-format", HTMLParagraphElement).textContent = "";
+  element("file-title", HTMLHeadingElement).textContent = "";
+}
+
+function closePreview() {
+  viewer.close();
+  clearPreview();
+}
+viewer.addEventListener("cancel", (event) => { event.preventDefault(); closePreview(); });
+element("close-preview", HTMLButtonElement).addEventListener("click", closePreview);
+
+function openFile(file: InlineFile) {
+  clearPreview();
+  element("file-title", HTMLHeadingElement).textContent = file.name;
+  let content: string;
+  let format: string;
+  try {
+    content = new TextDecoder("utf-8", { fatal: true }).decode(file.bytes);
+    if (/[\p{Cc}]/u.test(content.replace(/[\t\r\n]/gu, ""))) throw new Error("Binary content");
+    format = "Text preview";
+  } catch {
+    content = Array.from(file.bytes, (byte) => byte.toString(16).padStart(2, "0")).join(" ");
+    format = "Binary preview (hex)";
+  }
+  fileContent.textContent = content;
+  element("file-format", HTMLParagraphElement).textContent = `${format} · ${file.bytes.length.toLocaleString()} bytes`;
+  previewUrl = URL.createObjectURL(new Blob([Uint8Array.from(file.bytes)], { type: "application/octet-stream" }));
+  saveFile.href = previewUrl;
+  saveFile.download = file.name;
+  viewer.showModal();
+}
 const deliveryStates: Record<MessageState, string> = {
   queued: "Queued", accepted: "Accepted by relay", delivered: "Delivered", expired: "Expired",
 };
@@ -83,7 +130,10 @@ function showChat(contact: string) {
 }
 
 function closeChats(names: string[]) {
-  for (const contact of names) conversations.delete(contact);
+  for (const contact of names) {
+    for (const message of conversations.get(contact) ?? []) message.file?.bytes.fill(0);
+    conversations.delete(contact);
+  }
   if (names.includes(selected)) {
     selected = "";
     text.value = "";
@@ -138,6 +188,12 @@ function renderDirectory() {
 }
 
 function render() {
+  if (selected !== renderedContact) {
+    closePreview();
+    fileForm.reset();
+    attach.open = false;
+    renderedContact = selected;
+  }
   chat.hidden = !selected;
   element("workspace", HTMLDivElement).classList.toggle("chat-open", Boolean(selected));
   element("conversation-title", HTMLHeadingElement).textContent = selected;
@@ -149,6 +205,15 @@ function render() {
     const body = document.createElement("span");
     body.textContent = message.text;
     item.append(body);
+    const file = message.file;
+    if (file) {
+      const open = document.createElement("button");
+      open.type = "button";
+      open.className = "secondary";
+      open.textContent = `Open ${file.name}`;
+      open.addEventListener("click", () => { openFile(file); });
+      item.append(open);
+    }
     if (message.state) {
       item.className = "sent";
       const label = document.createElement("small");
@@ -180,9 +245,12 @@ function addMessage(contact: string, message: Message) {
 function updateOutgoing(message: OutgoingTextStatus) {
   const existing = conversations.get(message.contactId)?.find((entry) => entry.envelopeId === message.envelopeId);
   if (!existing) {
-    if (message.state !== "queued" || !message.text || !conversations.has(message.contactId)) return;
+    const thread = conversations.get(message.contactId);
+    if (message.state !== "queued" || !thread || (!message.text && !message.file)) return;
+    if (message.file && pendingFiles.get(message.file) !== thread) return;
     addMessage(message.contactId, {
       time: Date.now(),
+      ...(message.file ? { file: message.file } : {}),
       text: message.text, envelopeId: message.envelopeId, identityHash: message.identityHash, state: message.state,
     });
   } else if (existing.state !== "delivered" && (message.state !== "queued" || existing.state === "queued")) {
@@ -254,6 +322,10 @@ async function openVault(secret: string, backupFile?: File) {
         }
       },
       onOutgoingText: updateOutgoing,
+      onFile: (contact, file) => {
+        addMessage(contact, { text: "", file, time: Date.now() });
+        if (contact === selected) messageAnnouncement.textContent = `New attachment from ${contact}: ${file.name}`;
+      },
       retainOutboxText: false,
       onDeliveryReceipt: recordDelivery,
       onOwnerClose: (code) => { connection?.ownerClosed(code); },
@@ -492,6 +564,30 @@ element("go-to-conversation", HTMLButtonElement).addEventListener("click", () =>
 });
 
 const send = element("send", HTMLFormElement);
+fileForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  busy(fileForm, async () => {
+    const contact = selected;
+    const thread = conversations.get(contact);
+    const client = unlocked?.client;
+    const source = element("attachment", HTMLInputElement).files?.[0];
+    if (!thread || !client || !source) return;
+    if (source.size > MAX_INLINE_FILE_BYTES) throw new Error("Files must be 32 KiB or smaller");
+    const file = { name: source.name, bytes: new Uint8Array(await source.arrayBuffer()) };
+    if (selected !== contact || conversations.get(contact) !== thread) return;
+    pendingFiles.set(file, thread);
+    try {
+      await client.queueFile(contact, file);
+      if (selected === contact && conversations.get(contact) === thread) {
+        fileForm.reset();
+        attach.open = false;
+        text.focus();
+      }
+    } finally {
+      pendingFiles.delete(file);
+    }
+  });
+});
 send.addEventListener("submit", (event) => {
   event.preventDefault();
   busy(send, async () => {
@@ -523,7 +619,7 @@ element("close-chat", HTMLButtonElement).addEventListener("click", () => { close
 element("close-all", HTMLButtonElement).addEventListener("click", () => { closeChats([...conversations.keys()]); });
 lock.addEventListener("click", () => {
   busy(lock, async () => {
-    conversations.clear();
+    closeChats([...conversations.keys()]);
     selected = "";
     text.value = "";
     messageAnnouncement.textContent = "";

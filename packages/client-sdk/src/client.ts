@@ -19,6 +19,8 @@ import {
   encodePQXDHHeader,
   encodeSealedEnvelope,
   encodeTextPayload,
+  encodeInlineFilePayload,
+  type InlineFile,
   generatePrekeyBundle,
   generateRecoveryPhrase,
   MAX_INIT_INNER_BUCKET,
@@ -106,6 +108,7 @@ export interface ReceivedTextMessage {
 }
 
 export interface OutgoingTextStatus {
+  readonly file?: InlineFile;
   readonly envelopeId: string;
   readonly contactId: string;
   readonly identityHash: string;
@@ -128,6 +131,7 @@ export interface OrbitClientOptions {
   readonly store?: Tier1SecretStore;
   readonly nowFn?: () => number;
   readonly onMessage?: (msg: ReceivedTextMessage) => void;
+  readonly onFile?: (contactId: string, file: InlineFile) => void;
   readonly onSessionBreak?: (identityHash: string) => void;
 }
 
@@ -196,6 +200,7 @@ export class OrbitClient {
   private readonly onOwnerClose: OrbitClientOptions["onOwnerClose"];
   private readonly onOutboxReady: OrbitClientOptions["onOutboxReady"];
   private readonly onOutgoingText: OrbitClientOptions["onOutgoingText"];
+  private readonly onFile: OrbitClientOptions["onFile"];
   private readonly retainOutboxText: boolean;
   private readonly onDeliveryReceipt: OrbitClientOptions["onDeliveryReceipt"];
   private readonly sendDeliveryReceipts: OrbitClientOptions["sendDeliveryReceipts"];
@@ -224,6 +229,7 @@ export class OrbitClient {
     this.onOwnerClose = options.onOwnerClose;
     this.onOutboxReady = options.onOutboxReady;
     this.onOutgoingText = options.onOutgoingText;
+    this.onFile = options.onFile;
     this.retainOutboxText = options.retainOutboxText ?? true;
     this.onDeliveryReceipt = options.onDeliveryReceipt;
     this.sendDeliveryReceipts = options.sendDeliveryReceipts;
@@ -301,16 +307,20 @@ export class OrbitClient {
 
   public sendText(contactId: string, text: string): Promise<void> {
     return this.updateState(async () => {
-      await this.prepareText(contactId, text, false);
+      await this.prepareMessage(contactId, text, false);
       await this.flushOutbox();
     });
   }
 
   public queueText(contactId: string, text: string): Promise<void> {
-    return this.updateState(() => this.prepareText(contactId, text, true));
+    return this.updateState(() => this.prepareMessage(contactId, text, true));
   }
 
-  private async prepareText(contactId: string, text: string, track: boolean): Promise<void> {
+  public queueFile(contactId: string, file: InlineFile): Promise<void> {
+    return this.updateState(() => this.prepareMessage(contactId, file, true));
+  }
+
+  private async prepareMessage(contactId: string, message: string | InlineFile, track: boolean): Promise<void> {
     const identity = await this.store.getIdentity();
     const contact = await this.store.getContact(contactId);
     if (!identity || !contact) throw new OrbitCryptoError("INVALID_STATE", "Missing identity or contact");
@@ -325,7 +335,8 @@ export class OrbitClient {
       verifyPrekeyBundle(bundle, nowMs, { minBundleSeq: contact.minBundleSeq });
       await this.store.upsertContact({ ...contact, latestBundle: bundle, minBundleSeq: bundle.bundleSeq });
     }
-    const rawPayload = encodeTextPayload(text, nowMs);
+    const text = typeof message === "string" ? message : "";
+    const rawPayload = typeof message === "string" ? encodeTextPayload(message, nowMs) : encodeInlineFilePayload(message, nowMs);
 
     const enqueuePrepared = async (
       plaintext: Uint8Array,
@@ -346,6 +357,8 @@ export class OrbitClient {
           ? { awaitingFirstReply: true as const, handshakeStartedAtMs: handshakeStartedAtMs ?? nowMs }
           : { awaitingFirstReply: false as const }),
         initCountSent: curSess?.initCountSent ?? 0,
+        // Once the hello is queued, larger frames travel as non-init while we await a reply.
+        ...(curSess && plaintext.length > MAX_INIT_INNER_BUCKET - 2 ? { maxInitMessages: 0 } : {}),
         plaintext,
         nowMs,
       });
@@ -358,7 +371,7 @@ export class OrbitClient {
         latestPeerSentAtMs: curSess?.latestPeerSentAtMs,
         awaitingFirstReply,
         handshakeStartedAtMs: awaitingFirstReply ? (handshakeStartedAtMs ?? nowMs) : undefined,
-        initCountSent: awaitingFirstReply ? (curSess?.initCountSent ?? 0) + 1 : 0,
+        initCountSent: awaitingFirstReply ? (curSess?.initCountSent ?? 0) + Number(Boolean(out.pqxdhHeader)) : 0,
         lastPqxdhHeaderBytes: out.pqxdhHeader ? encodePQXDHHeader(out.pqxdhHeader) : curSess?.lastPqxdhHeaderBytes,
       };
 
@@ -379,7 +392,7 @@ export class OrbitClient {
       };
       await this.store.commitOutbound(nextSess, entry);
       this.outbox.enqueue(entry);
-      this.reportOutgoing(entry, "queued", text);
+      this.reportOutgoing(entry, "queued", message);
       this.onOutboxReady?.();
       return nextSess;
     };
@@ -387,7 +400,7 @@ export class OrbitClient {
     if (!sess && rawPayload.length > MAX_INIT_INNER_BUCKET - 2) {
       // Auto-split oversized first message into <=512 B hello + non-init content
       sess = await enqueuePrepared(encodeTextPayload("", nowMs), true, nowMs, null);
-      await enqueuePrepared(rawPayload, false, undefined, sess);
+      await enqueuePrepared(rawPayload, true, nowMs, sess);
     } else {
       const awaiting = sess ? sess.awaitingFirstReply : true;
       await enqueuePrepared(rawPayload, awaiting, sess?.handshakeStartedAtMs ?? nowMs, sess);
@@ -395,9 +408,10 @@ export class OrbitClient {
 
   }
 
-  private reportOutgoing(entry: OutboxEntry, state: OutgoingTextStatus["state"], initialText?: string): void {
+  private reportOutgoing(entry: OutboxEntry, state: OutgoingTextStatus["state"], initial?: string | InlineFile): void {
     if (entry.textDelivery) this.onOutgoingText?.({
-      ...entry.textDelivery, text: initialText ?? (this.retainOutboxText ? entry.textDelivery.text : ""),
+      ...entry.textDelivery, text: typeof initial === "string" ? initial : (this.retainOutboxText ? entry.textDelivery.text : ""),
+      ...(initial && typeof initial !== "string" ? { file: initial } : {}),
       envelopeId: entry.envelopeIdHex, state,
     });
   }
@@ -763,6 +777,8 @@ export class OrbitClient {
           text: inner.text,
           sessionId: res.sessionId,
         });
+      } else if (inner.type === "INLINE_FILE" && matchedContact) {
+        this.onFile?.(matchedContact.contactId, inner.file);
       } else if (inner.type === "EPK_UPDATE" && matchedContact) {
         applyEpkUpdate(this.epkStore, inner.record, matchedContact.identity.ikSigPub, nowMs, {
           contactId: matchedContact.contactId,
@@ -774,7 +790,8 @@ export class OrbitClient {
       if (matchedContact && inner.type === "DELIVERY_RECEIPT") {
         this.onDeliveryReceipt?.(bytesToHex(inner.targetEnvelopeId), res.identityHash);
       } else if (matchedContact?.latestBundle && matchedContact.deliveryToken && !session.awaitingFirstReply &&
-          inner.type === "TEXT" && inner.text.length > 0 && shouldSendDeliveryReceipt(inner) && this.sendDeliveryReceipts?.()) {
+          (inner.type === "TEXT" && inner.text.length > 0 || inner.type === "INLINE_FILE" && this.onFile) &&
+          shouldSendDeliveryReceipt(inner) && this.sendDeliveryReceipts?.()) {
         // Receipt delivery is optional and must not prevent receipt of the text itself.
         await this.queueControl(identity, matchedContact, session,
           encodeDeliveryReceiptPayload(envelope.envelopeId, nowMs), matchedContact.latestBundle, nowMs).catch(() => undefined);

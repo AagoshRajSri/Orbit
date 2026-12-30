@@ -75,6 +75,7 @@ try {
     });
   }
   await alice.goto(origin);
+  await alice.waitForFunction(() => globalThis.document.querySelector(".brand img")?.naturalWidth === 512);
   await activate(alice, alice.getByRole("link", { name: "Skip to main content" }));
   assert.ok(await focused(alice.getByRole("main")));
   await open(alice, alicePassword);
@@ -226,10 +227,22 @@ try {
   await message(alice, first).getByText("Accepted by relay", { exact: true }).waitFor();
   assert.equal(await message(alice, first).getByText("Delivered", { exact: true }).count(), 0);
 
+  const binaryName = "boundary.bin";
+  const binary = Buffer.alloc(32768, 255);
+  await alice.getByText("Attach a file", { exact: true }).click();
+  await alice.getByLabel("File (up to 32 KiB)").setInputFiles({
+    name: binaryName, mimeType: "application/octet-stream", buffer: binary,
+  });
+  await alice.getByRole("button", { name: "Send file", exact: true }).click();
+  await message(alice, binaryName).getByText("Accepted by relay", { exact: true }).waitFor();
+
   await bobProfile.setOffline(false);
   await connection(bob, "Connected").waitFor();
   await message(bob, first).waitFor();
-  await bob.locator("#message-announcement").filter({ hasText: `New message from Alice: ${first}` }).waitFor({ state: "attached" });
+  await bob.getByRole("button", { name: `Open ${binaryName}` }).click();
+  assert.equal(await bob.locator("#file-content").textContent(), "ff ".repeat(binary.length).trimEnd());
+  await bob.getByRole("button", { name: "Close preview" }).click();
+  console.log("PASS: full 32 KiB binary attachment accepted before first reply and opened byte-for-byte after recipient reconnect");
   await message(alice, first).getByText("Delivered", { exact: true }).waitFor();
   assert.equal(await message(bob, first).count(), 1);
   console.log("PASS: queued offline → accepted with Bob offline → delivered after Bob reconnects");
@@ -242,6 +255,7 @@ try {
   const reply = "Bob replied after reopening his vault";
   await send(bob, reply);
   await message(alice, reply).waitFor();
+  await alice.locator("#message-announcement").filter({ hasText: `New message from Bob: ${reply}` }).waitFor({ state: "attached" });
   await message(bob, reply).getByText("Delivered", { exact: true }).waitFor();
   console.log("PASS: Bob → Alice after reload; wrong vault passphrase rejected and contacts restored");
   await bob.getByRole("checkbox", { name: "Send delivery confirmations" }).uncheck();
@@ -307,6 +321,41 @@ try {
   await message(alice, recoveredReply).waitFor();
   console.log("PASS: cleared browser data; rejected tampering and wrong passphrase; restored fingerprint, contact, and two-way messaging");
 
+  const fileName = "orbit-note.txt";
+  const fileBytes = Buffer.from("Private test file\n<article>Show markup literally.</article>");
+  const attachFile = async (page, buffer) => {
+    await page.getByLabel("File (up to 32 KiB)").setInputFiles({ name: fileName, mimeType: "text/plain", buffer });
+    await page.getByRole("button", { name: "Send file", exact: true }).click();
+  };
+  await alice.getByText("Attach a file", { exact: true }).click();
+  await attachFile(alice, Buffer.alloc(32769));
+  await alice.getByRole("alert").filter({ hasText: "32 KiB or smaller" }).waitFor();
+  await attachFile(alice, fileBytes);
+  const openFile = (page) => page.getByRole("button", { name: `Open ${fileName}`, exact: true });
+  await openFile(bob).click();
+  const viewer = bob.getByRole("dialog", { name: fileName });
+  await viewer.waitFor();
+  assert.equal(await viewer.locator("pre").textContent(), fileBytes.toString());
+  assert.equal(await viewer.locator("article").count(), 0);
+  const saved = bob.waitForEvent("download");
+  await viewer.getByRole("link", { name: "Save a copy" }).click();
+  const copy = await saved;
+  assert.equal(copy.suggestedFilename(), fileName);
+  const copyPath = await copy.path();
+  assert.deepEqual(await readFile(copyPath), fileBytes);
+  await viewer.getByRole("button", { name: "Close preview" }).click();
+  assert.equal(await bob.locator("#save-file").getAttribute("href"), null);
+  assert.equal(await bob.locator("#file-content").textContent(), "");
+  await message(alice, fileName).getByText("Delivered", { exact: true }).waitFor();
+  await bob.getByRole("button", { name: "Close & wipe" }).click();
+  await bob.getByRole("button", { name: "Open chat with Alice" }).click();
+  assert.equal(await openFile(bob).count(), 0);
+  assert.deepEqual(await readFile(copyPath), fileBytes);
+  await openFile(alice).click();
+  assert.equal(await alice.locator("#file-content").textContent(), fileBytes.toString());
+  await alice.keyboard.press("Escape");
+  console.log("PASS: oversize file rejected; recipient opened exact text as inert content and saved identical bytes; recipient wipe removed attachment while sender and saved copy retained it");
+
   await aliceProfile.setOffline(true);
   await connection(alice, "Offline").waitFor();
   const pendingText = "In flight when the local transcript was cleared";
@@ -319,6 +368,8 @@ try {
   await alice.getByRole("searchbox").fill("bo");
   await alice.getByRole("button", { name: "Open chat with Bob" }).click();
   assert.equal(await alice.locator("#messages li").count(), 0);
+  assert.equal(await openFile(alice).count(), 0);
+  assert.equal(await alice.locator("#file-content").textContent(), "");
   await aliceProfile.setOffline(false);
   await connection(alice, "Connected").waitFor();
   await message(bob, pendingText).waitFor();
