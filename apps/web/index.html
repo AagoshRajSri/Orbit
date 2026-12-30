@@ -9,8 +9,9 @@
   <script type="module" src="/app.js"></script>
 </head>
 <body>
+  <a class="skip-link" href="#main">Skip to main content</a>
   <header class="top"><a href="/" class="brand">Orbit</a><p id="status" role="status">Vault locked</p><button id="lock" type="button" hidden>Lock vault</button></header>
-  <main>
+  <main tabindex="-1" id="main">
     <section id="locked" class="welcome">
       <h1>Open your vault</h1>
       <p>Use your existing passphrase, or create a profile on this browser.</p>
@@ -45,20 +46,22 @@
             <button type="submit">Review invite</button>
           </form>
           <form id="accept" class="invite-card" hidden>
-            <h2>Verify contact</h2>
+            <h2 id="verify-title" tabindex="-1">Verify contact</h2>
             <p id="invite-sender"></p>
-            <p>Ask the sender for their fingerprint in person or through a channel you already trust.</p>
+            <p id="fingerprint-help">Ask the sender for their fingerprint in person or through a channel you already trust.</p>
             <div><span class="field-title">Fingerprint in this invite</span><output id="invite-fingerprint" class="fingerprint"></output></div>
             <label for="fingerprint-input">Fingerprint from the sender</label>
-            <input id="fingerprint-input" required spellcheck="false" autocomplete="off" maxlength="100">
+            <input id="fingerprint-input" required spellcheck="false" autocomplete="off" maxlength="100" aria-describedby="fingerprint-help fingerprint-status">
             <p id="fingerprint-status" aria-live="polite"></p>
             <label for="contact-name">Contact name</label>
             <input id="contact-name" maxlength="80" required autocomplete="off">
             <button id="add-button" type="submit" disabled>Add verified contact</button>
+            <button id="cancel-review" type="button" class="secondary">Cancel review</button>
           </form>
           <div id="return-invite" class="invite-card" hidden>
             <p>Send an invite back so your contact can verify you before you start chatting.</p>
             <button id="share-back" type="button">Share a return invite</button>
+            <button id="go-to-conversation" type="button" class="secondary">Go to conversation</button>
           </div>
         </details>
         <details id="share-invite">
@@ -96,7 +99,8 @@
         <h2 id="conversation-title">Select a contact</h2>
         <p id="recovery-notice" class="form-note" role="status" hidden>Vault restored. Send a fresh message to reopen a conversation.</p>
         <label class="receipt-setting"><input id="send-receipts" type="checkbox"> Send delivery confirmations</label>
-        <ol id="messages" aria-live="polite" aria-label="Messages"></ol>
+        <ol id="messages" role="list" aria-label="Messages"></ol>
+        <p id="message-announcement" class="visually-hidden" role="status"></p>
         <form id="send">
           <label for="text">Message</label>
           <div class="compose"><input id="text" required autocomplete="off"><button id="send-button" type="submit">Send</button></div>

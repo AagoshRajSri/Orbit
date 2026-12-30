@@ -26,6 +26,7 @@ const addButton = element("add-button", HTMLButtonElement);
 const fingerprintInput = element("fingerprint-input", HTMLInputElement);
 const fingerprintStatus = element("fingerprint-status", HTMLParagraphElement);
 const returnInvite = element("return-invite", HTMLDivElement);
+const shareBack = element("share-back", HTMLButtonElement);
 let reviewedInvite: { uri: string; fingerprint: string } | undefined;
 let linkedInvite: string | undefined;
 const sendButton = element("send-button", HTMLButtonElement);
@@ -33,6 +34,7 @@ const text = element("text", HTMLInputElement);
 const status = element("status", HTMLParagraphElement);
 const alert = element("error", HTMLParagraphElement);
 const messages = element("messages", HTMLOListElement);
+const messageAnnouncement = element("message-announcement", HTMLParagraphElement);
 const lock = element("lock", HTMLButtonElement);
 type MessageState = OutgoingTextStatus["state"] | "delivered";
 interface Message {
@@ -68,8 +70,9 @@ function render() {
     }
     return item;
   }));
-  sendButton.disabled = !select.value;
-  addButton.disabled = !reviewedInvite || !matchesFingerprint(fingerprintInput.value, reviewedInvite.fingerprint);
+  sendButton.disabled = !select.value || sendButton.form?.getAttribute("aria-busy") === "true";
+  addButton.disabled = accept.getAttribute("aria-busy") === "true"
+    || !reviewedInvite || !matchesFingerprint(fingerprintInput.value, reviewedInvite.fingerprint);
 }
 
 function addMessage(contact: string, message: Message) {
@@ -110,15 +113,22 @@ async function refreshContacts(store: IndexedDbTier1Store, preferred?: string) {
 }
 
 function busy(control: HTMLFormElement | HTMLButtonElement, work: () => Promise<void>) {
+  if (control.getAttribute("aria-busy") === "true") return;
+  const focused = document.activeElement;
   const buttons = control instanceof HTMLButtonElement ? [control] : [...control.querySelectorAll("button")];
+  control.setAttribute("aria-busy", "true");
   for (const button of buttons) button.disabled = true;
   alert.hidden = true;
   void work().catch((error: unknown) => {
     alert.textContent = error instanceof Error ? error.message : "The operation failed";
     alert.hidden = false;
   }).finally(() => {
+    control.removeAttribute("aria-busy");
     for (const button of buttons) button.disabled = false;
     render();
+    if (focused instanceof HTMLButtonElement && buttons.includes(focused) && document.activeElement === document.body) {
+      focused.focus();
+    }
   });
 }
 
@@ -134,7 +144,12 @@ async function openVault(secret: string, backupFile?: File) {
     const directory = new HttpDirectoryClient({ origin, store });
     const client = new OrbitClient({
       relayUrl: origin.replace(/^https:/, "wss:"), relayOrigin: origin, directory, store,
-      onMessage: (message) => { addMessage(message.fromContactId, { text: message.text }); },
+      onMessage: (message) => {
+        addMessage(message.fromContactId, { text: message.text });
+        if (message.fromContactId === select.value) {
+          messageAnnouncement.textContent = `New message from ${message.fromContactId}: ${message.text}`;
+        }
+      },
       onOutgoingText: updateOutgoing,
       onDeliveryReceipt: recordDelivery,
       onOwnerClose: (code) => { connection?.ownerClosed(code); },
@@ -167,6 +182,8 @@ async function openVault(secret: string, backupFile?: File) {
       const uri = linkedInvite;
       linkedInvite = undefined;
       reviewInvite(uri);
+    } else {
+      select.focus();
     }
 
   } catch (error) {
@@ -232,6 +249,7 @@ backupForm.addEventListener("submit", (event) => {
 function clearReview() {
   reviewedInvite = undefined;
   accept.reset();
+  fingerprintInput.removeAttribute("aria-invalid");
   fingerprintStatus.textContent = "";
   accept.hidden = true;
   render();
@@ -251,7 +269,7 @@ function reviewInvite(input: string) {
   name.value = label ?? "";
   addContact.open = true;
   accept.hidden = false;
-  fingerprintInput.focus();
+  element("verify-title", HTMLHeadingElement).focus();
   render();
 }
 
@@ -294,6 +312,7 @@ makeInvite.addEventListener("submit", (event) => {
     const { invite } = readInvite(uri, window.location.origin);
     element("own-fingerprint", HTMLOutputElement).textContent = formatFingerprint(inviteFingerprint(invite));
     element("share-card", HTMLElement).hidden = false;
+    if (document.activeElement === document.body || makeInvite.contains(document.activeElement)) inviteOutput.focus();
   });
 });
 
@@ -319,12 +338,16 @@ reviewForm.addEventListener("submit", (event) => {
   });
 });
 inviteInput.addEventListener("input", clearReview);
+element("cancel-review", HTMLButtonElement).addEventListener("click", () => {
+  clearReview();
+  inviteInput.value = "";
+  inviteInput.focus();
+});
 fingerprintInput.addEventListener("input", () => {
-  fingerprintStatus.textContent = !fingerprintInput.value.trim() || !reviewedInvite
-    ? ""
-    : matchesFingerprint(fingerprintInput.value, reviewedInvite.fingerprint)
-      ? "Fingerprints match"
-      : "Fingerprints do not match";
+  const entered = Boolean(fingerprintInput.value.trim() && reviewedInvite);
+  const match = reviewedInvite && matchesFingerprint(fingerprintInput.value, reviewedInvite.fingerprint);
+  fingerprintInput.setAttribute("aria-invalid", String(entered && !match));
+  fingerprintStatus.textContent = entered ? (match ? "Fingerprints match" : "Fingerprints do not match") : "";
   render();
 });
 
@@ -341,11 +364,17 @@ accept.addEventListener("submit", (event) => {
     clearReview();
     returnInvite.hidden = false;
     await refreshContacts(unlocked.store, contact);
+    if (document.activeElement === document.body) shareBack.focus();
   });
 });
-element("share-back", HTMLButtonElement).addEventListener("click", () => {
+shareBack.addEventListener("click", () => {
   shareInvite.open = true;
   displayName.focus();
+});
+element("go-to-conversation", HTMLButtonElement).addEventListener("click", () => {
+  addContact.open = false;
+  shareInvite.open = false;
+  text.focus();
 });
 
 const send = element("send", HTMLFormElement);
@@ -357,10 +386,14 @@ send.addEventListener("submit", (event) => {
     const message = text.value;
     await unlocked.client.queueText(contact, message);
     if (text.value === message) text.value = "";
+    if (document.activeElement === document.body) text.focus();
   });
 });
 
-select.addEventListener("change", render);
+select.addEventListener("change", () => {
+  messageAnnouncement.textContent = "";
+  render();
+});
 lock.addEventListener("click", () => {
   busy(lock, async () => {
     unlocked?.connection.stop();

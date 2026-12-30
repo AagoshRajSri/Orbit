@@ -27,14 +27,46 @@ if (testCertificate) {
 
 const browser = await chromium.launch({ executablePath, args, headless: true });
 try {
-  const [aliceProfile, bobProfile] = await Promise.all([browser.newContext(), browser.newContext()]);
+  const [aliceProfile, bobProfile] = await Promise.all([
+    browser.newContext({ viewport: { width: 1366, height: 900 } }),
+    browser.newContext({ viewport: { width: 320, height: 740 }, isMobile: true, hasTouch: true }),
+  ]);
   let alice = await aliceProfile.newPage();
   const bob = await bobProfile.newPage();
   const errors = [];
   for (const page of [alice, bob]) page.on("pageerror", (error) => { errors.push(error.message); });
+  const focused = (locator) => locator.evaluate((el) => el.ownerDocument.activeElement === el);
+  const tabTo = async (page, locator) => {
+    for (let step = 0; step < 40; step++) {
+      if (await focused(locator)) return;
+      await page.keyboard.press("Tab");
+    }
+    assert.fail(`Cannot reach ${locator} by keyboard`);
+  };
+  const activate = async (page, locator) => {
+    await tabTo(page, locator);
+    await page.keyboard.press("Enter");
+  };
+  const write = async (page, locator, value) => {
+    await tabTo(page, locator);
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.insertText(value);
+  };
+  const layout = async (page, stacked) => {
+    const positions = await page.locator("#workspace").evaluate((workspace) => {
+      const [sidebar, conversation] = workspace.children;
+      const { documentElement } = workspace.ownerDocument;
+      return {
+        stacked: sidebar.getBoundingClientRect().bottom < conversation.getBoundingClientRect().top,
+        overflow: documentElement.scrollWidth > documentElement.clientWidth,
+      };
+    });
+    assert.deepEqual(positions, { stacked, overflow: false });
+    assert.ok(await page.locator("#lock").evaluate((el) => el.getBoundingClientRect().height >= 44));
+  };
   const open = async (page, passphrase) => {
-    await page.getByLabel("Vault passphrase").fill(passphrase);
-    await page.getByRole("button", { name: "Open vault" }).click();
+    await write(page, page.getByLabel("Vault passphrase"), passphrase);
+    await activate(page, page.getByRole("button", { name: "Open vault" }));
     await page.getByRole("status").filter({ hasText: "Connected" }).waitFor({ timeout: 15_000 });
   };
   const alicePassword = "disposable-browser-profile-A";
@@ -50,12 +82,15 @@ try {
     });
   }
   await alice.goto(origin);
+  await activate(alice, alice.getByRole("link", { name: "Skip to main content" }));
+  assert.ok(await focused(alice.getByRole("main")));
   await open(alice, alicePassword);
 
   const invite = async (page, name) => {
-    await page.getByLabel("Your name on the invite").fill(name);
-    await page.getByRole("button", { name: "Create invite link" }).click();
+    await write(page, page.getByLabel("Your name on the invite"), name);
+    await activate(page, page.getByRole("button", { name: "Create invite link" }));
     await page.getByRole("region", { name: "Your invitation" }).waitFor();
+    assert.ok(await focused(page.getByLabel("Your invite link")));
     const link = await page.getByLabel("Your invite link").inputValue();
     const fingerprint = await page.locator("#own-fingerprint").textContent();
     assert.ok(fingerprint?.trim());
@@ -64,9 +99,9 @@ try {
     return { link, fingerprint };
   };
 
-  await alice.getByText("Share an invite", { exact: true }).click();
+  await activate(alice, alice.locator("#share-invite summary"));
   const aliceInvite = await invite(alice, "Alice");
-  const acceptLink = async (page, passphrase, issuedInvite, name) => {
+  const acceptLink = async (page, passphrase, issuedInvite, name, stacked) => {
     const before = bundleFetches.get(page);
     await page.goto(issuedInvite.link);
     if (passphrase) {
@@ -75,32 +110,64 @@ try {
       await open(page, passphrase);
     }
     await page.getByText(`Name on the invite: ${name}`).waitFor();
+    await layout(page, stacked);
     assert.equal(new URL(page.url()).hash, "");
     assert.equal(await page.locator("#invite-fingerprint").textContent(), issuedInvite.fingerprint);
+    if (stacked) {
+      await activate(page, page.getByRole("button", { name: "Cancel review" }));
+      const inviteField = page.getByLabel("Invite link", { exact: true });
+      assert.ok(await focused(inviteField));
+      await write(page, inviteField, issuedInvite.link);
+      await activate(page, page.getByRole("button", { name: "Review invite" }));
+    }
     const add = page.getByRole("button", { name: "Add verified contact" });
     assert.equal(await add.isDisabled(), true);
     const field = page.getByLabel("Fingerprint from the sender");
-    await field.fill("0000");
+    assert.ok(await focused(page.getByRole("heading", { name: "Verify contact" })));
+    await page.keyboard.press("Tab");
+    assert.ok(await focused(field));
+    assert.equal(await field.getAttribute("aria-describedby"), "fingerprint-help fingerprint-status");
+    assert.ok(await field.evaluate((el) => el.matches(":focus-visible")));
+    await page.keyboard.insertText("0000");
     await page.getByText("Fingerprints do not match", { exact: true }).waitFor();
     assert.equal(await add.isDisabled(), true);
+    assert.equal(await field.getAttribute("aria-invalid"), "true");
     assert.equal(bundleFetches.get(page), before);
-    await field.fill(issuedInvite.fingerprint.toLowerCase());
+    await write(page, field, issuedInvite.fingerprint.toLowerCase());
     await page.getByText("Fingerprints match", { exact: true }).waitFor();
-    await add.click();
+    assert.equal(await field.getAttribute("aria-invalid"), "false");
+    await activate(page, add);
     await page.getByRole("heading", { name, exact: true }).waitFor();
     assert.equal(bundleFetches.get(page), (before ?? 0) + 1);
+    assert.ok(await focused(page.getByRole("button", { name: "Share a return invite" })));
   };
 
-  await acceptLink(bob, bobPassword, aliceInvite, "Alice");
-  await bob.getByRole("button", { name: "Share a return invite" }).click();
+  await acceptLink(bob, bobPassword, aliceInvite, "Alice", true);
+  await activate(bob, bob.getByRole("button", { name: "Share a return invite" }));
+  assert.ok(await focused(bob.getByLabel("Your name on the invite")));
   const bobInvite = await invite(bob, "Bob");
-  await acceptLink(alice, undefined, bobInvite, "Bob");
+  await layout(bob, true);
+  await acceptLink(alice, undefined, bobInvite, "Bob", false);
+  const composer = (page) => page.getByRole("textbox", { name: "Message", exact: true });
+  for (const page of [alice, bob]) {
+    await activate(page, page.getByRole("button", { name: "Go to conversation" }));
+    assert.ok(await focused(composer(page)));
+    assert.ok(await composer(page).evaluate((el) => {
+      const bounds = el.getBoundingClientRect();
+      return bounds.top >= 0 && bounds.bottom <= el.ownerDocument.documentElement.clientHeight;
+    }));
+  }
   assert.ok(navigations.length >= 2);
   assert.ok(navigations.every((url) => !new URL(url).search && !new URL(url).hash));
-  console.log("PASS: both invite links opened without sending their fragments; mismatched fingerprints blocked approval");
+  console.log("PASS: desktop (1366px) and mobile (320px) invite layouts fit; keyboard focus moves from verification to return invite and composer");
+  console.log("PASS: both invite links opened without sending fragments; mismatched fingerprints blocked approval and exposed an invalid-field state");
   const send = async (page, text) => {
-    await page.getByRole("textbox", { name: "Message", exact: true }).fill(text);
-    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await write(page, composer(page), text);
+    await activate(page, page.getByRole("button", { name: "Send", exact: true }));
+    await page.waitForFunction(() => {
+      const field = globalThis.document.getElementById("text");
+      return field.value === "" && field.ownerDocument.activeElement === field;
+    }, undefined, { timeout: 5000 });
   };
   const message = (page, text) => page.getByRole("list", { name: "Messages" }).getByRole("listitem").filter({ hasText: text });
   const connection = (page, text) => page.locator("#status").filter({ hasText: text });
@@ -120,6 +187,7 @@ try {
   await bobProfile.setOffline(false);
   await connection(bob, "Connected").waitFor();
   await message(bob, first).waitFor();
+  await bob.locator("#message-announcement").filter({ hasText: `New message from Alice: ${first}` }).waitFor({ state: "attached" });
   await message(alice, first).getByText("Delivered", { exact: true }).waitFor();
   assert.equal(await message(bob, first).count(), 1);
   console.log("PASS: queued offline → accepted with Bob offline → delivered after Bob reconnects");

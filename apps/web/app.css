@@ -4,6 +4,9 @@ body { margin: 0; }
 [hidden] { display: none !important; }
 .top { padding: 1rem max(1rem, calc((100vw - 68rem) / 2)); border-bottom: 1px solid #323b4d; display: flex; align-items: center; gap: 1rem; }
 .brand { color: #c5d7ff; font-size: 1.4rem; font-weight: 750; text-decoration: none; }
+.skip-link { position: absolute; inset: .5rem auto auto .5rem; z-index: 1; padding: .65rem 1rem; background: #bcd0ff; color: #101a2d; border-radius: .55rem; }
+.skip-link:not(:focus), .visually-hidden { width: 1px; height: 1px; padding: 0; clip-path: inset(50%); overflow: hidden; white-space: nowrap; }
+.visually-hidden { position: absolute; }
 #status { margin: 0; margin-left: auto; color: #b9c8e5; }
 main { max-width: 70rem; margin: auto; padding: 2rem 1rem; }
 .welcome { margin: 4rem auto; max-width: 30rem; background: #191f2c; border: 1px solid #323b4d; padding: clamp(1rem, 4vw, 2rem); border-radius: 1rem; }
@@ -13,12 +16,14 @@ label { display: block; color: #c5cfe2; font-size: .9rem; }
 input, select, textarea, button { font: inherit; border-radius: .55rem; padding: .6rem .75rem; border: 1px solid #52617c; }
 input, select, textarea { width: 100%; min-width: 0; background: #101724; color: inherit; }
 button { cursor: pointer; background: #bcd0ff; color: #101a2d; font-weight: 650; }
+button, input:not([type="checkbox"]), select, summary { min-height: 44px; }
+button.secondary { background: #202c43; color: #d8e5ff; }
 button:disabled { opacity: .6; cursor: default; }
 :focus-visible { outline: 2px solid #d4a8fe; outline-offset: 3px; }
 .workspace { display: grid; grid-template-columns: minmax(15rem, 1fr) minmax(0, 2.4fr); gap: 1rem; }
-aside, .conversation { background: #191f2c; border: 1px solid #323b4d; border-radius: 1rem; padding: 1rem; }
+aside, .conversation { min-width: 0; background: #191f2c; border: 1px solid #323b4d; border-radius: 1rem; padding: 1rem; }
 details { margin-top: 1.25rem; border-top: 1px solid #323b4d; padding-top: .75rem; }
-summary { cursor: pointer; color: #c5d7ff; margin-bottom: .6rem; }
+summary { cursor: pointer; color: #c5d7ff; padding-block: .55rem; }
 details textarea { margin-bottom: .5rem; }
 .conversation { display: flex; flex-direction: column; min-height: 65vh; }
 #messages { list-style: none; display: flex; flex: 1; flex-direction: column; gap: .65rem; margin: .25rem 0 1rem; padding: 0; }
@@ -26,7 +31,7 @@ details textarea { margin-bottom: .5rem; }
 #messages .sent { align-self: end; background: #384d79; }
 .compose { display: flex; gap: .6rem; }
 #error { color: #ffd0cb; background: #3b232a; padding: .75rem 1rem; border-radius: .6rem; }
-@media (max-width: 640px) { .workspace { grid-template-columns: 1fr; } main { padding-top: 1rem; } .welcome { margin: 1rem auto; } }
+@media (max-width: 640px) { .workspace { grid-template-columns: minmax(0, 1fr); } .top { gap: .65rem; flex-wrap: wrap; } main { padding-top: 1rem; } .welcome { margin: 1rem auto; } }
 
 .invite-card { display: grid; gap: .6rem; margin-top: .8rem; padding: .9rem; background: #111827; border: 1px solid #495a79; border-radius: .75rem; }
 .invite-card h2 { font-size: 1rem; margin: 0; }
@@ -34,7 +39,6 @@ details textarea { margin-bottom: .5rem; }
 .invite-card .field-title { display: block; color: #c5cfe2; font-size: .85rem; margin-bottom: .35rem; }
 .fingerprint { display: block; padding: .65rem; border-radius: .4rem; background: #202c43; color: #d8e5ff; font: .82rem/1.65 ui-monospace, monospace; overflow-wrap: anywhere; user-select: all; }
 .invite-notice { padding: .6rem .75rem; background: #202c43; border-radius: .5rem; }
-#return-invite button { justify-self: start; }
 
 .message-state { display: block; margin-top: .25rem; font-size: .72rem; color: #e0eaff; }
 .message-state.delivered { color: #c0f3df; }

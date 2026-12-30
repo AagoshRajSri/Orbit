@@ -1,0 +1,29 @@
+v22.13.1
+postgres (PostgreSQL) 17.12
+Redis server v=7.0.15 sha=00000000:0 malloc=jemalloc-5.3.0 bits=64 build=d064f9f48c901a92
+OpenSSL 3.5.0 8 Apr 2025 (Library: OpenSSL 3.5.0 8 Apr 2025)
+Chromium 143.0.7499.0
+
+> @orbit/web@0.0.0 test:browser /tmp/orbit-a11y-ci.FLzowL5t/repo/apps/web
+> node browser-smoke.mjs
+
+PASS: desktop (1366px) and mobile (320px) invite layouts fit; keyboard focus moves from verification to return invite and composer
+PASS: both invite links opened without sending fragments; mismatched fingerprints blocked approval and exposed an invalid-field state
+PASS: queued offline → accepted with Bob offline → delivered after Bob reconnects
+PASS: Bob → Alice after reload; wrong vault passphrase rejected and contacts restored
+PASS: with receipt sharing off, sender remains at Accepted
+PASS: cleared browser data; rejected tampering and wrong passphrase; restored fingerprint, contact, and two-way messaging
+PASS: superseded tab does not reconnect automatically
+
+> orbit-workspace@0.0.0 test /tmp/orbit-a11y-ci.FLzowL5t/repo
+> vitest run --reporter=dot
+
+
+ RUN  v3.2.7 /tmp/orbit-a11y-ci.FLzowL5t/repo
+
+···························································································································
+
+ Test Files  27 passed (27)
+      Tests  123 passed (123)
+   Start at  01:27:31
+   Duration  20.43s (transform 3.33s, setup 0ms, collect 14.26s, tests 54.71s, environment 14ms, prepare 4.72s)
