@@ -120,6 +120,10 @@
         <label class="receipt-setting"><input id="send-receipts" type="checkbox"> Send delivery confirmations</label>
         <ol id="messages" role="list" aria-label="Messages"></ol>
         <p id="message-announcement" class="visually-hidden" role="status"></p>
+        <div id="voice-player" hidden>
+          <audio id="voice-audio" controls preload="none" aria-label="Voice note"></audio>
+          <button type="button" id="voice-stop" class="secondary">Close player</button>
+        </div>
         <details id="attach">
           <summary>Attach a file</summary>
           <form id="file-send">
@@ -130,6 +134,8 @@
         </details>
         <form id="send">
           <label for="text">Message</label>
+          <button id="voice-hold" type="button" class="secondary" aria-describedby="voice-status">Hold to record</button>
+          <p id="voice-status" class="form-note" role="status">Release to send · up to 10 seconds</p>
           <div class="compose"><input id="text" required autocomplete="off" placeholder="Write a message…"><button id="send-button" type="submit" aria-label="Send">↑</button></div>
         </form>
       </section>

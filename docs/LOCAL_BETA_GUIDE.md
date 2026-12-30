@@ -28,6 +28,10 @@ If you are hosting the test, build and serve the web client from the [local TLS 
 
 To try an attachment, open a chat, choose **Attach a file**, select a disposable file up to 32 KiB, and choose **Send file**. Both profiles need the updated client. The recipient can open the attachment in Orbit as text or hexadecimal bytes. **Close preview** returns to the chat. **Close & wipe** clears that browser's transcript and attachments. The sender's original file, the other profile's transcript, and any file saved with **Save a copy** have their own lifetimes. Closing a chat also allows pending encrypted sends to finish.
 
+## Try a voice note
+
+To send a voice note in Chromium, hold **Hold to record** with a pointer or focus it and hold Space or Enter. Allow microphone access and wait for **Recording** before speaking. Release to send, or press Escape to discard. Recording stops at ten seconds. Choose **Play voice note** to listen. Wiping the chat clears its notes and closes its player on that browser.
+
 ## Try backup and recovery
 
 1. Open **Back up this vault** and download an encrypted backup with a separate test passphrase. Keep the file and passphrase separate, then choose **Wipe & lock** in the original profile.

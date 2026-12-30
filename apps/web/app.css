@@ -76,6 +76,10 @@ details form { margin-block: .75rem; }
 .sent small { color: inherit; }
 time { font-size: .7rem; }
 #send { padding: .75rem 1rem; border-top: 1px solid var(--line); }
+#voice-hold { touch-action: none; user-select: none; justify-self: start; }
+#voice-hold[aria-pressed="true"] { color: white; background: var(--accent); }
+#voice-player { padding: .5rem 1rem; display: flex; align-items: center; gap: .5rem; }
+#voice-player audio { min-width: 0; width: 100%; }
 #attach { margin: 0; padding: .25rem 1rem; }
 #attach form { margin: 0 0 .5rem; }
 #file-viewer { max-width: min(36rem, 92vw); max-height: 85vh; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 16px; overflow-wrap: anywhere; }

@@ -13,7 +13,7 @@ const executablePath = process.env.ORBIT_BROWSER_PATH;
 const testCertificate = process.env.ORBIT_BROWSER_TEST_CERT;
 if (!origin || !executablePath) throw new Error("Set ORBIT_RELAY_ORIGIN and ORBIT_BROWSER_PATH");
 
-const args = [];
+const args = ["--use-fake-device-for-media-stream"];
 if (process.env.ORBIT_BROWSER_NO_SANDBOX === "1") args.push("--no-sandbox");
 if (testCertificate) {
   const cert = new X509Certificate(await readFile(testCertificate));
@@ -347,9 +347,55 @@ try {
   assert.equal(await bob.locator("#save-file").getAttribute("href"), null);
   assert.equal(await bob.locator("#file-content").textContent(), "");
   await message(alice, fileName).getByText("Delivered", { exact: true }).waitFor();
+  await Promise.all([aliceProfile, bobProfile].map((profile) => profile.grantPermissions(["microphone"], { origin })));
+  const hold = (page) => page.getByRole("button", { name: "Hold to record" });
+  const notes = (page) => page.getByRole("button", { name: "Play voice note" });
+  const recorded = async (page) => {
+    try {
+      await page.locator("#voice-status").filter({ hasText: "Recording ·" }).waitFor({ timeout: 8000 });
+    } catch (error) {
+      throw new Error(`Recording did not start: ${await page.locator("#voice-status").textContent()}`, { cause: error });
+    }
+  };
+  const play = async (page, index) => {
+    await notes(page).nth(index).click();
+    await page.waitForFunction(() => {
+      const audio = globalThis.document.querySelector("#voice-audio");
+      return audio.currentTime > 0.1 && !audio.error;
+    });
+  };
+  await alice.bringToFront();
+  await hold(alice).click();
+  assert.equal(await notes(alice).count(), 0);
+  await hold(alice).hover();
+  await alice.mouse.down();
+  await recorded(alice);
+  await alice.waitForTimeout(1350);
+  await alice.mouse.up();
+  await message(alice, "Play voice note").getByText("Delivered", { exact: true }).waitFor();
+  await bob.bringToFront();
+  await play(bob, 0);
+  await hold(bob).focus();
+  await bob.keyboard.down("Space");
+  await recorded(bob);
+  await bob.keyboard.press("Escape");
+  await bob.keyboard.up("Space");
+  assert.equal(await notes(bob).count(), 1);
+  await bob.keyboard.down("Space");
+  await recorded(bob);
+  await bob.waitForTimeout(1350);
+  await bob.keyboard.up("Space");
+  await message(bob, "Play voice note").getByText("Delivered", { exact: true }).waitFor();
+  await alice.bringToFront();
+  await play(alice, 1);
+  await bob.bringToFront();
+  await play(bob, 0);
   await bob.getByRole("button", { name: "Close & wipe" }).click();
   await bob.getByRole("button", { name: "Open chat with Alice" }).click();
   assert.equal(await openFile(bob).count(), 0);
+  assert.equal(await notes(bob).count(), 0);
+  assert.equal(await bob.locator("#voice-audio").getAttribute("src"), null);
+  assert.equal(await notes(alice).count(), 2);
   assert.deepEqual(await readFile(copyPath), fileBytes);
   await openFile(alice).click();
   assert.equal(await alice.locator("#file-content").textContent(), fileBytes.toString());
@@ -369,6 +415,9 @@ try {
   await alice.getByRole("button", { name: "Open chat with Bob" }).click();
   assert.equal(await alice.locator("#messages li").count(), 0);
   assert.equal(await openFile(alice).count(), 0);
+  assert.equal(await notes(alice).count(), 0);
+  assert.equal(await alice.locator("#voice-audio").getAttribute("src"), null);
+  console.log("PASS: two profiles recorded using pointer and keyboard holds, exchanged and played WebM/Opus notes; Escape discarded a recording and each local wipe cleared the player and notes");
   assert.equal(await alice.locator("#file-content").textContent(), "");
   await aliceProfile.setOffline(false);
   await connection(alice, "Connected").waitFor();

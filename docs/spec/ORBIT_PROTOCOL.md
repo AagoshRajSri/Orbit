@@ -259,6 +259,8 @@ The browser shows Queued after the encrypted envelope and ratchet transition are
 
   The browser keeps the decoded attachment in the open local transcript. Closing that chat removes its preview and bytes from application state. Saved copies and the other participant's transcript remain under their owners' control. Queued encrypted envelopes follow the existing retry and expiry rules. Filenames and file bodies are excluded from outbox delivery metadata and vault backups.
 
+The web beta sends a voice note as an `INLINE_FILE` named `orbit-voice-note.webm`, with WebM/Opus audio and the same 32 KiB limit. This name is a playback hint; it makes no claim about how the sender obtained the audio. Older attachment clients can receive the file. Playback requires a user action. The local transcript wipe also stops playback and releases the player's local URL.
+
 ### 8.3 Sender Outbox, Delivery States & Relay Loss Semantics
 - **Distinct Protocol/UI States:**
   1. **`Sending`:** Held in sender's **memory-only outbox** (not in Tier 2 disk history unless vault opt-in); retries automatically on network failure / missing `RELAY_ACCEPT_ACK` using capped exponential backoff + jitter.

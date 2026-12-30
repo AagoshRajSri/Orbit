@@ -4,6 +4,7 @@ import { formatFingerprint, inviteFingerprint, makeInviteLink, matchesFingerprin
 import { openBackup, sealBackup } from "./backup.js";
 import { RelayConnection } from "./connection.js";
 import { IndexedDbTier1Store } from "./indexedStore.js";
+import { bindVoiceRecorder, voiceFilename, voiceMime } from "./voice.js";
 
 function element<T extends HTMLElement>(id: string, kind: { new(): T }): T {
   const found = document.getElementById(id);
@@ -58,6 +59,33 @@ interface Message {
 }
 const conversations = new Map<string, Message[]>();
 const pendingFiles = new WeakMap<InlineFile, Message[]>();
+const audio = element("voice-audio", HTMLAudioElement);
+const player = element("voice-player", HTMLDivElement);
+let audioUrl: string | undefined;
+function stopPlayback() {
+  if (!audioUrl) return;
+  audio.pause();
+  audio.removeAttribute("src");
+  audio.load();
+  URL.revokeObjectURL(audioUrl);
+  audioUrl = undefined;
+  player.hidden = true;
+}
+element("voice-stop", HTMLButtonElement).addEventListener("click", stopPlayback);
+window.addEventListener("pagehide", stopPlayback);
+function playNote(file: InlineFile) {
+  stopPlayback();
+  const url = URL.createObjectURL(new Blob([Uint8Array.from(file.bytes)], { type: voiceMime }));
+  audioUrl = url;
+  audio.src = url;
+  player.hidden = false;
+  void audio.play().catch(() => {
+    if (audioUrl !== url) return;
+    stopPlayback();
+    alert.textContent = "Unable to play this voice note.";
+    alert.hidden = false;
+  });
+}
 const fileForm = element("file-send", HTMLFormElement);
 const attach = element("attach", HTMLDetailsElement);
 const viewer = element("file-viewer", HTMLDialogElement);
@@ -189,6 +217,8 @@ function renderDirectory() {
 
 function render() {
   if (selected !== renderedContact) {
+    cancelRecording();
+    stopPlayback();
     closePreview();
     fileForm.reset();
     attach.open = false;
@@ -210,8 +240,9 @@ function render() {
       const open = document.createElement("button");
       open.type = "button";
       open.className = "secondary";
-      open.textContent = `Open ${file.name}`;
-      open.addEventListener("click", () => { openFile(file); });
+      const voice = file.name === voiceFilename;
+      open.textContent = voice ? "Play voice note" : `Open ${file.name}`;
+      open.addEventListener("click", () => { if (voice) playNote(file); else openFile(file); });
       item.append(open);
     }
     if (message.state) {
@@ -324,7 +355,8 @@ async function openVault(secret: string, backupFile?: File) {
       onOutgoingText: updateOutgoing,
       onFile: (contact, file) => {
         addMessage(contact, { text: "", file, time: Date.now() });
-        if (contact === selected) messageAnnouncement.textContent = `New attachment from ${contact}: ${file.name}`;
+        if (contact === selected) messageAnnouncement.textContent = file.name === voiceFilename
+          ? `New voice note from ${contact}` : `New attachment from ${contact}: ${file.name}`;
       },
       retainOutboxText: false,
       onDeliveryReceipt: recordDelivery,
@@ -564,27 +596,34 @@ element("go-to-conversation", HTMLButtonElement).addEventListener("click", () =>
 });
 
 const send = element("send", HTMLFormElement);
+async function queueChatFile(contact: string, thread: Message[], file: InlineFile) {
+  if (!unlocked || selected !== contact || conversations.get(contact) !== thread) return;
+  pendingFiles.set(file, thread);
+  try {
+    await unlocked.client.queueFile(contact, file);
+  } finally {
+    pendingFiles.delete(file);
+  }
+}
+const cancelRecording = bindVoiceRecorder(element("voice-hold", HTMLButtonElement), element("voice-status", HTMLElement), async (bytes) => {
+  const thread = conversations.get(selected);
+  if (thread) await queueChatFile(selected, thread, { name: voiceFilename, bytes });
+});
 fileForm.addEventListener("submit", (event) => {
   event.preventDefault();
   busy(fileForm, async () => {
     const contact = selected;
     const thread = conversations.get(contact);
-    const client = unlocked?.client;
     const source = element("attachment", HTMLInputElement).files?.[0];
-    if (!thread || !client || !source) return;
+    if (!thread || !source) return;
     if (source.size > MAX_INLINE_FILE_BYTES) throw new Error("Files must be 32 KiB or smaller");
     const file = { name: source.name, bytes: new Uint8Array(await source.arrayBuffer()) };
     if (selected !== contact || conversations.get(contact) !== thread) return;
-    pendingFiles.set(file, thread);
-    try {
-      await client.queueFile(contact, file);
-      if (selected === contact && conversations.get(contact) === thread) {
-        fileForm.reset();
-        attach.open = false;
-        text.focus();
-      }
-    } finally {
-      pendingFiles.delete(file);
+    await queueChatFile(contact, thread, file);
+    if (selected === contact && conversations.get(contact) === thread) {
+      fileForm.reset();
+      attach.open = false;
+      text.focus();
     }
   });
 });
