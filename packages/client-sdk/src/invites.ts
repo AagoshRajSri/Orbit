@@ -33,7 +33,9 @@ export function encodeOrbitInvite(invite: OrbitInvite): string {
 
 export function decodeOrbitInvite(uri: string): OrbitInvite {
   const parsed = new URL(uri);
-  if (parsed.protocol !== "orbit:" || parsed.hostname !== "invite") {
+  // Older Chromium exposes the custom-scheme authority as an opaque path.
+  const legacyAuthority = parsed.hostname === "" && parsed.pathname === "//invite" && uri.startsWith("orbit://invite?");
+  if (parsed.protocol !== "orbit:" || (parsed.hostname !== "invite" && !legacyAuthority)) {
     throw new OrbitCryptoError("INVALID_PAYLOAD", "Invalid Orbit invite URI");
   }
   const v = parsed.searchParams.get("v");

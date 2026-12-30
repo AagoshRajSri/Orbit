@@ -18,6 +18,8 @@
    - `seed_version: u8 = 0x01` (v1: 24-word 256-bit seed without passphrase; reserved for future derivation upgrades).
 4. **Strict Rejection:** Unknown `protocol_version`, unsupported `suite_id`, unsupported `seed_version`, unknown critical flags, trailing unparsed bytes, or invalid public-key encodings (including all-zero `X25519` DH shared outputs) MUST fail closed immediately.
 
+The SDK emits v1 contact invitations as `orbit://invite?` followed by the query parameters. A legacy URL parser may report the literal `//invite` as a path with an empty hostname. A client can accept that representation for the exact `orbit://invite?` prefix and apply the same query validation and identity pinning.
+
 ---
 
 ## 2. Identity, Seed Derivation & Three-Tier Storage Model
