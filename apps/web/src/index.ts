@@ -20,6 +20,11 @@ const contacts = new Map<string, string>();
 const search = element("search", HTMLInputElement);
 const directoryList = element("directory-list", HTMLDivElement);
 const chat = element("chat", HTMLElement);
+const workspace = element("workspace", HTMLDivElement);
+const panel = element("orbit-panel", HTMLElement);
+const panelToggle = element("panel-toggle", HTMLButtonElement);
+const panelHide = element("panel-hide", HTMLButtonElement);
+let panelOpen = false;
 const newChat = element("new-chat", HTMLButtonElement);
 const wipeStatus = element("wipe-status", HTMLParagraphElement);
 let filter = "all";
@@ -146,6 +151,7 @@ function initials(contact: string) {
 }
 
 function showChat(contact: string) {
+  panelOpen = false;
   if (selected !== contact) text.value = "";
   selected = contact;
   conversations.set(contact, conversations.get(contact) ?? []);
@@ -225,7 +231,11 @@ function render() {
     renderedContact = selected;
   }
   chat.hidden = !selected;
-  element("workspace", HTMLDivElement).classList.toggle("chat-open", Boolean(selected));
+  workspace.classList.toggle("chat-open", Boolean(selected));
+  workspace.classList.toggle("panel-open", Boolean(selected && panelOpen));
+  panel.inert = Boolean(selected && !panelOpen);
+  panelToggle.setAttribute("aria-expanded", String(Boolean(selected && panelOpen)));
+  panelHide.hidden = !selected;
   element("conversation-title", HTMLHeadingElement).textContent = selected;
   element("chat-avatar", HTMLSpanElement).textContent = initials(selected);
   element("chat-key", HTMLElement).textContent = `Key ${contacts.get(selected) ?? ""}`;
@@ -640,6 +650,18 @@ send.addEventListener("submit", (event) => {
 });
 
 search.addEventListener("input", renderDirectory);
+function togglePanel() {
+  if (!selected) return;
+  panelOpen = !panelOpen;
+  render();
+  if (panelOpen) element("chats-title", HTMLHeadingElement).focus();
+  else panelToggle.focus();
+}
+panelToggle.addEventListener("click", togglePanel);
+panelHide.addEventListener("click", togglePanel);
+panel.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && selected && panelOpen) togglePanel();
+});
 const filters = document.querySelectorAll<HTMLButtonElement>("[data-filter]");
 for (const button of filters) button.addEventListener("click", () => {
   filter = button.dataset["filter"] ?? "all";

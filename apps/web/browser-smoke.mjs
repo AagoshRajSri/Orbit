@@ -198,6 +198,16 @@ try {
       return bounds.top >= 0 && bounds.bottom <= el.ownerDocument.documentElement.clientHeight;
     }));
   }
+  const chatPanel = (page) => page.getByRole("button", { name: "Chats", exact: true });
+  assert.ok((await alice.locator("#chat").boundingBox()).width > 1100);
+  for (const page of [alice, bob]) {
+    await chatPanel(page).click();
+    await page.getByRole("heading", { name: "Chats & contacts" }).waitFor();
+    assert.ok(await focused(page.getByRole("heading", { name: "Chats & contacts" })));
+    await page.keyboard.press("Escape");
+    assert.ok(await focused(chatPanel(page)));
+    assert.equal(await chatPanel(page).getAttribute("aria-expanded"), "false");
+  }
   assert.ok(navigations.length >= 2);
   assert.ok(navigations.every((url) => !new URL(url).search && !new URL(url).hash));
   console.log("PASS: desktop (1280px) and mobile (390px) invite layouts fit; keyboard focus moves from verification to return invite and composer");
@@ -267,6 +277,7 @@ try {
   console.log("PASS: with receipt sharing off, sender remains at Accepted");
 
   // Recovery must start a fresh session, even when the relay still holds old ciphertext.
+  await chatPanel(alice).click();
   await alice.getByText("Back up this vault", { exact: true }).click();
   const backupPassword = "disposable-profile-backup-passphrase";
   await alice.getByLabel("Passphrase for this backup", { exact: true }).fill(backupPassword);
@@ -423,6 +434,7 @@ try {
   await connection(alice, "Connected").waitFor();
   await message(bob, pendingText).waitFor();
   assert.equal(await alice.locator("#messages li").count(), 0);
+  await chatPanel(alice).click();
   await alice.getByRole("button", { name: "Close all" }).click();
   assert.equal(await alice.locator("#chat").isVisible(), false);
   await alice.getByRole("button", { name: "Wipe and lock" }).click();

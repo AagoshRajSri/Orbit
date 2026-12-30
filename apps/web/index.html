@@ -41,8 +41,12 @@
       </details>
     </section>
     <div id="workspace" class="workspace" hidden>
-      <aside>
-        <h1 id="chats-title" tabindex="-1">Chats &amp; contacts</h1>
+      <div class="panel-track">
+      <aside id="orbit-panel" aria-labelledby="chats-title">
+        <div class="panel-heading">
+          <h1 id="chats-title" tabindex="-1">Chats &amp; contacts</h1>
+          <button id="panel-hide" type="button" class="secondary" aria-label="Hide chats and contacts" hidden>‹</button>
+        </div>
         <p id="recovery-notice" class="form-note" role="status" hidden>Vault restored. Send a fresh message to reopen a conversation.</p>
         <div class="banner"><span>Closing a chat clears its transcript on this screen. Queued messages can still be delivered.</span><button class="secondary caution" type="button" id="close-all">Close all</button></div>
         <label class="visually-hidden" for="search">Search contacts</label>
@@ -113,8 +117,16 @@
           </form>
         </details>
       </aside>
+      </div>
       <section id="chat" class="conversation" aria-label="Conversation" hidden>
-        <div class="chat-head"><span id="chat-avatar" class="avatar" aria-hidden="true"></span><div><h2 id="conversation-title"></h2><small id="chat-key"></small></div><button id="close-chat" class="secondary caution" type="button">Close &amp; wipe</button></div>
+        <div class="chat-head">
+          <button id="panel-toggle" type="button" class="secondary" aria-controls="orbit-panel" aria-expanded="false">
+            <img src="/orbit.png" width="24" height="24" alt=""><span class="panel-label">Chats</span>
+          </button>
+          <span id="chat-avatar" class="avatar" aria-hidden="true"></span>
+          <div><h2 id="conversation-title"></h2><small id="chat-key"></small></div>
+          <button id="close-chat" class="secondary caution" type="button">Close &amp; wipe</button>
+        </div>
         <p class="notice">Closing clears this local transcript.</p>
 
         <label class="receipt-setting"><input id="send-receipts" type="checkbox"> Send delivery confirmations</label>

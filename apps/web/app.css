@@ -20,7 +20,7 @@ body { margin: 0; }
 .brand { display: inline-flex; align-items: center; gap: .6rem; color: var(--primary); font: 600 40px/44px var(--display); letter-spacing: -.75px; text-decoration: none; }
 #lock { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; }
 #status { margin: 0 auto 0 .5rem; border-inline-start: 1px solid var(--line); padding-inline-start: 1rem; font-size: .8rem; color: var(--muted); }
-main { max-width: 74rem; margin: auto; padding: clamp(1rem,4vw,3rem) 1.5rem; }
+main { max-width: 112rem; margin: auto; padding: 1.25rem clamp(1rem, 3vw, 3rem); }
 h1, h2 { font-family: var(--display); font-weight: 600; overflow-wrap: anywhere; }
 h1 { margin: 0 0 1.25rem; font-size: clamp(1.75rem,4vw,2.5rem); line-height: 1.1; letter-spacing: -.045rem; }
 h2 { font-size: 1.35rem; line-height: 1.3; letter-spacing: -.015rem; }
@@ -41,7 +41,13 @@ button.secondary:hover, .filters button:hover { background: var(--hover); }
 button.caution { color: var(--accent); }
 button:disabled { cursor: default; background: var(--well); color: var(--muted); border-color: var(--line); }
 .workspace { max-width: 48rem; margin: auto; }
-.workspace.chat-open { max-width: none; display: grid; grid-template-columns: minmax(17rem, .85fr) minmax(0, 1.5fr); align-items: start; gap: 2rem; }
+.workspace.chat-open { max-width: none; display: grid; grid-template-columns: minmax(0, 0fr) minmax(0, 1fr); }
+.workspace.chat-open.panel-open { grid-template-columns: minmax(0, .37fr) minmax(0, 1fr); }
+.panel-heading { display: flex; align-items: start; justify-content: space-between; gap: .5rem; }
+#panel-hide { flex: 0 0 44px; padding: 0; font-size: 1.5rem; }
+.chat-open .panel-track { min-width: 0; overflow: clip; }
+.chat-open #orbit-panel { height: 100%; overflow: auto; padding: .75rem 1rem .75rem .25rem; transform: translateX(-100%); visibility: hidden; }
+.chat-open.panel-open #orbit-panel { transform: none; visibility: visible; }
 aside, .chat-head > div { min-width: 0; }
 .banner, .notice, .invite-notice { background: var(--well); border: 1px solid var(--line); border-radius: 16px; padding: 1rem; color: var(--muted); font-size: .875rem; }
 .banner { display: flex; align-items: center; gap: 1rem; margin-bottom: 1rem; }
@@ -64,14 +70,17 @@ details form { margin-block: .75rem; }
 .invite-card p, .form-note { font-size: .875rem; overflow-wrap: anywhere; }
 .copy-status:empty, #wipe-status:empty { display: none; }
 .fingerprint { display: block; padding: .75rem; background: var(--well); border-radius: 8px; overflow-wrap: anywhere; }
-.conversation { display: flex; flex-direction: column; min-width: 0; height: min(48rem,calc(100dvh - 9rem)); min-height: 22rem; overflow: hidden; position: sticky; top: 6.5rem; }
+.conversation { display: flex; flex-direction: column; min-width: 0; height: calc(100dvh - 8rem); min-height: 26rem; overflow: hidden; }
+.chat-open .panel-track { height: max(26rem, calc(100dvh - 8rem)); }
 .chat-head { border-bottom: 1px solid var(--line); }
+#panel-toggle { display: inline-flex; align-items: center; gap: .45rem; padding-inline: .65rem; margin-inline-start: 0; }
+#panel-toggle[aria-expanded="true"] { background: var(--stone); }
 .chat-head h2 { margin: 0; }
 .notice { align-self: center; margin: 1rem .5rem .5rem; border-radius: 9999px; padding: .35rem .75rem; font-size: .75rem; }
 .receipt-setting { display: flex; align-items: center; justify-content: center; gap: .5rem; min-height: 44px; font-size: .8rem; }
 .receipt-setting input { width: auto; accent-color: var(--primary); }
-#messages { list-style: none; flex: 1; overflow: auto; display: flex; flex-direction: column; gap: .75rem; margin: 0; padding: 1rem; }
-#messages li { align-self: flex-start; max-width: 82%; background: var(--card); border: 1px solid var(--line); padding: .7rem 1rem; border-radius: 16px 16px 16px 4px; overflow-wrap: anywhere; white-space: pre-wrap; }
+#messages { list-style: none; flex: 1; overflow: auto; display: flex; flex-direction: column; gap: .75rem; margin: 0; padding: 1rem clamp(1rem, 4vw, 4rem); background: radial-gradient(circle at 50% 55%, transparent 0 5rem, #f4efe9 5rem calc(5rem + 1px), transparent calc(5rem + 1px) 9rem, #f4efe9 9rem calc(9rem + 1px), transparent calc(9rem + 1px)); }
+#messages li { align-self: flex-start; max-width: min(82%, 42rem); background: var(--card); border: 1px solid var(--line); padding: .7rem 1rem; border-radius: 16px 16px 16px 4px; overflow-wrap: anywhere; white-space: pre-wrap; }
 #messages .sent { align-self: flex-end; border-radius: 16px 16px 4px 16px; color: white; background: var(--primary); border-color: var(--primary); }
 .sent small { color: inherit; }
 time { font-size: .7rem; }
@@ -92,6 +101,17 @@ time { font-size: .7rem; }
 #send-button { width: 44px; flex-shrink: 0; font-size: 1.25rem; padding: 0; }
 #error { color: #93000a; background: #ffdad6; padding: .75rem 1rem; border-radius: 12px; overflow-wrap: anywhere; }
 @media (prefers-reduced-motion: no-preference) { button, input { transition: background-color 100ms ease-out; } }
+@media (min-width: 1001px) and (prefers-reduced-motion: no-preference) {
+  .workspace.chat-open { transition: grid-template-columns 220ms ease; }
+  .chat-open #orbit-panel { transition: transform 220ms ease; }
+}
+@media (max-width: 1000px) {
+  .workspace.chat-open, .workspace.chat-open.panel-open { display: block; }
+  .chat-open .panel-track { height: auto; }
+  .chat-open:not(.panel-open) .panel-track { display: none; }
+  .chat-open.panel-open .conversation { display: none; }
+  .chat-open #orbit-panel { padding: .25rem; }
+}
 @media (max-width: 740px) {
   main { padding: 1.25rem 1rem; }
   .top-inner { min-height: 72px; padding: .5rem 1rem; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; column-gap: .5rem; row-gap: 0; }
@@ -102,7 +122,8 @@ time { font-size: .7rem; }
   #new-chat { grid-column: 3; }
   .wide { display: none; }
   #lock { grid-column: 2; width: 44px; padding: 0; }
-  .workspace.chat-open { display: block; }
-  .chat-open aside { display: none; }
-  .conversation { position: static; height: calc(100dvh - 7.5rem); }
+  .panel-label { position: absolute; clip-path: inset(50%); }
+  .chat-head { gap: .5rem; padding-inline: .75rem; }
+  .chat-head .caution { padding-inline: .55rem; }
+  .conversation { height: calc(100dvh - 7.5rem); }
 }
