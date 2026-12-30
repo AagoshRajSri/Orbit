@@ -37,6 +37,8 @@ Exchange invites through a trusted channel. For a two-profile smoke test, initia
 
 ## Local browser client
 
+First-time desktop testers can follow the [local beta guide](docs/LOCAL_BETA_GUIDE.md).
+
 Run `pnpm build` and `pnpm --filter @orbit/web bundle`. Start the local relay with `ORBIT_WEB_ROOT` set to the absolute path to `apps/web/dist/browser`. Open the configured HTTPS relay origin in the browser. The relay serves the app and directory on the same origin, with the message socket on WSS.
 
 Open a vault with a passphrase of at least 12 characters. On a fresh browser profile this creates and registers an identity. Use **Share an invite** to create a link, then send it directly to your contact. Share the fingerprint separately through a channel you already trust. The recipient opens the link, unlocks or creates a vault, and enters that fingerprint before adding the contact. Use **Share a return invite** to verify the other direction before sending the first message. Invite links expire after 24 hours. The delivery token lives in the URL fragment, which the browser removes from the current address after opening the invite. Each browser profile keeps its own encrypted IndexedDB vault. Contacts, ratchet state, and outgoing messages survive reload. The displayed conversation history is in memory. After a disconnect, the browser reconnects and retries the same encrypted envelopes. Queued means the message is saved in the vault, Accepted by relay means the relay acknowledged it, and Delivered means the recipient sent an authenticated confirmation. Delivery confirmations are optional and do not indicate that someone read the message. Locking the vault closes the owner connection and reloads the app.

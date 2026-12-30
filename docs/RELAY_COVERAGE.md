@@ -39,6 +39,8 @@ Source tests are under [relay tests](../apps/relay/tests), [relay codec tests](.
 
 ## Verification evidence
 
+- The [desktop beta dry run](verification-desktop-beta-tls.txt) used two fresh desktop Chromium profiles against the local TLS relay. It covered reciprocal invite verification, manual copy, delivery after reconnect, and recovery after clearing site data. The full local suite passed 124 tests across 28 files with zero skips.
+
 - The [browser backup and recovery run](verification-recovery-tls.txt) wiped one Chromium profile's site data, rejected a tampered file and a wrong passphrase, restored the original identity fingerprint and pinned contact, and exchanged fresh messages with the other profile. Older queued ciphertext did not block the restored profile.
 
 - The [desktop and mobile keyboard run](verification-accessibility-tls.txt) used two isolated Chromium profiles at 1366 px and 320 px against the local TLS relay. Keyboard checks covered opening the vault, making an invite, cancelling and reopening review, verifying fingerprints, returning an invite, and sending the first message. The run checked focus order, focus visibility, layout overflow, and the incoming-message live region. The mobile layout was emulated in Chromium.
