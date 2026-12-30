@@ -112,24 +112,29 @@ async function refreshContacts(store: IndexedDbTier1Store, preferred?: string) {
   render();
 }
 
-function busy(control: HTMLFormElement | HTMLButtonElement, work: () => Promise<void>) {
+function busy(control: HTMLFormElement | HTMLButtonElement, work: () => void | Promise<void>) {
   if (control.getAttribute("aria-busy") === "true") return;
   const focused = document.activeElement;
   const buttons = control instanceof HTMLButtonElement ? [control] : [...control.querySelectorAll("button")];
   control.setAttribute("aria-busy", "true");
   for (const button of buttons) button.disabled = true;
   alert.hidden = true;
-  void work().catch((error: unknown) => {
-    alert.textContent = error instanceof Error ? error.message : "The operation failed";
-    alert.hidden = false;
-  }).finally(() => {
-    control.removeAttribute("aria-busy");
-    for (const button of buttons) button.disabled = false;
-    render();
-    if (focused instanceof HTMLButtonElement && buttons.includes(focused) && document.activeElement === document.body) {
-      focused.focus();
+  async function run() {
+    try {
+      await work();
+    } catch (error) {
+      alert.textContent = error instanceof Error ? error.message : "The operation failed";
+      alert.hidden = false;
+    } finally {
+      control.removeAttribute("aria-busy");
+      for (const button of buttons) button.disabled = false;
+      render();
+      if (focused instanceof HTMLButtonElement && buttons.includes(focused) && document.activeElement === document.body) {
+        focused.focus();
+      }
     }
-  });
+  }
+  void run();
 }
 
 async function openVault(secret: string, backupFile?: File) {
@@ -334,7 +339,6 @@ reviewForm.addEventListener("submit", (event) => {
   event.preventDefault();
   busy(reviewForm, () => {
     reviewInvite(inviteInput.value);
-    return Promise.resolve();
   });
 });
 inviteInput.addEventListener("input", clearReview);

@@ -117,8 +117,16 @@ try {
       await activate(page, page.getByRole("button", { name: "Cancel review" }));
       const inviteField = page.getByLabel("Invite link", { exact: true });
       assert.ok(await focused(inviteField));
+      const review = page.getByRole("button", { name: "Review invite" });
+      const wrongOrigin = new URL(issuedInvite.link);
+      wrongOrigin.port = wrongOrigin.port === "18444" ? "18445" : "18444";
+      await write(page, inviteField, wrongOrigin.href);
+      await activate(page, review);
+      await page.getByRole("alert").filter({ hasText: "Use an invite link from this Orbit relay" }).waitFor();
+      assert.equal(await review.isEnabled(), true);
+      assert.equal(bundleFetches.get(page), before);
       await write(page, inviteField, issuedInvite.link);
-      await activate(page, page.getByRole("button", { name: "Review invite" }));
+      await activate(page, review);
     }
     const add = page.getByRole("button", { name: "Add verified contact" });
     assert.equal(await add.isDisabled(), true);
@@ -160,6 +168,7 @@ try {
   assert.ok(navigations.length >= 2);
   assert.ok(navigations.every((url) => !new URL(url).search && !new URL(url).hash));
   console.log("PASS: desktop (1366px) and mobile (320px) invite layouts fit; keyboard focus moves from verification to return invite and composer");
+  console.log("PASS: a wrong-origin invite shows an error and the same form can review a corrected link");
   console.log("PASS: both invite links opened without sending fragments; mismatched fingerprints blocked approval and exposed an invalid-field state");
   const send = async (page, text) => {
     await write(page, composer(page), text);
