@@ -31,6 +31,7 @@ export async function startRelay(env: NodeJS.ProcessEnv = process.env) {
     ["/", "index.html", "text/html; charset=utf-8"],
     ["/app.js", "app.js", "text/javascript; charset=utf-8"],
     ["/app.css", "app.css", "text/css; charset=utf-8"],
+    ["/orbit.png", "orbit.png", "image/png"],
   ] as const;
   const webAssets = webRoot ? new Map(await Promise.all(assets.map(async ([route, file, contentType]) =>
     [route, { body: await readFile(join(webRoot, file)), contentType }] as const))) : undefined;

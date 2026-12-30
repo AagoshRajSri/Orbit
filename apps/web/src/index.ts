@@ -1,4 +1,4 @@
-import { randomBytes, restorePrekeyBundle } from "@orbit/core";
+import { computeIdentityTupleHash, randomBytes, restorePrekeyBundle } from "@orbit/core";
 import { HttpDirectoryClient, OrbitClient, type OutgoingTextStatus } from "@orbit/client-sdk/browser";
 import { formatFingerprint, inviteFingerprint, makeInviteLink, matchesFingerprint, readInvite } from "./inviteLink.js";
 import { openBackup, sealBackup } from "./backup.js";
@@ -13,7 +13,15 @@ function element<T extends HTMLElement>(id: string, kind: { new(): T }): T {
 
 const unlockForm = element("unlock", HTMLFormElement);
 const passphrase = element("passphrase", HTMLInputElement);
-const select = element("contact", HTMLSelectElement);
+let selected = "";
+let lastAdded = "";
+const contacts = new Map<string, string>();
+const search = element("search", HTMLInputElement);
+const directoryList = element("directory-list", HTMLDivElement);
+const chat = element("chat", HTMLElement);
+const newChat = element("new-chat", HTMLButtonElement);
+const wipeStatus = element("wipe-status", HTMLParagraphElement);
+let filter = "all";
 const name = element("contact-name", HTMLInputElement);
 const inviteInput = element("invite-input", HTMLTextAreaElement);
 const inviteOutput = element("invite-output", HTMLTextAreaElement);
@@ -42,6 +50,7 @@ const lock = element("lock", HTMLButtonElement);
 type MessageState = OutgoingTextStatus["state"] | "delivered";
 interface Message {
   text: string;
+  time: number;
   envelopeId?: string;
   identityHash?: string;
   state?: MessageState;
@@ -57,9 +66,85 @@ receipts.addEventListener("change", () => {
 });
 let unlocked: { client: OrbitClient; directory: HttpDirectoryClient; store: IndexedDbTier1Store; connection: RelayConnection } | undefined;
 
+function initials(contact: string) {
+  return contact.trim().split(/\s+/u).slice(0, 2).map((part) => Array.from(part)[0]).join("").toLocaleUpperCase();
+}
+
+function showChat(contact: string) {
+  if (selected !== contact) text.value = "";
+  selected = contact;
+  conversations.set(contact, conversations.get(contact) ?? []);
+  wipeStatus.textContent = "";
+  messageAnnouncement.textContent = "";
+  renderDirectory();
+  render();
+  messages.scrollTop = messages.scrollHeight;
+  text.focus();
+}
+
+function closeChats(names: string[]) {
+  for (const contact of names) conversations.delete(contact);
+  if (names.includes(selected)) {
+    selected = "";
+    text.value = "";
+    messageAnnouncement.textContent = "";
+  }
+  renderDirectory();
+  render();
+  wipeStatus.textContent = names.length === 1 && names[0] ? `Local transcript cleared for ${names[0]}.` : "Local transcripts cleared.";
+  element("chats-title", HTMLHeadingElement).focus();
+}
+
+function renderDirectory() {
+  directoryList.replaceChildren();
+  const query = search.value.trim().toLocaleLowerCase();
+  for (const active of [true, false]) {
+    if ((active && filter === "contacts") || (!active && filter === "active")) continue;
+    const group = [...contacts].filter(([contact]) =>
+      (filter === "contacts" || conversations.has(contact) === active) && contact.toLocaleLowerCase().includes(query));
+    const heading = document.createElement("h2");
+    heading.textContent = active ? "Active sessions" : "Trusted contacts";
+    directoryList.append(heading);
+    if (!group.length) {
+      const empty = document.createElement("p");
+      empty.className = "empty";
+      empty.textContent = query ? "No matches." : active ? "No open sessions." : "No contacts to show.";
+      directoryList.append(empty);
+    }
+    for (const [contact, key] of group) {
+      const row = document.createElement("div");
+      row.className = "contact-row";
+      const avatar = document.createElement("span");
+      avatar.className = "avatar";
+      avatar.setAttribute("aria-hidden", "true");
+      avatar.textContent = initials(contact);
+      const identity = document.createElement("div");
+      const title = document.createElement("strong");
+      title.textContent = contact;
+      const badge = document.createElement("small");
+      badge.textContent = `Key ${key}`;
+      identity.append(title, badge);
+      const open = document.createElement("button");
+      open.type = "button";
+      open.className = "secondary";
+      open.textContent = active ? "Open" : "Chat";
+      open.setAttribute("aria-label", `Open chat with ${contact}`);
+      open.addEventListener("click", () => { showChat(contact); });
+      row.append(avatar, identity, open);
+      directoryList.append(row);
+    }
+  }
+  element("close-all", HTMLButtonElement).disabled = !conversations.size;
+}
+
 function render() {
-  element("conversation-title", HTMLHeadingElement).textContent = select.value || "Select a contact";
-  messages.replaceChildren(...(conversations.get(select.value) ?? []).map((message) => {
+  chat.hidden = !selected;
+  element("workspace", HTMLDivElement).classList.toggle("chat-open", Boolean(selected));
+  element("conversation-title", HTMLHeadingElement).textContent = selected;
+  element("chat-avatar", HTMLSpanElement).textContent = initials(selected);
+  element("chat-key", HTMLElement).textContent = `Key ${contacts.get(selected) ?? ""}`;
+  const atEnd = messages.scrollHeight - messages.clientHeight - messages.scrollTop < 24;
+  messages.replaceChildren(...(conversations.get(selected) ?? []).map((message) => {
     const item = document.createElement("li");
     const body = document.createElement("span");
     body.textContent = message.text;
@@ -71,24 +156,33 @@ function render() {
       label.textContent = deliveryStates[message.state];
       item.append(label);
     }
+    const time = document.createElement("time");
+    time.dateTime = new Date(message.time).toISOString();
+    time.textContent = new Date(message.time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    item.append(time);
     return item;
   }));
-  sendButton.disabled = !select.value || sendButton.form?.getAttribute("aria-busy") === "true";
+  if (atEnd) messages.scrollTop = messages.scrollHeight;
+  sendButton.disabled = !selected || sendButton.form?.getAttribute("aria-busy") === "true";
   addButton.disabled = accept.getAttribute("aria-busy") === "true"
     || !reviewedInvite || !matchesFingerprint(fingerprintInput.value, reviewedInvite.fingerprint);
 }
 
 function addMessage(contact: string, message: Message) {
+  const isNew = !conversations.has(contact);
   const conversation = conversations.get(contact) ?? [];
   conversation.push(message);
   conversations.set(contact, conversation);
+  if (isNew) renderDirectory();
   render();
 }
 
 function updateOutgoing(message: OutgoingTextStatus) {
   const existing = conversations.get(message.contactId)?.find((entry) => entry.envelopeId === message.envelopeId);
   if (!existing) {
+    if (message.state !== "queued" || !message.text || !conversations.has(message.contactId)) return;
     addMessage(message.contactId, {
+      time: Date.now(),
       text: message.text, envelopeId: message.envelopeId, identityHash: message.identityHash, state: message.state,
     });
   } else if (existing.state !== "delivered" && (message.state !== "queued" || existing.state === "queued")) {
@@ -108,11 +202,12 @@ function recordDelivery(envelopeId: string, identityHash: string) {
   }
 }
 
-async function refreshContacts(store: IndexedDbTier1Store, preferred?: string) {
-  const contacts = await store.listContacts();
-  select.replaceChildren(...contacts.map((contact) => new Option(contact.contactId, contact.contactId)));
-  if (preferred) select.value = preferred;
-  render();
+async function refreshContacts(store: IndexedDbTier1Store) {
+  contacts.clear();
+  for (const contact of await store.listContacts()) {
+    contacts.set(contact.contactId, computeIdentityTupleHash(contact.identity).slice(0, 8).toUpperCase());
+  }
+  renderDirectory();
 }
 
 function busy(control: HTMLFormElement | HTMLButtonElement, work: () => void | Promise<void>) {
@@ -153,12 +248,13 @@ async function openVault(secret: string, backupFile?: File) {
     const client = new OrbitClient({
       relayUrl: origin.replace(/^https:/, "wss:"), relayOrigin: origin, directory, store,
       onMessage: (message) => {
-        addMessage(message.fromContactId, { text: message.text });
-        if (message.fromContactId === select.value) {
+        addMessage(message.fromContactId, { text: message.text, time: Date.now() });
+        if (message.fromContactId === selected) {
           messageAnnouncement.textContent = `New message from ${message.fromContactId}: ${message.text}`;
         }
       },
       onOutgoingText: updateOutgoing,
+      retainOutboxText: false,
       onDeliveryReceipt: recordDelivery,
       onOwnerClose: (code) => { connection?.ownerClosed(code); },
       onOutboxReady: () => { connection?.flushNow(); },
@@ -179,9 +275,7 @@ async function openVault(secret: string, backupFile?: File) {
     await refreshContacts(store);
     connection = new RelayConnection(client, (state) => { status.textContent = state; });
     unlocked = { client, directory, store, connection };
-    for (const entry of await store.listOutbox()) {
-      if (entry.textDelivery) updateOutgoing({ ...entry.textDelivery, envelopeId: entry.envelopeIdHex, state: "queued" });
-    }
+    newChat.hidden = false;
     element("locked", HTMLElement).hidden = true;
     element("workspace", HTMLDivElement).hidden = false;
     lock.hidden = false;
@@ -191,7 +285,7 @@ async function openVault(secret: string, backupFile?: File) {
       linkedInvite = undefined;
       reviewInvite(uri);
     } else {
-      select.focus();
+      search.focus();
     }
 
   } catch (error) {
@@ -264,6 +358,9 @@ function clearReview() {
 }
 
 function reviewInvite(input: string) {
+  selected = "";
+  text.value = "";
+  messageAnnouncement.textContent = "";
   clearReview();
   returnInvite.hidden = true;
   const { uri, invite } = readInvite(input, window.location.origin);
@@ -379,7 +476,8 @@ accept.addEventListener("submit", (event) => {
     inviteInput.value = "";
     clearReview();
     returnInvite.hidden = false;
-    await refreshContacts(unlocked.store, contact);
+    lastAdded = contact;
+    await refreshContacts(unlocked.store);
     if (document.activeElement === document.body) shareBack.focus();
   });
 });
@@ -390,15 +488,15 @@ shareBack.addEventListener("click", () => {
 element("go-to-conversation", HTMLButtonElement).addEventListener("click", () => {
   addContact.open = false;
   shareInvite.open = false;
-  text.focus();
+  showChat(lastAdded);
 });
 
 const send = element("send", HTMLFormElement);
 send.addEventListener("submit", (event) => {
   event.preventDefault();
   busy(send, async () => {
-    if (!unlocked || !select.value || !text.value.trim()) return;
-    const contact = select.value;
+    if (!unlocked || !selected || !text.value.trim()) return;
+    const contact = selected;
     const message = text.value;
     await unlocked.client.queueText(contact, message);
     if (text.value === message) text.value = "";
@@ -406,12 +504,30 @@ send.addEventListener("submit", (event) => {
   });
 });
 
-select.addEventListener("change", () => {
+search.addEventListener("input", renderDirectory);
+const filters = document.querySelectorAll<HTMLButtonElement>("[data-filter]");
+for (const button of filters) button.addEventListener("click", () => {
+  filter = button.dataset["filter"] ?? "all";
+  for (const item of filters) item.setAttribute("aria-pressed", String(item === button));
+  renderDirectory();
+});
+newChat.addEventListener("click", () => {
+  selected = "";
+  text.value = "";
   messageAnnouncement.textContent = "";
   render();
+  shareInvite.open = true;
+  displayName.focus();
 });
+element("close-chat", HTMLButtonElement).addEventListener("click", () => { closeChats([selected]); });
+element("close-all", HTMLButtonElement).addEventListener("click", () => { closeChats([...conversations.keys()]); });
 lock.addEventListener("click", () => {
   busy(lock, async () => {
+    conversations.clear();
+    selected = "";
+    text.value = "";
+    messageAnnouncement.textContent = "";
+    render();
     unlocked?.connection.stop();
     await unlocked?.store.close();
     window.location.reload();

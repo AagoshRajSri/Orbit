@@ -148,7 +148,7 @@ export class OrbitRelayServer {
         const wssOrigin = this.relayOrigin.replace(/^https:/, "wss:");
         res.writeHead(200, {
           "Content-Type": asset.contentType,
-          "Content-Security-Policy": `default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' ${wssOrigin}; form-action 'none'; frame-ancestors 'none'; base-uri 'none'`,
+          "Content-Security-Policy": `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' ${wssOrigin}; form-action 'none'; frame-ancestors 'none'; base-uri 'none'`,
           "X-Content-Type-Options": "nosniff",
           "Cache-Control": "no-store",
         });

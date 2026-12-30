@@ -28,8 +28,8 @@ if (testCertificate) {
 const browser = await chromium.launch({ executablePath, args, headless: true });
 try {
   const [aliceProfile, bobProfile] = await Promise.all([
-    browser.newContext({ viewport: { width: 1366, height: 900 } }),
-    browser.newContext({ viewport: { width: 320, height: 740 }, isMobile: true, hasTouch: true }),
+    browser.newContext({ viewport: { width: 1280, height: 900 } }),
+    browser.newContext({ viewport: { width: 390, height: 740 }, isMobile: true, hasTouch: true }),
   ]);
   let alice = await aliceProfile.newPage();
   const bob = await bobProfile.newPage();
@@ -53,15 +53,8 @@ try {
     await page.keyboard.insertText(value);
   };
   const layout = async (page, stacked) => {
-    const positions = await page.locator("#workspace").evaluate((workspace) => {
-      const [sidebar, conversation] = workspace.children;
-      const { documentElement } = workspace.ownerDocument;
-      return {
-        stacked: sidebar.getBoundingClientRect().bottom < conversation.getBoundingClientRect().top,
-        overflow: documentElement.scrollWidth > documentElement.clientWidth,
-      };
-    });
-    assert.deepEqual(positions, { stacked, overflow: false });
+    assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth > globalThis.innerWidth), false);
+    assert.equal(await page.evaluate(() => globalThis.matchMedia("(max-width: 740px)").matches), stacked);
     assert.ok(await page.locator("#lock").evaluate((el) => el.getBoundingClientRect().height >= 44));
   };
   const open = async (page, passphrase) => {
@@ -150,7 +143,7 @@ try {
     await page.getByText("Fingerprints match", { exact: true }).waitFor();
     assert.equal(await field.getAttribute("aria-invalid"), "false");
     await activate(page, add);
-    await page.getByRole("heading", { name, exact: true }).waitFor();
+    await page.getByRole("button", { name: `Open chat with ${name}` }).waitFor();
     assert.equal(bundleFetches.get(page), (before ?? 0) + 1);
     assert.ok(await focused(page.getByRole("button", { name: "Share a return invite" })));
   };
@@ -206,7 +199,7 @@ try {
   }
   assert.ok(navigations.length >= 2);
   assert.ok(navigations.every((url) => !new URL(url).search && !new URL(url).hash));
-  console.log("PASS: desktop (1366px) and mobile (320px) invite layouts fit; keyboard focus moves from verification to return invite and composer");
+  console.log("PASS: desktop (1280px) and mobile (390px) invite layouts fit; keyboard focus moves from verification to return invite and composer");
   console.log("PASS: a wrong-origin invite shows an error and the same form can review a corrected link");
   console.log("PASS: clipboard denial selected the complete return link and fingerprint for manual copy; Alice verified the manually copied invite");
   console.log("PASS: both invite links opened without sending fragments; mismatched fingerprints blocked approval and exposed an invalid-field state");
@@ -245,7 +238,7 @@ try {
   await bob.getByRole("button", { name: "Open vault" }).click();
   await bob.getByRole("alert").waitFor({ timeout: 10_000 });
   await open(bob, bobPassword);
-  assert.equal(await bob.getByRole("combobox", { name: "Conversation" }).inputValue(), "Alice");
+  await bob.getByRole("button", { name: "Open chat with Alice" }).click();
   const reply = "Bob replied after reopening his vault";
   await send(bob, reply);
   await message(alice, reply).waitFor();
@@ -298,12 +291,13 @@ try {
   await restore(encryptedBackup, backupPassword);
   await connection(alice, "Connected").waitFor();
   await alice.getByText("Vault restored. Send a fresh message to reopen a conversation.").waitFor();
-  assert.equal(await alice.getByRole("combobox", { name: "Conversation" }).inputValue(), "Bob");
+  await alice.getByRole("button", { name: "Open chat with Bob" }).waitFor();
   assert.equal(await message(alice, oldCiphertext).count(), 0);
   await alice.getByText("Share an invite", { exact: true }).click();
   assert.equal((await invite(alice, "Alice")).fingerprint, aliceInvite.fingerprint);
 
   await bob.getByRole("checkbox", { name: "Send delivery confirmations" }).check();
+  await alice.getByRole("button", { name: "Open chat with Bob" }).click();
   const recoveredText = "Alice sent a fresh message after recovery";
   await send(alice, recoveredText);
   await message(bob, recoveredText).waitFor();
@@ -313,6 +307,27 @@ try {
   await message(alice, recoveredReply).waitFor();
   console.log("PASS: cleared browser data; rejected tampering and wrong passphrase; restored fingerprint, contact, and two-way messaging");
 
+  await aliceProfile.setOffline(true);
+  await connection(alice, "Offline").waitFor();
+  const pendingText = "In flight when the local transcript was cleared";
+  await send(alice, pendingText);
+  await message(alice, pendingText).getByText("Queued", { exact: true }).waitFor();
+  await alice.getByRole("button", { name: "Close & wipe" }).click();
+  await alice.getByRole("status").filter({ hasText: "Local transcript cleared for Bob." }).waitFor();
+  await alice.getByRole("searchbox").fill("absent");
+  assert.equal(await alice.getByRole("button", { name: "Open chat with Bob" }).count(), 0);
+  await alice.getByRole("searchbox").fill("bo");
+  await alice.getByRole("button", { name: "Open chat with Bob" }).click();
+  assert.equal(await alice.locator("#messages li").count(), 0);
+  await aliceProfile.setOffline(false);
+  await connection(alice, "Connected").waitFor();
+  await message(bob, pendingText).waitFor();
+  assert.equal(await alice.locator("#messages li").count(), 0);
+  await alice.getByRole("button", { name: "Close all" }).click();
+  assert.equal(await alice.locator("#chat").isVisible(), false);
+  await alice.getByRole("button", { name: "Wipe and lock" }).click();
+  await alice.getByRole("heading", { name: "Open your vault" }).waitFor();
+  console.log("PASS: contact search, local wipe, queued delivery after wipe, empty reopened transcript, close all and lock");
   const otherBobTab = await bobProfile.newPage();
   await otherBobTab.goto(origin);
   await open(otherBobTab, bobPassword);

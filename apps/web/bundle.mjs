@@ -10,4 +10,4 @@ await build({
   target: "es2023",
   outfile: "dist/browser/app.js",
 });
-await Promise.all(["index.html", "app.css"].map((asset) => copyFile(asset, `dist/browser/${asset}`)));
+await Promise.all(["index.html", "app.css", "orbit.png"].map((asset) => copyFile(asset, `dist/browser/${asset}`)));

@@ -26,7 +26,7 @@ If you are hosting the test, build and serve the web client from the [local TLS 
 
 ## Try backup and recovery
 
-1. Open **Back up this vault** and download an encrypted backup with a separate test passphrase. Keep the file and passphrase separate, then choose **Lock vault** in the original profile.
+1. Open **Back up this vault** and download an encrypted backup with a separate test passphrase. Keep the file and passphrase separate, then choose **Wipe & lock** in the original profile.
 2. Open the same Orbit address in a new, empty browser profile. Choose **Restore from a backup**, select the encrypted file, and enter the backup passphrase. It becomes the restored vault’s passphrase.
 3. Check that your verified contact is present and send a fresh test message. The backup restores identity and contacts. It excludes message history, queued messages, and old session keys. The displayed message history is kept in memory.
 4. If recovery stops while reconnecting, try **Open vault** with the backup passphrase once, then report where it stopped. Use one profile for the restored account at a time.

@@ -117,6 +117,8 @@ export interface OrbitClientOptions {
   readonly onOwnerClose?: (code: number) => void;
   readonly onOutboxReady?: () => void;
   readonly onOutgoingText?: (message: OutgoingTextStatus) => void;
+  /** Keep queued text in delivery metadata across restarts. Defaults to true. */
+  readonly retainOutboxText?: boolean;
   readonly onDeliveryReceipt?: (envelopeId: string, identityHash: string) => void;
   readonly sendDeliveryReceipts?: () => boolean;
   readonly relayUrl: string;
@@ -194,6 +196,7 @@ export class OrbitClient {
   private readonly onOwnerClose: OrbitClientOptions["onOwnerClose"];
   private readonly onOutboxReady: OrbitClientOptions["onOutboxReady"];
   private readonly onOutgoingText: OrbitClientOptions["onOutgoingText"];
+  private readonly retainOutboxText: boolean;
   private readonly onDeliveryReceipt: OrbitClientOptions["onDeliveryReceipt"];
   private readonly sendDeliveryReceipts: OrbitClientOptions["sendDeliveryReceipts"];
   private readonly onMessage: ((msg: ReceivedTextMessage) => void) | undefined;
@@ -221,6 +224,7 @@ export class OrbitClient {
     this.onOwnerClose = options.onOwnerClose;
     this.onOutboxReady = options.onOutboxReady;
     this.onOutgoingText = options.onOutgoingText;
+    this.retainOutboxText = options.retainOutboxText ?? true;
     this.onDeliveryReceipt = options.onDeliveryReceipt;
     this.sendDeliveryReceipts = options.sendDeliveryReceipts;
     this.onSessionBreak = options.onSessionBreak;
@@ -315,6 +319,12 @@ export class OrbitClient {
     let sess = await this.store.getSession(identityHash);
 
     const bundle = contact.latestBundle ?? (await this.directory.fetchBundle(contact.inboxId, contact.deliveryToken));
+    if (!contact.latestBundle) {
+      // Recovery restores the identity pin. Cache the first verified bundle for offline sends.
+      assertBundleMatchesInvite(bundle, { version: 1, inboxId: contact.inboxId, identity: contact.identity });
+      verifyPrekeyBundle(bundle, nowMs, { minBundleSeq: contact.minBundleSeq });
+      await this.store.upsertContact({ ...contact, latestBundle: bundle, minBundleSeq: bundle.bundleSeq });
+    }
     const rawPayload = encodeTextPayload(text, nowMs);
 
     const enqueuePrepared = async (
@@ -363,11 +373,13 @@ export class OrbitClient {
         createdAtMs: nowMs,
         nextRetryAtMs: nowMs,
         attempts: 0,
-        ...(track && plaintext === rawPayload ? { textDelivery: { contactId, text, identityHash } } : {}),
+        ...(track && plaintext === rawPayload ? { textDelivery: {
+          contactId, text: this.retainOutboxText ? text : "", identityHash,
+        } } : {}),
       };
       await this.store.commitOutbound(nextSess, entry);
       this.outbox.enqueue(entry);
-      this.reportOutgoing(entry, "queued");
+      this.reportOutgoing(entry, "queued", text);
       this.onOutboxReady?.();
       return nextSess;
     };
@@ -383,8 +395,11 @@ export class OrbitClient {
 
   }
 
-  private reportOutgoing(entry: OutboxEntry, state: OutgoingTextStatus["state"]): void {
-    if (entry.textDelivery) this.onOutgoingText?.({ ...entry.textDelivery, envelopeId: entry.envelopeIdHex, state });
+  private reportOutgoing(entry: OutboxEntry, state: OutgoingTextStatus["state"], initialText?: string): void {
+    if (entry.textDelivery) this.onOutgoingText?.({
+      ...entry.textDelivery, text: initialText ?? (this.retainOutboxText ? entry.textDelivery.text : ""),
+      envelopeId: entry.envelopeIdHex, state,
+    });
   }
 
   public sendEpkUpdateTo(contactId: string, epkUpdate: SignedEpkUpdate): Promise<void> {
