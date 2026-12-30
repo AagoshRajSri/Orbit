@@ -680,19 +680,32 @@ export class OrbitClient {
     );
 
     const dedupeSet = this.dedupe.toSet(nowMs);
-    const res = receiveEnvelope({
-      recipientIdentity: identity,
-      bundleSecrets: secrets,
-      envelope,
-      contacts,
-      seenInitCache: this.seenInitCache,
-      sessionId: bytesToHex(randomBytes(8)),
-      existingSessions,
-      seenEnvelopeIds: dedupeSet,
-      pendingNonInitBuffer: this.pendingNonInit,
-      quarantineStore: this.quarantine,
-      nowMs,
-    });
+    const res = (() => {
+      try {
+        return receiveEnvelope({
+          recipientIdentity: identity,
+          bundleSecrets: secrets,
+          envelope,
+          contacts,
+          seenInitCache: this.seenInitCache,
+          sessionId: bytesToHex(randomBytes(8)),
+          existingSessions,
+          seenEnvelopeIds: dedupeSet,
+          pendingNonInitBuffer: this.pendingNonInit,
+          quarantineStore: this.quarantine,
+          nowMs,
+        });
+      } catch (error) {
+        if (error instanceof OrbitCryptoError && error.code === "ROTATION_WINDOW_EXPIRED") return null;
+        throw error;
+      }
+    })();
+    if (!res) {
+      // The relay may still hold envelopes addressed to prekeys lost during recovery.
+      ws.send(encodeRelayFrame({ opcode: RELAY_OPCODE.DELIVER_ACK, requestId: 0, deliveryId: frame.deliveryId }));
+      return;
+    }
+
     if (res.kind === "message") {
       const previous = sessions.find((session) => session.identityHash === res.identityHash);
       const pruned = res.glarePair && pruneGlarePair(res.glarePair, nowMs);
@@ -714,7 +727,20 @@ export class OrbitClient {
       for (const state of pruned?.retiredStates ?? []) zeroizeRatchetState(state);
 
       const inner = decodeInnerPayload(unpadPlaintext(res.plaintext));
-      const matchedContact = contacts.find((c) => computeIdentityTupleHash(c.identity) === res.identityHash);
+      let matchedContact = contacts.find((c) => computeIdentityTupleHash(c.identity) === res.identityHash);
+      if (matchedContact?.deliveryToken && previous && !res.continuedExistingSession &&
+          res.glareResolution !== "keep_outbound") {
+        const update = await this.directory.fetchEpk(matchedContact.inboxId, matchedContact.deliveryToken).catch(() => null);
+        if (update && update.recordSeq > Math.max(matchedContact.latestEpkUpdate?.recordSeq ?? 0,
+          matchedContact.latestBundle?.bundleSeq ?? 0)) {
+          applyEpkUpdate(this.epkStore, update, matchedContact.identity.ikSigPub, nowMs, {
+            contactId: matchedContact.contactId, expectedInboxId: matchedContact.inboxId,
+            deviceId: matchedContact.identity.deviceId,
+          });
+          matchedContact = { ...matchedContact, latestEpkUpdate: update };
+          await this.store.upsertContact(matchedContact);
+        }
+      }
       if (inner.type === "TEXT" && inner.text.length > 0 && matchedContact) {
         this.onMessage?.({
           fromContactId: matchedContact.contactId,

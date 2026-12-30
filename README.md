@@ -44,3 +44,9 @@ Open a vault with a passphrase of at least 12 characters. On a fresh browser pro
 Use two separate browser profiles for two accounts, and open each profile in one tab at a time. The IndexedDB store rejects a write if another tab has already advanced its revision. Browser code is served by the relay origin, so trust in that origin remains part of the browser security model.
 
 Run `pnpm --filter @orbit/web test:browser` against a disposable local TLS relay with the app enabled. Set `ORBIT_RELAY_ORIGIN` and `ORBIT_BROWSER_PATH` to its HTTPS origin and a Chromium executable. For a self-signed test certificate, `ORBIT_BROWSER_TEST_CERT` lets the harness pin that certificate’s public key for the test browser.
+
+### Browser vault backup
+
+Open **Back up this vault** and download the encrypted file with a backup passphrase. After clearing site data, open **Restore from a backup** on the same Orbit relay. Select the file and enter its passphrase. It becomes the new browser vault passphrase. If republishing the fresh keys is interrupted, open the vault with that passphrase to retry.
+
+The backup contains your identity and verified contacts. Message history, pending sends, and old session keys do not transfer. Send a fresh message after restore to re-establish the conversation. Contact delivery tokens keep their original expiry.

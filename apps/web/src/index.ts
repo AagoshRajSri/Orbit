@@ -1,6 +1,7 @@
-import { randomBytes } from "@orbit/core";
+import { randomBytes, restorePrekeyBundle } from "@orbit/core";
 import { HttpDirectoryClient, OrbitClient, type OutgoingTextStatus } from "@orbit/client-sdk/browser";
 import { formatFingerprint, inviteFingerprint, makeInviteLink, matchesFingerprint, readInvite } from "./inviteLink.js";
+import { openBackup, sealBackup } from "./backup.js";
 import { RelayConnection } from "./connection.js";
 import { IndexedDbTier1Store } from "./indexedStore.js";
 
@@ -121,53 +122,112 @@ function busy(control: HTMLFormElement | HTMLButtonElement, work: () => Promise<
   });
 }
 
+async function openVault(secret: string, backupFile?: File) {
+  status.textContent = "Opening vault…";
+  let store: IndexedDbTier1Store | undefined;
+  let connection: RelayConnection | undefined;
+  try {
+    const origin = window.location.origin;
+    const profile = backupFile && await openBackup(backupFile, secret, origin);
+    store = await IndexedDbTier1Store.open(secret);
+    if (profile) await store.beginRecovery(profile.identity, profile.contacts, profile.bundleSeq);
+    const directory = new HttpDirectoryClient({ origin, store });
+    const client = new OrbitClient({
+      relayUrl: origin.replace(/^https:/, "wss:"), relayOrigin: origin, directory, store,
+      onMessage: (message) => { addMessage(message.fromContactId, { text: message.text }); },
+      onOutgoingText: updateOutgoing,
+      onDeliveryReceipt: recordDelivery,
+      onOwnerClose: (code) => { connection?.ownerClosed(code); },
+      onOutboxReady: () => { connection?.flushNow(); },
+      sendDeliveryReceipts: () => receipts.checked,
+    });
+    const recoveryMinSeq = store.getRecoveryMinSeq();
+    const identity = await store.getIdentity();
+    if (identity && recoveryMinSeq !== undefined) {
+      const minBundleSeq = Math.max(recoveryMinSeq, (await store.getBundleSecrets())?.bundleSeq ?? 0);
+      const fresh = restorePrekeyBundle(identity, { minBundleSeq, numOpks: 0, numPqOt: 0 });
+      await store.setBundleSecrets(fresh.secrets);
+      await directory.publishBundle(fresh.publicBundle);
+      await store.finishRecovery();
+      element("recovery-notice", HTMLParagraphElement).hidden = false;
+    } else if (!identity) {
+      await client.initNewAccount();
+    }
+    await refreshContacts(store);
+    connection = new RelayConnection(client, (state) => { status.textContent = state; });
+    unlocked = { client, directory, store, connection };
+    for (const entry of await store.listOutbox()) {
+      if (entry.textDelivery) updateOutgoing({ ...entry.textDelivery, envelopeId: entry.envelopeIdHex, state: "queued" });
+    }
+    element("locked", HTMLElement).hidden = true;
+    element("workspace", HTMLDivElement).hidden = false;
+    lock.hidden = false;
+    connection.refresh();
+    if (linkedInvite) {
+      const uri = linkedInvite;
+      linkedInvite = undefined;
+      reviewInvite(uri);
+    }
+
+  } catch (error) {
+    connection?.stop();
+    unlocked = undefined;
+    await store?.close();
+    status.textContent = "Vault locked";
+    throw error;
+  }
+}
+
 unlockForm.addEventListener("submit", (event) => {
   event.preventDefault();
-  busy(unlockForm, async () => {
-    status.textContent = "Opening vault…";
+  busy(unlockForm, () => {
     const secret = passphrase.value;
     passphrase.value = "";
-    let store: IndexedDbTier1Store | undefined;
-    let connection: RelayConnection | undefined;
-    try {
-      store = await IndexedDbTier1Store.open(secret);
-      const origin = window.location.origin;
-      const directory = new HttpDirectoryClient({ origin, store });
-      const client = new OrbitClient({
-        relayUrl: origin.replace(/^https:/, "wss:"), relayOrigin: origin, directory, store,
-        onMessage: (message) => { addMessage(message.fromContactId, { text: message.text }); },
-        onOutgoingText: updateOutgoing,
-        onDeliveryReceipt: recordDelivery,
-        onOwnerClose: (code) => { connection?.ownerClosed(code); },
-        onOutboxReady: () => { connection?.flushNow(); },
-        sendDeliveryReceipts: () => receipts.checked,
-      });
-      if (!await store.getIdentity()) await client.initNewAccount();
-      await refreshContacts(store);
-      connection = new RelayConnection(client, (state) => { status.textContent = state; });
-      unlocked = { client, directory, store, connection };
-      for (const entry of await store.listOutbox()) {
-        if (entry.textDelivery) updateOutgoing({ ...entry.textDelivery, envelopeId: entry.envelopeIdHex, state: "queued" });
-      }
-      element("locked", HTMLElement).hidden = true;
-      element("workspace", HTMLDivElement).hidden = false;
-      lock.hidden = false;
-      connection.refresh();
-      if (linkedInvite) {
-        const uri = linkedInvite;
-        linkedInvite = undefined;
-        reviewInvite(uri);
-      }
+    return openVault(secret);
+  });
+});
 
-    } catch (error) {
-      connection?.stop();
-      unlocked = undefined;
-      await store?.close();
-      status.textContent = "Vault locked";
-      throw error;
+const restoreForm = element("restore", HTMLFormElement);
+restoreForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  busy(restoreForm, async () => {
+    const file = element("backup-file", HTMLInputElement).files?.[0];
+    const password = element("restore-password", HTMLInputElement);
+    const secret = password.value;
+    password.value = "";
+    if (!file) throw new Error("Choose an Orbit backup file");
+    await openVault(secret, file);
+    restoreForm.reset();
+  });
+});
+
+const backupForm = element("backup", HTMLFormElement);
+backupForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  busy(backupForm, async () => {
+    if (!unlocked) return;
+    const password = element("backup-password", HTMLInputElement);
+    const confirmation = element("backup-confirmation", HTMLInputElement);
+    const secret = password.value;
+    const matches = secret === confirmation.value;
+    backupForm.reset();
+    const result = element("backup-status", HTMLParagraphElement);
+    result.textContent = "";
+    if (!matches || secret.length < 12) throw new Error("Enter the same backup passphrase in both fields");
+    const encrypted = await sealBackup(unlocked.store, secret, window.location.origin);
+    const href = URL.createObjectURL(new Blob([Uint8Array.from(encrypted)], { type: "application/octet-stream" }));
+    try {
+      const link = document.createElement("a");
+      link.href = href;
+      link.download = "orbit-vault.orbitbackup";
+      link.click();
+      result.textContent = "Encrypted backup downloaded";
+    } finally {
+      setTimeout(() => { URL.revokeObjectURL(href); }, 1000);
     }
   });
 });
+
 
 function clearReview() {
   reviewedInvite = undefined;

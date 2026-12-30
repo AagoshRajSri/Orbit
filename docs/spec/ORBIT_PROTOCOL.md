@@ -49,6 +49,10 @@ Per owner decision, **zero server backup exists in v1**. A user's long-term iden
 > **Strict Key-Derivation Separation Invariant (Forward Secrecy):**
 > **ONLY** long-term identity material (`IK_sig`, `IK_dh`, `inbox_id`, `receive_secret`) may be derived from `master_seed`. **Prekeys (`SPK`, `OPK`, `EPK_env`, `PQ_PK_lr`, `PQ_PK_ot`), ephemeral handshake keys (`EK_A`, `EK_ss`), and Double Ratchet keys (`DHs`, `RK`, `CK`, `MK`) MUST ALWAYS come from fresh OS/runtime CSPRNG entropy.** `@orbit/core` MUST expose NO seed-derivation path or helper for prekeys, ephemerals, or ratchet keys, verified by dedicated tests.
 
+#### Browser profile backup
+
+A passphrase-encrypted browser backup contains the long-term identity, pinned contacts, their delivery credentials, and the last local bundle sequence. The backup is bound to its relay origin. Restore starts with new prekeys and retains the same inbox and identity fingerprint. It never restores a ratchet, replay cache, one-time prekey private key, or outbox. The first outgoing message establishes a fresh session. Messages still encrypted to the previous envelope key are unrecoverable after device storage is erased and receive no end-to-end delivery confirmation.
+
 ### 2.3 Restore Semantics & Seed-Compromise Implications
 - **Restore Behaviour:** Entering the 24-word phrase restores `IK_sig`, `IK_dh`, `inbox_id`, and `receive_secret`. **Double Ratchet sessions do NOT survive restore**; restored devices upload fresh random prekeys, automatically replacing any prior active device (`device_id = 1`, single device in v1). Contacts automatically run a fresh PQXDH re-handshake under the **unchanged `IK_sig`/`IK_dh`** (**Safety Numbers do not change**), and both clients display a visible `"session_reset"` notice.
 - **Optional Local Encrypted Export:** Users may optionally export/import encrypted contacts and message history locally (encrypted with `Argon2id` + `XChaCha20-Poly1305` under a user-chosen export passphrase; never sent to any server).

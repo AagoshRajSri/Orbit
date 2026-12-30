@@ -5,6 +5,7 @@ import { URL } from "node:url";
 import assert from "node:assert/strict";
 import { createHash, X509Certificate } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { Buffer } from "node:buffer";
 import { chromium } from "playwright-core";
 
 const origin = process.env.ORBIT_RELAY_ORIGIN;
@@ -27,7 +28,8 @@ if (testCertificate) {
 const browser = await chromium.launch({ executablePath, args, headless: true });
 try {
   const [aliceProfile, bobProfile] = await Promise.all([browser.newContext(), browser.newContext()]);
-  const [alice, bob] = await Promise.all([aliceProfile.newPage(), bobProfile.newPage()]);
+  let alice = await aliceProfile.newPage();
+  const bob = await bobProfile.newPage();
   const errors = [];
   for (const page of [alice, bob]) page.on("pageerror", (error) => { errors.push(error.message); });
   const open = async (page, passphrase) => {
@@ -139,6 +141,60 @@ try {
   await message(alice, noReceipt).getByText("Accepted by relay", { exact: true }).waitFor();
   assert.equal(await message(alice, noReceipt).getByText("Delivered", { exact: true }).count(), 0);
   console.log("PASS: with receipt sharing off, sender remains at Accepted");
+
+  // Recovery must start a fresh session, even when the relay still holds old ciphertext.
+  await alice.getByText("Back up this vault", { exact: true }).click();
+  const backupPassword = "disposable-profile-backup-passphrase";
+  await alice.getByLabel("Passphrase for this backup", { exact: true }).fill(backupPassword);
+  await alice.getByLabel("Confirm backup passphrase").fill(backupPassword);
+  const downloading = alice.waitForEvent("download");
+  await alice.getByRole("button", { name: "Download encrypted backup" }).click();
+  const download = await downloading;
+  const encryptedBackup = await readFile(await download.path());
+  assert.equal(download.suggestedFilename(), "orbit-vault.orbitbackup");
+
+  const clearing = await aliceProfile.newCDPSession(alice);
+  await clearing.send("Storage.clearDataForOrigin", { origin: new URL(origin).origin, storageTypes: "all" });
+  await alice.close();
+  const oldCiphertext = "Queued for Alice before her restore";
+  await send(bob, oldCiphertext);
+  await message(bob, oldCiphertext).getByText("Accepted by relay", { exact: true }).waitFor();
+
+  alice = await aliceProfile.newPage();
+  alice.on("pageerror", (error) => { errors.push(error.message); });
+  await alice.goto(origin);
+  await alice.getByText("Restore from a backup", { exact: true }).click();
+  const restore = async (buffer, password) => {
+    await alice.getByLabel("Orbit backup file").setInputFiles({
+      name: "orbit-vault.orbitbackup", mimeType: "application/octet-stream", buffer,
+    });
+    await alice.getByLabel("Backup passphrase", { exact: true }).fill(password);
+    await alice.getByRole("button", { name: "Restore vault" }).click();
+  };
+
+  const tampered = Buffer.from(encryptedBackup);
+  tampered[tampered.length - 1] ^= 1;
+  await restore(tampered, backupPassword);
+  await alice.getByRole("alert").filter({ hasText: "Wrong backup passphrase or damaged backup file" }).waitFor();
+  await restore(encryptedBackup, "wrong-disposable-backup-password");
+  await alice.getByRole("alert").filter({ hasText: "Wrong backup passphrase or damaged backup file" }).waitFor();
+  await restore(encryptedBackup, backupPassword);
+  await connection(alice, "Connected").waitFor();
+  await alice.getByText("Vault restored. Send a fresh message to reopen a conversation.").waitFor();
+  assert.equal(await alice.getByRole("combobox", { name: "Conversation" }).inputValue(), "Bob");
+  assert.equal(await message(alice, oldCiphertext).count(), 0);
+  await alice.getByText("Share an invite", { exact: true }).click();
+  assert.equal((await invite(alice, "Alice")).fingerprint, aliceInvite.fingerprint);
+
+  await bob.getByRole("checkbox", { name: "Send delivery confirmations" }).check();
+  const recoveredText = "Alice sent a fresh message after recovery";
+  await send(alice, recoveredText);
+  await message(bob, recoveredText).waitFor();
+  await message(alice, recoveredText).getByText("Delivered", { exact: true }).waitFor();
+  const recoveredReply = "Bob replied to Alice's recovered profile";
+  await send(bob, recoveredReply);
+  await message(alice, recoveredReply).waitFor();
+  console.log("PASS: cleared browser data; rejected tampering and wrong passphrase; restored fingerprint, contact, and two-way messaging");
 
   const otherBobTab = await bobProfile.newPage();
   await otherBobTab.goto(origin);

@@ -9,6 +9,7 @@ interface Snapshot {
   contacts: Map<string, ClientContact>;
   sessions: Map<string, ClientSessionRecord>;
   outbox: Map<string, OutboxEntry>;
+  recoveryMinSeq?: number;
 }
 
 interface VaultRecord {
@@ -29,7 +30,7 @@ function openDatabase(): Promise<IDBDatabase> {
   });
 }
 
-async function deriveKey(passphrase: string, salt: Uint8Array): Promise<Uint8Array> {
+export async function deriveBrowserVaultKey(passphrase: string, salt: Uint8Array): Promise<Uint8Array> {
   const password = encoder.encode(passphrase);
   try {
     const key = await crypto.subtle.importKey("raw", password, "PBKDF2", false, ["deriveBits"]);
@@ -89,7 +90,7 @@ export class IndexedDbTier1Store implements Tier1SecretStore {
         request.onerror = () => { reject(new Error(request.error?.message ?? "Could not read the browser vault")); };
       });
       const salt = stored?.salt ?? crypto.getRandomValues(new Uint8Array(16));
-      key = await deriveKey(passphrase, salt);
+      key = await deriveBrowserVaultKey(passphrase, salt);
       let state: Snapshot = { identity: null, secrets: null, contacts: new Map(), sessions: new Map(), outbox: new Map() };
       if (stored) {
         const plain = new XChaChaVault().openRecord(key, stored.sealed, aad(stored.revision));
@@ -145,6 +146,21 @@ export class IndexedDbTier1Store implements Tier1SecretStore {
     });
     this.tail = pending.catch(() => undefined);
     return pending;
+  }
+
+  public beginRecovery(identity: LongTermIdentity, contacts: ClientContact[], sequence: number) {
+    return this.update((state) => {
+      if (state.identity) throw new Error("Restore requires an empty browser vault");
+      state.identity = structuredClone(identity);
+      state.contacts = new Map(contacts.map((contact) => [contact.contactId, structuredClone(contact)]));
+      state.recoveryMinSeq = sequence;
+    });
+  }
+
+  public getRecoveryMinSeq(): number | undefined { return this.state.recoveryMinSeq; }
+
+  public finishRecovery() {
+    return this.update((state) => { delete state.recoveryMinSeq; });
   }
 
   public getIdentity() { return Promise.resolve(structuredClone(this.state.identity)); }
