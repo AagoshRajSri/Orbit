@@ -96,22 +96,57 @@ try {
   assert.ok(navigations.length >= 2);
   assert.ok(navigations.every((url) => !new URL(url).search && !new URL(url).hash));
   console.log("PASS: both invite links opened without sending their fragments; mismatched fingerprints blocked approval");
-  const send = async (from, to, text) => {
-    await from.getByRole("textbox", { name: "Message", exact: true }).fill(text);
-    await from.getByRole("button", { name: "Send", exact: true }).click();
-    await to.getByRole("list", { name: "Messages" }).getByText(text, { exact: true }).waitFor();
+  const send = async (page, text) => {
+    await page.getByRole("textbox", { name: "Message", exact: true }).fill(text);
+    await page.getByRole("button", { name: "Send", exact: true }).click();
   };
-  await send(alice, bob, "Hello from Alice’s browser");
-  console.log("PASS: Alice → Bob via HTTPS directory and WSS relay");
+  const message = (page, text) => page.getByRole("list", { name: "Messages" }).getByRole("listitem").filter({ hasText: text });
+  const connection = (page, text) => page.locator("#status").filter({ hasText: text });
+  await bobProfile.setOffline(true);
+  await aliceProfile.setOffline(true);
+  await Promise.all([connection(alice, "Offline").waitFor(), connection(bob, "Offline").waitFor()]);
 
+  const first = "Hello from Alice’s browser";
+  await send(alice, first);
+  await message(alice, first).getByText("Queued", { exact: true }).waitFor();
+  assert.equal(await message(bob, first).count(), 0);
+  await aliceProfile.setOffline(false);
+  await connection(alice, "Connected").waitFor();
+  await message(alice, first).getByText("Accepted by relay", { exact: true }).waitFor();
+  assert.equal(await message(alice, first).getByText("Delivered", { exact: true }).count(), 0);
+
+  await bobProfile.setOffline(false);
+  await connection(bob, "Connected").waitFor();
+  await message(bob, first).waitFor();
+  await message(alice, first).getByText("Delivered", { exact: true }).waitFor();
+  assert.equal(await message(bob, first).count(), 1);
+  console.log("PASS: queued offline → accepted with Bob offline → delivered after Bob reconnects");
   await bob.reload();
   await bob.getByLabel("Vault passphrase").fill("disposable-incorrect-password");
   await bob.getByRole("button", { name: "Open vault" }).click();
   await bob.getByRole("alert").waitFor({ timeout: 10_000 });
   await open(bob, bobPassword);
   assert.equal(await bob.getByRole("combobox", { name: "Conversation" }).inputValue(), "Alice");
-  await send(bob, alice, "Bob replied after reopening his vault");
+  const reply = "Bob replied after reopening his vault";
+  await send(bob, reply);
+  await message(alice, reply).waitFor();
+  await message(bob, reply).getByText("Delivered", { exact: true }).waitFor();
   console.log("PASS: Bob → Alice after reload; wrong vault passphrase rejected and contacts restored");
+  await bob.getByRole("checkbox", { name: "Send delivery confirmations" }).uncheck();
+  const noReceipt = "Accepted even with delivery confirmations off";
+  await send(alice, noReceipt);
+  await message(bob, noReceipt).waitFor();
+  await message(alice, noReceipt).getByText("Accepted by relay", { exact: true }).waitFor();
+  assert.equal(await message(alice, noReceipt).getByText("Delivered", { exact: true }).count(), 0);
+  console.log("PASS: with receipt sharing off, sender remains at Accepted");
+
+  const otherBobTab = await bobProfile.newPage();
+  await otherBobTab.goto(origin);
+  await open(otherBobTab, bobPassword);
+  await connection(bob, "Opened in another tab").waitFor();
+  await otherBobTab.close();
+  assert.equal(await connection(bob, "Opened in another tab").count(), 1);
+  console.log("PASS: superseded tab does not reconnect automatically");
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

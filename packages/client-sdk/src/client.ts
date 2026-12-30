@@ -15,6 +15,7 @@ import {
   ed25519Sign,
   ed25519FromSeed,
   encodeEpkUpdatePayload,
+  encodeDeliveryReceiptPayload,
   encodePQXDHHeader,
   encodeSealedEnvelope,
   encodeTextPayload,
@@ -104,7 +105,20 @@ export interface ReceivedTextMessage {
   readonly sessionId: string;
 }
 
+export interface OutgoingTextStatus {
+  readonly envelopeId: string;
+  readonly contactId: string;
+  readonly identityHash: string;
+  readonly text: string;
+  readonly state: "queued" | "accepted" | "expired";
+}
+
 export interface OrbitClientOptions {
+  readonly onOwnerClose?: (code: number) => void;
+  readonly onOutboxReady?: () => void;
+  readonly onOutgoingText?: (message: OutgoingTextStatus) => void;
+  readonly onDeliveryReceipt?: (envelopeId: string, identityHash: string) => void;
+  readonly sendDeliveryReceipts?: () => boolean;
   readonly relayUrl: string;
   readonly relayOrigin: string;
   readonly socketFactory?: (url: string) => RelaySocket;
@@ -120,7 +134,7 @@ export interface RelaySocket {
   close(): void;
   onMessage(handler: (bytes: Uint8Array) => void): void;
   onError(handler: (error: Error) => void): void;
-  onClose(handler: () => void): void;
+  onClose(handler: (code: number) => void): void;
 }
 
 function browserSocket(url: string): RelaySocket {
@@ -133,7 +147,7 @@ function browserSocket(url: string): RelaySocket {
       if (event.data instanceof ArrayBuffer) handler(new Uint8Array(event.data));
     }); },
     onError: (handler) => { socket.addEventListener("error", () => { handler(new Error("WebSocket connection failed")); }); },
-    onClose: (handler) => { socket.addEventListener("close", handler); },
+    onClose: (handler) => { socket.addEventListener("close", (event: { readonly code: number }) => { handler(event.code); }); },
   };
 }
 
@@ -177,6 +191,11 @@ export class OrbitClient {
   private readonly relayOrigin: string;
   private readonly directory: DirectoryClient;
   private readonly nowFn: () => number;
+  private readonly onOwnerClose: OrbitClientOptions["onOwnerClose"];
+  private readonly onOutboxReady: OrbitClientOptions["onOutboxReady"];
+  private readonly onOutgoingText: OrbitClientOptions["onOutgoingText"];
+  private readonly onDeliveryReceipt: OrbitClientOptions["onDeliveryReceipt"];
+  private readonly sendDeliveryReceipts: OrbitClientOptions["sendDeliveryReceipts"];
   private readonly onMessage: ((msg: ReceivedTextMessage) => void) | undefined;
   private readonly onSessionBreak: ((identityHash: string) => void) | undefined;
   private readonly seenInitCache: PartitionedReplayCache = createSeenInitCache();
@@ -199,6 +218,11 @@ export class OrbitClient {
     this.store = options.store ?? new InMemoryTier1Store();
     this.nowFn = options.nowFn ?? (() => Date.now());
     this.onMessage = options.onMessage;
+    this.onOwnerClose = options.onOwnerClose;
+    this.onOutboxReady = options.onOutboxReady;
+    this.onOutgoingText = options.onOutgoingText;
+    this.onDeliveryReceipt = options.onDeliveryReceipt;
+    this.sendDeliveryReceipts = options.sendDeliveryReceipts;
     this.onSessionBreak = options.onSessionBreak;
   }
 
@@ -272,10 +296,17 @@ export class OrbitClient {
   }
 
   public sendText(contactId: string, text: string): Promise<void> {
-    return this.updateState(() => this.prepareText(contactId, text));
+    return this.updateState(async () => {
+      await this.prepareText(contactId, text, false);
+      await this.flushOutbox();
+    });
   }
 
-  private async prepareText(contactId: string, text: string): Promise<void> {
+  public queueText(contactId: string, text: string): Promise<void> {
+    return this.updateState(() => this.prepareText(contactId, text, true));
+  }
+
+  private async prepareText(contactId: string, text: string, track: boolean): Promise<void> {
     const identity = await this.store.getIdentity();
     const contact = await this.store.getContact(contactId);
     if (!identity || !contact) throw new OrbitCryptoError("INVALID_STATE", "Missing identity or contact");
@@ -332,9 +363,12 @@ export class OrbitClient {
         createdAtMs: nowMs,
         nextRetryAtMs: nowMs,
         attempts: 0,
+        ...(track && plaintext === rawPayload ? { textDelivery: { contactId, text, identityHash } } : {}),
       };
       await this.store.commitOutbound(nextSess, entry);
       this.outbox.enqueue(entry);
+      this.reportOutgoing(entry, "queued");
+      this.onOutboxReady?.();
       return nextSess;
     };
 
@@ -347,7 +381,10 @@ export class OrbitClient {
       await enqueuePrepared(rawPayload, awaiting, sess?.handshakeStartedAtMs ?? nowMs, sess);
     }
 
-    await this.flushOutbox();
+  }
+
+  private reportOutgoing(entry: OutboxEntry, state: OutgoingTextStatus["state"]): void {
+    if (entry.textDelivery) this.onOutgoingText?.({ ...entry.textDelivery, envelopeId: entry.envelopeIdHex, state });
   }
 
   public sendEpkUpdateTo(contactId: string, epkUpdate: SignedEpkUpdate): Promise<void> {
@@ -363,6 +400,14 @@ export class OrbitClient {
     if (!sess) return;
     const bundle = contact.latestBundle ?? (await this.directory.fetchBundle(contact.inboxId, contact.deliveryToken));
     const nowMs = this.nowFn();
+    await this.queueControl(identity, contact, sess, encodeEpkUpdatePayload(epkUpdate, nowMs), bundle, nowMs);
+    await this.flushOutbox();
+  }
+
+  private async queueControl(
+    identity: LongTermIdentity, contact: ClientContact, sess: ClientSessionRecord,
+    plaintext: Uint8Array, bundle: PublicPrekeyBundle, nowMs: number
+  ): Promise<void> {
     const out = prepareOutbound({
       senderIdentity: identity,
       recipientBundle: bundle,
@@ -371,7 +416,7 @@ export class OrbitClient {
       latestEpkUpdate: contact.latestEpkUpdate,
       sessionState: sess.state,
       awaitingFirstReply: false,
-      plaintext: encodeEpkUpdatePayload(epkUpdate, nowMs),
+      plaintext,
       nowMs,
     });
     const authMode = contact.deliveryToken ? RELAY_AUTH_MODE.DELIVERY_TOKEN : RELAY_AUTH_MODE.REQUEST_TOKEN_AND_POW;
@@ -391,7 +436,7 @@ export class OrbitClient {
       glarePair: sess.glarePair && { ...sess.glarePair, canonicalState: out.nextState },
     }, entry);
     this.outbox.enqueue(entry);
-    await this.flushOutbox();
+    this.onOutboxReady?.();
   }
 
   public async forceRehandshake(contactId: string): Promise<void> {
@@ -421,13 +466,21 @@ export class OrbitClient {
       for (const entry of await this.store.listOutbox()) {
         if (now - entry.createdAtMs > MAX_OUTBOX_RETRY_WINDOW_MS) {
           await this.store.removeOutbox(entry.envelopeIdHex);
+          this.reportOutgoing(entry, "expired");
         } else {
           this.outbox.enqueue(entry);
+          this.reportOutgoing(entry, "queued");
         }
       }
       this.outboxRestored = true;
     }
-    const due = this.outbox.dueItems(this.nowFn());
+    const now = this.nowFn();
+    for (const entry of this.outbox.expiredItems(now)) {
+      await this.store.removeOutbox(entry.envelopeIdHex);
+      this.outbox.markAcked(entry.envelopeIdHex);
+      this.reportOutgoing(entry, "expired");
+    }
+    const due = this.outbox.dueItems(now);
     if (due.length === 0) return;
 
     await new Promise<void>((resolve, reject) => {
@@ -493,6 +546,7 @@ export class OrbitClient {
             if (!item || frame.requestId !== this.sendReqId || bytesToHex(frame.envelopeId) !== item.envelopeIdHex) return;
             void this.store.removeOutbox(item.envelopeIdHex).then(() => {
               this.outbox.markAcked(item.envelopeIdHex);
+              this.reportOutgoing(item, "accepted");
               if (settled) return;
               idx += 1;
               sendNext();
@@ -521,9 +575,14 @@ export class OrbitClient {
       const ws = this.socketFactory(`${this.relayUrl}/v1/ws/owner`);
       this.ownerWs = ws;
       let resolved = false;
+      const deadline = setTimeout(() => {
+        reject(new Error("Relay owner authentication timed out"));
+        ws.close();
+      }, 10_000);
 
       ws.onMessage((data) => {
         void (async () => {
+          if (this.ownerWs !== ws) return;
           const frame = decodeRelayFrame(new Uint8Array(data));
           if (frame.opcode === RELAY_OPCODE.AUTH_CHALLENGE) {
             if (frame.relayOrigin !== this.relayOrigin) throw new Error("Unexpected relay origin");
@@ -559,10 +618,15 @@ export class OrbitClient {
           } else if (frame.opcode === RELAY_OPCODE.AUTH_OK) {
             if (!resolved) {
               resolved = true;
+              clearTimeout(deadline);
               resolve();
             }
-          } else if (frame.opcode === RELAY_OPCODE.DELIVER) {
-            await this.updateState(() => this.handleDeliverFrame(ws, frame));
+          } else if (frame.opcode === RELAY_OPCODE.PING) {
+            ws.send(encodeRelayFrame({ opcode: RELAY_OPCODE.PONG, requestId: frame.requestId, tsMs: frame.tsMs }));
+          } else if (frame.opcode === RELAY_OPCODE.DELIVER && resolved) {
+            await this.updateState(async () => {
+              if (this.ownerWs === ws) await this.handleDeliverFrame(ws, frame);
+            });
           }
         })().catch((error: unknown) => {
           if (!resolved) reject(error instanceof Error ? error : new Error("Owner protocol error"));
@@ -572,15 +636,21 @@ export class OrbitClient {
       ws.onError((err) => {
         if (!resolved) reject(err);
       });
-      ws.onClose(() => {
+      ws.onClose((code) => {
+        clearTimeout(deadline);
+        if (this.ownerWs === ws) {
+          this.ownerWs = null;
+          this.onOwnerClose?.(code);
+        }
         if (!resolved) reject(new Error("Relay closed before owner authentication"));
       });
     });
   }
 
   public disconnectOwner(): void {
-    this.ownerWs?.close();
+    const previous = this.ownerWs;
     this.ownerWs = null;
+    previous?.close();
   }
 
   private async handleDeliverFrame(
@@ -623,14 +693,7 @@ export class OrbitClient {
       quarantineStore: this.quarantine,
       nowMs,
     });
-    for (const idHex of dedupeSet) {
-      if (!this.dedupe.has(idHex, nowMs)) {
-        this.dedupe.add(idHex, nowMs);
-      }
-    }
-
     if (res.kind === "message") {
-      this.dedupe.add(envIdHex, nowMs);
       const previous = sessions.find((session) => session.identityHash === res.identityHash);
       const pruned = res.glarePair && pruneGlarePair(res.glarePair, nowMs);
       const awaitingFirstReply = res.glareResolution === "keep_outbound" && previous?.awaitingFirstReply === true;
@@ -647,6 +710,7 @@ export class OrbitClient {
       };
       if (this.store.commitInbound && !res.continuedExistingSession) await this.store.commitInbound(session, secrets);
       else await this.store.saveSession(session);
+      this.dedupe.add(envIdHex, nowMs);
       for (const state of pruned?.retiredStates ?? []) zeroizeRatchetState(state);
 
       const inner = decodeInnerPayload(unpadPlaintext(res.plaintext));
@@ -666,7 +730,14 @@ export class OrbitClient {
         });
         await this.store.upsertContact({ ...matchedContact, latestEpkUpdate: inner.record });
       }
-      void shouldSendDeliveryReceipt(inner);
+      if (matchedContact && inner.type === "DELIVERY_RECEIPT") {
+        this.onDeliveryReceipt?.(bytesToHex(inner.targetEnvelopeId), res.identityHash);
+      } else if (matchedContact?.latestBundle && matchedContact.deliveryToken && !session.awaitingFirstReply &&
+          inner.type === "TEXT" && inner.text.length > 0 && shouldSendDeliveryReceipt(inner) && this.sendDeliveryReceipts?.()) {
+        // Receipt delivery is optional and must not prevent receipt of the text itself.
+        await this.queueControl(identity, matchedContact, session,
+          encodeDeliveryReceiptPayload(envelope.envelopeId, nowMs), matchedContact.latestBundle, nowMs).catch(() => undefined);
+      }
 
       // Drain any buffered non-init packets for this identity in FIFO order
       const buffered = this.pendingNonInit.drain(res.identityHash, nowMs);

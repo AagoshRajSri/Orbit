@@ -512,6 +512,8 @@ export class OrbitRelayServer {
       return;
     }
 
+    if (frame.opcode === RELAY_OPCODE.PONG) return;
+
     if (frame.opcode === RELAY_OPCODE.DELIVER_ACK && this.activeOwners.get(session.inboxHex) === session) {
       const deliveryIdHex = Buffer.from(frame.deliveryId).toString("hex");
       const acked = await this.queue.ack(session.inboxHex, deliveryIdHex, session.sessionId);

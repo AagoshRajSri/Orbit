@@ -38,6 +38,8 @@ Source tests are under [relay tests](../apps/relay/tests), [relay codec tests](.
 
 ## Verification evidence
 
+- The [browser reconnect and delivery run](verification-delivery-tls.txt) passed 123 workspace tests with zero skips and the two-profile Chromium smoke test. Alice queued a message offline and the relay accepted it while Bob remained offline. Bob reconnected and his authenticated receipt advanced the sender to Delivered. The test also verified that disabling confirmations leaves the sender at Accepted and that an OWNER superseded by another tab does not reconnect automatically.
+
 - The [local beta invite smoke run](verification-invite-tls.txt) opens an invite in a fresh Chromium profile and the return invite in an already-unlocked tab. Both profiles reject a mismatched fingerprint without fetching a bundle, then approve a matching fingerprint and exchange encrypted messages over the local TLS relay. The test also checks that the invite fragments do not appear in HTTP navigation requests.
 
 - The [browser/TLS smoke run](verification-web-tls.txt) used two isolated Chromium contexts against the local TLS relay. Both exchanged messages. Bob reopened the encrypted IndexedDB vault after a reload, restored the contact, and sent the reply. A wrong vault passphrase was rejected.

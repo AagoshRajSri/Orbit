@@ -35,3 +35,9 @@ details textarea { margin-bottom: .5rem; }
 .fingerprint { display: block; padding: .65rem; border-radius: .4rem; background: #202c43; color: #d8e5ff; font: .82rem/1.65 ui-monospace, monospace; overflow-wrap: anywhere; user-select: all; }
 .invite-notice { padding: .6rem .75rem; background: #202c43; border-radius: .5rem; }
 #return-invite button { justify-self: start; }
+
+.message-state { display: block; margin-top: .25rem; font-size: .72rem; color: #e0eaff; }
+.message-state.delivered { color: #c0f3df; }
+.message-state.expired { color: #ffd0cb; }
+.receipt-setting { display: flex; align-items: center; gap: .5rem; margin: 0 0 .65rem; }
+.receipt-setting input { width: auto; accent-color: #bcd0ff; }

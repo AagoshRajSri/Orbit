@@ -30,6 +30,7 @@ export interface OutboxEntry {
   readonly createdAtMs: number;
   readonly nextRetryAtMs: number;
   readonly attempts: number;
+  readonly textDelivery?: { readonly contactId: string; readonly identityHash: string; readonly text: string };
 }
 
 export interface ClientContact extends ContactRecord {
@@ -322,6 +323,10 @@ export class OutboxStore {
 
   public enqueue(entry: OutboxEntry): void {
     this.entries.set(entry.envelopeIdHex, entry);
+  }
+
+  public expiredItems(nowMs: number): readonly OutboxEntry[] {
+    return [...this.entries.values()].filter((item) => nowMs - item.createdAtMs > this.maxRetryWindowMs);
   }
 
   public dueItems(nowMs: number): readonly OutboxEntry[] {

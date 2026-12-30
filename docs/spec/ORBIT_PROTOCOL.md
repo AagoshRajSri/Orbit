@@ -239,6 +239,8 @@ If Alice and Bob simultaneously send `is_init = true` handshakes to each other b
 Inner Double Ratchet plaintext is framed `u16_len || inner_payload || 0x00*` into fixed buckets: `256 B`, `512 B`, `1024 B`, `2048 B`, `4096 B`, and multiples of `4096 B` (`<= 65536 B`). Initial messages (`is_init = true`) are capped at the `512 B` inner bucket (`MAX_INIT_INNER_BUCKET = 512`) so the outer sealed box never exceeds `2048 B` (`SEALED_INIT_OUTER_BUCKET`); `@orbit/core` throws `INVALID_PAYLOAD` if an oversized init envelope is built. At the SDK level, if the user's first message exceeds `512 B` padded, `@orbit/client-sdk` sends a short `<= 512 B` handshake init message followed by the content message(s) (`is_init = false`). Optional send jitter (`flags` bit 0) is opt-in only.
 
 ### 8.2 Inner Payload Types & Optional Delivery Receipts
+
+The browser shows Queued after the encrypted envelope and ratchet transition are committed to the local vault. Accepted denotes a matching relay acceptance ACK. Delivered denotes a matching end-to-end receipt authenticated as the pinned recipient. It does not indicate that the recipient read the message. A receipt can arrive before the sender processes the relay ACK, so the displayed state never moves backward. On reconnect the browser retries retained envelopes without re-encrypting them. An OWNER close with code 4001 stops automatic reconnect.
 `inner_payload` starts with `payload_type (u8) || sent_ts_ms (u64)`:
 - `0x01` (`TEXT`): `text_len (u32) || utf8_bytes`.
 - `0x02` (`DELIVERY_RECEIPT`): `target_envelope_id (16 B)`.

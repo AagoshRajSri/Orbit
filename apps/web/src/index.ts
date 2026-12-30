@@ -1,6 +1,7 @@
 import { randomBytes } from "@orbit/core";
-import { HttpDirectoryClient, OrbitClient } from "@orbit/client-sdk/browser";
+import { HttpDirectoryClient, OrbitClient, type OutgoingTextStatus } from "@orbit/client-sdk/browser";
 import { formatFingerprint, inviteFingerprint, makeInviteLink, matchesFingerprint, readInvite } from "./inviteLink.js";
+import { RelayConnection } from "./connection.js";
 import { IndexedDbTier1Store } from "./indexedStore.js";
 
 function element<T extends HTMLElement>(id: string, kind: { new(): T }): T {
@@ -32,26 +33,72 @@ const status = element("status", HTMLParagraphElement);
 const alert = element("error", HTMLParagraphElement);
 const messages = element("messages", HTMLOListElement);
 const lock = element("lock", HTMLButtonElement);
-const conversations = new Map<string, { text: string; sent: boolean }[]>();
-let unlocked: { client: OrbitClient; directory: HttpDirectoryClient; store: IndexedDbTier1Store } | undefined;
+type MessageState = OutgoingTextStatus["state"] | "delivered";
+interface Message {
+  text: string;
+  envelopeId?: string;
+  identityHash?: string;
+  state?: MessageState;
+}
+const conversations = new Map<string, Message[]>();
+const deliveryStates: Record<MessageState, string> = {
+  queued: "Queued", accepted: "Accepted by relay", delivered: "Delivered", expired: "Expired",
+};
+const receipts = element("send-receipts", HTMLInputElement);
+receipts.checked = localStorage.getItem("orbit-send-receipts") !== "off";
+receipts.addEventListener("change", () => {
+  localStorage.setItem("orbit-send-receipts", receipts.checked ? "on" : "off");
+});
+let unlocked: { client: OrbitClient; directory: HttpDirectoryClient; store: IndexedDbTier1Store; connection: RelayConnection } | undefined;
 
 function render() {
   element("conversation-title", HTMLHeadingElement).textContent = select.value || "Select a contact";
   messages.replaceChildren(...(conversations.get(select.value) ?? []).map((message) => {
     const item = document.createElement("li");
-    item.textContent = message.text;
-    if (message.sent) item.className = "sent";
+    const body = document.createElement("span");
+    body.textContent = message.text;
+    item.append(body);
+    if (message.state) {
+      item.className = "sent";
+      const label = document.createElement("small");
+      label.className = `message-state ${message.state}`;
+      label.textContent = deliveryStates[message.state];
+      item.append(label);
+    }
     return item;
   }));
   sendButton.disabled = !select.value;
   addButton.disabled = !reviewedInvite || !matchesFingerprint(fingerprintInput.value, reviewedInvite.fingerprint);
 }
 
-function addMessage(contact: string, message: string, sent: boolean) {
+function addMessage(contact: string, message: Message) {
   const conversation = conversations.get(contact) ?? [];
-  conversation.push({ text: message, sent });
+  conversation.push(message);
   conversations.set(contact, conversation);
   render();
+}
+
+function updateOutgoing(message: OutgoingTextStatus) {
+  const existing = conversations.get(message.contactId)?.find((entry) => entry.envelopeId === message.envelopeId);
+  if (!existing) {
+    addMessage(message.contactId, {
+      text: message.text, envelopeId: message.envelopeId, identityHash: message.identityHash, state: message.state,
+    });
+  } else if (existing.state !== "delivered" && (message.state !== "queued" || existing.state === "queued")) {
+    existing.state = message.state;
+    render();
+  }
+}
+
+function recordDelivery(envelopeId: string, identityHash: string) {
+  for (const thread of conversations.values()) {
+    const message = thread.find((item) => item.envelopeId === envelopeId && item.identityHash === identityHash);
+    if (message) {
+      message.state = "delivered";
+      render();
+      return;
+    }
+  }
 }
 
 async function refreshContacts(store: IndexedDbTier1Store, preferred?: string) {
@@ -81,32 +128,40 @@ unlockForm.addEventListener("submit", (event) => {
     const secret = passphrase.value;
     passphrase.value = "";
     let store: IndexedDbTier1Store | undefined;
-    let client: OrbitClient | undefined;
+    let connection: RelayConnection | undefined;
     try {
       store = await IndexedDbTier1Store.open(secret);
       const origin = window.location.origin;
       const directory = new HttpDirectoryClient({ origin, store });
-      client = new OrbitClient({
+      const client = new OrbitClient({
         relayUrl: origin.replace(/^https:/, "wss:"), relayOrigin: origin, directory, store,
-        onMessage: (message) => { addMessage(message.fromContactId, message.text, false); },
+        onMessage: (message) => { addMessage(message.fromContactId, { text: message.text }); },
+        onOutgoingText: updateOutgoing,
+        onDeliveryReceipt: recordDelivery,
+        onOwnerClose: (code) => { connection?.ownerClosed(code); },
+        onOutboxReady: () => { connection?.flushNow(); },
+        sendDeliveryReceipts: () => receipts.checked,
       });
       if (!await store.getIdentity()) await client.initNewAccount();
       await refreshContacts(store);
-      await client.connectOwner();
-      unlocked = { client, directory, store };
+      connection = new RelayConnection(client, (state) => { status.textContent = state; });
+      unlocked = { client, directory, store, connection };
+      for (const entry of await store.listOutbox()) {
+        if (entry.textDelivery) updateOutgoing({ ...entry.textDelivery, envelopeId: entry.envelopeIdHex, state: "queued" });
+      }
       element("locked", HTMLElement).hidden = true;
       element("workspace", HTMLDivElement).hidden = false;
       lock.hidden = false;
-      status.textContent = "Connected";
+      connection.refresh();
       if (linkedInvite) {
         const uri = linkedInvite;
         linkedInvite = undefined;
         reviewInvite(uri);
       }
-      await client.flushOutbox().catch(() => undefined);
-      if ((await store.listOutbox()).length) status.textContent = "Connected · outgoing messages queued";
+
     } catch (error) {
-      client?.disconnectOwner();
+      connection?.stop();
+      unlocked = undefined;
       await store?.close();
       status.textContent = "Vault locked";
       throw error;
@@ -240,9 +295,7 @@ send.addEventListener("submit", (event) => {
     if (!unlocked || !select.value || !text.value.trim()) return;
     const contact = select.value;
     const message = text.value;
-    await unlocked.client.sendText(contact, message);
-    if ((await unlocked.store.listOutbox()).length) throw new Error("An outgoing message remains queued");
-    addMessage(contact, message, true);
+    await unlocked.client.queueText(contact, message);
     if (text.value === message) text.value = "";
   });
 });
@@ -250,8 +303,11 @@ send.addEventListener("submit", (event) => {
 select.addEventListener("change", render);
 lock.addEventListener("click", () => {
   busy(lock, async () => {
-    unlocked?.client.disconnectOwner();
+    unlocked?.connection.stop();
     await unlocked?.store.close();
     window.location.reload();
   });
 });
+
+window.addEventListener("online", () => { unlocked?.connection.refresh(); });
+window.addEventListener("offline", () => { unlocked?.connection.refresh(); });
