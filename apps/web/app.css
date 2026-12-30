@@ -36,8 +36,10 @@ details textarea { margin-bottom: .5rem; }
 .invite-card { display: grid; gap: .6rem; margin-top: .8rem; padding: .9rem; background: #111827; border: 1px solid #495a79; border-radius: .75rem; }
 .invite-card h2 { font-size: 1rem; margin: 0; }
 .invite-card p { margin: 0; color: #b9c8e5; font-size: .86rem; overflow-wrap: anywhere; }
+.copy-status:empty { position: absolute; }
 .invite-card .field-title { display: block; color: #c5cfe2; font-size: .85rem; margin-bottom: .35rem; }
 .fingerprint { display: block; padding: .65rem; border-radius: .4rem; background: #202c43; color: #d8e5ff; font: .82rem/1.65 ui-monospace, monospace; overflow-wrap: anywhere; user-select: all; }
+textarea.fingerprint { user-select: text; }
 .invite-notice { padding: .6rem .75rem; background: #202c43; border-radius: .5rem; }
 
 .message-state { display: block; margin-top: .25rem; font-size: .72rem; color: #e0eaff; }

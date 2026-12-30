@@ -17,6 +17,9 @@ const select = element("contact", HTMLSelectElement);
 const name = element("contact-name", HTMLInputElement);
 const inviteInput = element("invite-input", HTMLTextAreaElement);
 const inviteOutput = element("invite-output", HTMLTextAreaElement);
+const ownFingerprint = element("own-fingerprint", HTMLTextAreaElement);
+const copyLinkStatus = element("copy-link-status", HTMLParagraphElement);
+const copyFingerprintStatus = element("copy-fingerprint-status", HTMLParagraphElement);
 const makeInvite = element("make-invite", HTMLFormElement);
 const addContact = element("add-contact", HTMLDetailsElement);
 const shareInvite = element("share-invite", HTMLDetailsElement);
@@ -315,24 +318,33 @@ makeInvite.addEventListener("submit", (event) => {
     const uri = await unlocked.client.createInvite(token, sender);
     inviteOutput.value = makeInviteLink(uri, window.location.origin);
     const { invite } = readInvite(uri, window.location.origin);
-    element("own-fingerprint", HTMLOutputElement).textContent = formatFingerprint(inviteFingerprint(invite));
+    ownFingerprint.value = formatFingerprint(inviteFingerprint(invite));
+    copyLinkStatus.textContent = "";
+    copyFingerprintStatus.textContent = "";
     element("share-card", HTMLElement).hidden = false;
     if (document.activeElement === document.body || makeInvite.contains(document.activeElement)) inviteOutput.focus();
   });
 });
 
-function copyValue(buttonId: string, getValue: () => string, confirmation: string) {
+function copyValue(buttonId: string, field: HTMLTextAreaElement, feedback: HTMLParagraphElement, label: string) {
   const button = element(buttonId, HTMLButtonElement);
   button.addEventListener("click", () => {
     busy(button, async () => {
-      await navigator.clipboard.writeText(getValue());
-      element("copy-status", HTMLParagraphElement).textContent = confirmation;
+      try {
+        await navigator.clipboard.writeText(field.value);
+      } catch {
+        field.focus();
+        field.select();
+        feedback.textContent = "Press Ctrl+C or Command+C, or touch and hold the field and choose Copy.";
+        return;
+      }
+      feedback.textContent = `${label} copied`;
     });
   });
 }
 
-copyValue("copy-link", () => inviteOutput.value, "Invite link copied");
-copyValue("copy-fingerprint", () => element("own-fingerprint", HTMLOutputElement).value, "Fingerprint copied");
+copyValue("copy-link", inviteOutput, copyLinkStatus, "Invite link");
+copyValue("copy-fingerprint", ownFingerprint, copyFingerprintStatus, "Fingerprint");
 
 const reviewForm = element("review-invite", HTMLFormElement);
 reviewForm.addEventListener("submit", (event) => {

@@ -73,13 +73,15 @@
           </form>
           <section id="share-card" class="invite-card" aria-label="Your invitation" hidden>
             <label for="invite-output">Your invite link</label>
-            <textarea id="invite-output" readonly rows="2" spellcheck="false"></textarea>
+            <textarea id="invite-output" readonly rows="2" spellcheck="false" aria-describedby="copy-link-status"></textarea>
             <button id="copy-link" type="button">Copy invite link</button>
+            <p id="copy-link-status" class="copy-status" role="status"></p>
             <p>The link expires in 24 hours. Send it directly to the person you want to add.</p>
-            <div><span class="field-title">Your fingerprint</span><output id="own-fingerprint" class="fingerprint"></output></div>
+            <label for="own-fingerprint">Your fingerprint</label>
+            <textarea id="own-fingerprint" class="fingerprint" readonly rows="4" spellcheck="false" aria-describedby="copy-fingerprint-status"></textarea>
             <button id="copy-fingerprint" type="button">Copy fingerprint</button>
+            <p id="copy-fingerprint-status" class="copy-status" role="status"></p>
             <p>Share the fingerprint through a separate trusted channel.</p>
-            <p id="copy-status" aria-live="polite"></p>
           </section>
         </details>
         <details>

@@ -92,7 +92,7 @@ try {
     await page.getByRole("region", { name: "Your invitation" }).waitFor();
     assert.ok(await focused(page.getByLabel("Your invite link")));
     const link = await page.getByLabel("Your invite link").inputValue();
-    const fingerprint = await page.locator("#own-fingerprint").textContent();
+    const fingerprint = await page.getByLabel("Your fingerprint", { exact: true }).inputValue();
     assert.ok(fingerprint?.trim());
     assert.equal(new URL(link).search, "");
     assert.ok(new URL(link).hash.startsWith("#invite="));
@@ -101,6 +101,11 @@ try {
 
   await activate(alice, alice.locator("#share-invite summary"));
   const aliceInvite = await invite(alice, "Alice");
+  await aliceProfile.grantPermissions(["clipboard-read", "clipboard-write"], { origin });
+  await activate(alice, alice.getByRole("button", { name: "Copy invite link", exact: true }));
+  await alice.getByText("Invite link copied", { exact: true }).waitFor();
+  const clipboardText = (page) => page.evaluate(() => globalThis.navigator.clipboard.readText());
+  assert.ok(await clipboardText(alice) === aliceInvite.link, "Clipboard should contain Alice's invite link");
   const acceptLink = async (page, passphrase, issuedInvite, name, stacked) => {
     const before = bundleFetches.get(page);
     await page.goto(issuedInvite.link);
@@ -154,8 +159,42 @@ try {
   await activate(bob, bob.getByRole("button", { name: "Share a return invite" }));
   assert.ok(await focused(bob.getByLabel("Your name on the invite")));
   const bobInvite = await invite(bob, "Bob");
+  const bobSession = await bobProfile.newCDPSession(bob);
+  const { targetInfo: { browserContextId } } = await bobSession.send("Target.getTargetInfo");
+  assert.ok(browserContextId);
+  for (const allowWithoutSanitization of [false, true]) {
+    await bobSession.send("Browser.setPermission", {
+      permission: { name: "clipboard-write", allowWithoutSanitization },
+      setting: "denied",
+      origin,
+      browserContextId,
+    });
+  }
+  assert.equal(await bob.evaluate(async () => (
+    await globalThis.navigator.permissions.query({ name: "clipboard-write" })
+  ).state), "denied");
+  const manualCopy = async (buttonName, fieldName, expected) => {
+    await bob.bringToFront();
+    const field = bob.getByLabel(fieldName, { exact: true });
+    await bob.getByRole("button", { name: buttonName, exact: true }).tap();
+    const feedback = bob.getByText("Press Ctrl+C or Command+C, or touch and hold the field and choose Copy.", { exact: true });
+    const feedbackId = await field.getAttribute("aria-describedby");
+    await feedback.and(bob.locator(`#${feedbackId}`)).waitFor();
+    assert.ok(await field.evaluate((el, value) => (
+      el.ownerDocument.activeElement === el && el.value.slice(el.selectionStart, el.selectionEnd) === value
+    ), expected), `Manual copy should focus and select the entire ${fieldName.toLowerCase()} field`);
+    await bob.keyboard.press("ControlOrMeta+c");
+    await alice.bringToFront();
+    const copied = await clipboardText(alice);
+    assert.ok(copied === expected, `Clipboard should contain the selected ${fieldName.toLowerCase()}`);
+    return copied;
+  };
+  const manualInvite = {
+    link: await manualCopy("Copy invite link", "Your invite link", bobInvite.link),
+    fingerprint: await manualCopy("Copy fingerprint", "Your fingerprint", bobInvite.fingerprint),
+  };
   await layout(bob, true);
-  await acceptLink(alice, undefined, bobInvite, "Bob", false);
+  await acceptLink(alice, undefined, manualInvite, "Bob", false);
   const composer = (page) => page.getByRole("textbox", { name: "Message", exact: true });
   for (const page of [alice, bob]) {
     await activate(page, page.getByRole("button", { name: "Go to conversation" }));
@@ -169,6 +208,7 @@ try {
   assert.ok(navigations.every((url) => !new URL(url).search && !new URL(url).hash));
   console.log("PASS: desktop (1366px) and mobile (320px) invite layouts fit; keyboard focus moves from verification to return invite and composer");
   console.log("PASS: a wrong-origin invite shows an error and the same form can review a corrected link");
+  console.log("PASS: clipboard denial selected the complete return link and fingerprint for manual copy; Alice verified the manually copied invite");
   console.log("PASS: both invite links opened without sending fragments; mismatched fingerprints blocked approval and exposed an invalid-field state");
   const send = async (page, text) => {
     await write(page, composer(page), text);
