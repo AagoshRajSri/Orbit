@@ -33,6 +33,7 @@ Checks added or numbered after the baseline table
 | 21. In-flight window, FIFO, and timestamp bucket | Covered | Relay test checks a 64-envelope in-flight window and one-hour timestamp buckets. |
 | 22. Idle timeout and connection cap | Covered | Relay test checks idle eviction and connection caps. |
 | 23. Token-cache miss latency | Measured locally | PostgreSQL 17.12 measured 0.699 ms p99 against the <5 ms target. The run used 20 warmups and 1,000 sequential misses with the verifier cache cleared before every request. |
+| Browser return invite and first-message accessibility | Covered in Android emulator | On Android 14 with Chrome 113, both invites verified and both messages reached Delivered over the local TLS relay. TalkBack announced the sender and first-message text. The physical-handset flow remains unverified. [Test evidence](verification-android-talkback-tls.txt) |
 
 Source tests are under [relay tests](../apps/relay/tests), [relay codec tests](../packages/relay-protocol/tests), and [core tests](../packages/core/tests).
 
@@ -43,6 +44,8 @@ Source tests are under [relay tests](../apps/relay/tests), [relay codec tests](.
 - The [desktop and mobile keyboard run](verification-accessibility-tls.txt) used two isolated Chromium profiles at 1366 px and 320 px against the local TLS relay. Keyboard checks covered opening the vault, making an invite, cancelling and reopening review, verifying fingerprints, returning an invite, and sending the first message. The run checked focus order, focus visibility, layout overflow, and the incoming-message live region. The mobile layout was emulated in Chromium.
 
 - The [local NVDA run](verification-screen-reader-tls.txt) verified reciprocal invites and first-message delivery between two Chromium profiles. NVDA's speech log confirmed the verification heading, fingerprint instructions, mismatch and match feedback, and the incoming message. A separate Chromium accessibility-tree check confirmed that a mismatch exposed the invalid state and disabled approval.
+
+- The [Android emulator run](verification-android-talkback-tls.txt) verified the Chrome 113 invite parser fix in `2924c10` and captured the first-message announcement. The accompanying local workspace run passed 124 tests across 28 files with zero skips.
 
 - The physical Android check reached the local TLS relay over private Wi-Fi and registered a disposable vault. The phone hit a reachability issue during the return-invite handoff. First-message delivery and TalkBack output on the handset remain unverified.
 

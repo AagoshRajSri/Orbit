@@ -1,0 +1,11 @@
+Source commit: 2924c10 Accept Orbit invites in Chrome 113
+Environment: local Android 14 emulator, bundled Chrome 113, TalkBack 15.1, desktop Chromium peer, disposable loopback TLS relay.
+
+PASS: Chrome in the Android emulator opened and verified the desktop invite
+PASS: return invite verified and two-way delivery acknowledged with TalkBack enabled
+Orbit live region: New message from Desktop tester: The amber lantern is on the table.
+Offline transcription of the recorded TalkBack announcement:
+New message from desktop tester, the amber lantern is on the table.
+
+The desktop/mobile Chromium smoke test passed. The full suite passed 124 tests across 28 files with zero skips.
+Physical handset delivery and TalkBack speech remain unverified.
