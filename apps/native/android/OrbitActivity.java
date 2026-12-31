@@ -66,12 +66,9 @@ public final class OrbitActivity extends Activity {
         inputs.setOrientation(LinearLayout.VERTICAL);
         inputs.setPadding(spacing, spacing, spacing, spacing);
         setup.addView(inputs);
-        TextView title = new TextView(this);
-        title.setText("Orbit");
-        title.setTextSize(30);
-        inputs.addView(title);
+        inputs.addView(NativeBrand.create(this));
         Button direct = new Button(this);
-        direct.setText("Direct Wi-Fi");
+        direct.setText("Direct chat");
         inputs.addView(direct);
         direct.setOnClickListener(view -> startActivity(new Intent(this, DirectActivity.class)));
         TextView label = new TextView(this);
@@ -86,7 +83,7 @@ public final class OrbitActivity extends Activity {
         address.setContentDescription("HTTPS relay address");
         inputs.addView(address);
         Button connect = new Button(this);
-        connect.setText("Open Orbit");
+        connect.setText("Open relay chat");
         inputs.addView(connect);
         TextView feedback = new TextView(this);
         feedback.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);

@@ -32,17 +32,39 @@ final class DirectPeer implements AutoCloseable {
     static final class Invite {
         final InetAddress ip;
         final int port;
+        final boolean routed;
         final byte[] pin, token;
         final String fingerprint;
 
         Invite(String raw) throws Exception {
-            if (raw.length() > 180) throw new IOException("Invalid invite");
-            String[] fields = raw.trim().split(":", -1);
-            if (fields.length != 6 || !"orbit-wifi".equals(fields[0]) || !"1".equals(fields[1])
-                    || !fields[2].matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}") || !fields[3].matches("[0-9]{1,5}")) {
+            if (raw.length() > 224) throw new IOException("Invalid invite");
+            String code = raw.trim();
+            routed = code.startsWith("orbit-net:1|");
+            String[] fields = routed ? code.split("\\|", -1) : code.split(":", -1);
+            int endpoint = routed ? 1 : 2;
+            if (fields.length != endpoint + 4 ||
+                    (!routed && (!"orbit-wifi".equals(fields[0]) || !"1".equals(fields[1]))) ||
+                    !fields[endpoint + 1].matches("[0-9]{1,5}")) {
                 throw new IOException("Invalid invite");
             }
-            String[] octets = fields[2].split("\\.");
+            ip = address(fields[endpoint], routed);
+            port = Integer.parseInt(fields[endpoint + 1]);
+            if (port < 1 || port > 65535) throw new IOException("Invalid port");
+            String fingerprintHex = fields[endpoint + 2];
+            pin = decodeHex(fingerprintHex);
+            token = decodeHex(fields[endpoint + 3]);
+            fingerprint = fingerprintHex.substring(0, 32).replaceAll("(.{4})(?!$)", "$1 ").toUpperCase(Locale.ROOT);
+        }
+
+        private static InetAddress address(String literal, boolean routed) throws IOException {
+            if (routed && literal.indexOf(':') >= 0 && literal.matches("[a-fA-F0-9:]{2,39}")) {
+                InetAddress v6 = InetAddress.getByName(literal);
+                byte[] bytes = v6.getAddress();
+                if (bytes.length == 16 && ((bytes[0] & 0xe0) == 0x20 || (bytes[0] & 0xfe) == 0xfc)) return v6;
+                throw new IOException("Expected a routed IPv6 address");
+            }
+            if (!literal.matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}")) throw new IOException("Expected numeric IPv4");
+            String[] octets = literal.split("\\.");
             byte[] address = new byte[4];
             for (int i = 0; i < 4; i++) {
                 int octet = Integer.parseInt(octets[i]);
@@ -50,14 +72,11 @@ final class DirectPeer implements AutoCloseable {
                 address[i] = (byte) octet;
             }
             int first = address[0] & 255, second = address[1] & 255;
-            if (!(first == 10 || (first == 192 && second == 168) || (first == 172 && second >= 16 && second <= 31)))
-                throw new IOException("Expected a private Wi-Fi address");
-            ip = InetAddress.getByAddress(address);
-            port = Integer.parseInt(fields[3]);
-            if (port < 1 || port > 65535) throw new IOException("Invalid port");
-            pin = decodeHex(fields[4]);
-            token = decodeHex(fields[5]);
-            fingerprint = fields[4].substring(0, 32).replaceAll("(.{4})(?!$)", "$1 ").toUpperCase(Locale.ROOT);
+            boolean allowed = routed
+                ? first > 0 && first < 224 && first != 127 && !(first == 169 && second == 254)
+                : first == 10 || (first == 192 && second == 168) || (first == 172 && second >= 16 && second <= 31);
+            if (!allowed) throw new IOException("Address is outside the pairing mode");
+            return InetAddress.getByAddress(address);
         }
 
         private static byte[] decodeHex(String value) throws IOException {
@@ -69,7 +88,7 @@ final class DirectPeer implements AutoCloseable {
         }
     }
 
-    void connect(Network wifi, Invite invite) throws Exception {
+    void connect(Network network, Invite invite) throws Exception {
         SSLContext tls = SSLContext.getInstance("TLS");
         tls.init(null, new TrustManager[] {new X509TrustManager() {
             @Override public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
@@ -87,7 +106,7 @@ final class DirectPeer implements AutoCloseable {
                 }
             }
         }}, new SecureRandom());
-        Socket raw = wifi.getSocketFactory().createSocket();
+        Socket raw = network.getSocketFactory().createSocket();
         synchronized (this) {
             if (closed) { raw.close(); throw new IOException("Session closed"); }
             socket = raw;

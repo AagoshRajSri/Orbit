@@ -50,7 +50,7 @@ internal static class OrbitSetup
             using (var entry = Registry.CurrentUser.CreateSubKey(uninstall))
             {
                 entry.SetValue("DisplayName", "Orbit");
-                entry.SetValue("DisplayVersion", "0.1.0");
+                entry.SetValue("DisplayVersion", "1.0.0");
                 entry.SetValue("Publisher", "Orbit");
                 entry.SetValue("UninstallString", "\"" + setup + "\" --uninstall");
             }

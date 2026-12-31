@@ -74,6 +74,7 @@ public final class DirectActivity extends Activity {
             return insets;
         });
         setContentView(layout);
+        layout.addView(NativeBrand.create(this));
         status = new TextView(this);
         status.setText(description);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -90,7 +91,7 @@ public final class DirectActivity extends Activity {
 
     private void showPairing(String message) {
         clearSession();
-        screen("Direct Wi-Fi\nKeep both apps open and connect them to the same Wi-Fi.\n" + message);
+        screen("Direct chat\nScan a Windows invite and keep both apps open.\n" + message);
         button("Scan Windows QR", view -> {
             if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) showScanner();
             else requestPermissions(new String[] {Manifest.permission.CAMERA}, CAMERA_PERMISSION);
@@ -108,7 +109,7 @@ public final class DirectActivity extends Activity {
         invite.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         invite.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             | android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
-        invite.setFilters(new InputFilter[] {new InputFilter.LengthFilter(180)});
+        invite.setFilters(new InputFilter[] {new InputFilter.LengthFilter(224)});
         layout.addView(invite);
         button("Review pairing code", view -> {
             String value = invite.getText().toString();
@@ -224,7 +225,8 @@ public final class DirectActivity extends Activity {
         try { invite = new DirectPeer.Invite(value); }
         catch (Exception error) { showPairing("Invalid Orbit Wi-Fi pairing code."); return; }
         new AlertDialog.Builder(this).setTitle("Verify Windows fingerprint")
-            .setMessage("Compare this fingerprint with Orbit on Windows before connecting.\n\n" + invite.fingerprint)
+            .setMessage((invite.routed ? "Compare this fingerprint with your contact over a trusted channel."
+                : "Compare this fingerprint with Orbit on Windows before connecting.") + "\n\n" + invite.fingerprint)
             .setNegativeButton("Cancel", (dialog, which) -> Arrays.fill(invite.token, (byte) 0))
             .setOnCancelListener(dialog -> Arrays.fill(invite.token, (byte) 0))
             .setPositiveButton("Fingerprint matches", (dialog, which) -> connect(invite))
@@ -242,10 +244,11 @@ public final class DirectActivity extends Activity {
     }
 
     private void connect(DirectPeer.Invite invite) {
-        Network network = wifi();
+        ConnectivityManager connectivity = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+        Network network = invite.routed ? connectivity.getActiveNetwork() : wifi();
         if (network == null) {
             Arrays.fill(invite.token, (byte) 0);
-            showPairing("Connect this phone to Wi-Fi first.");
+            showPairing(invite.routed ? "Connect this phone to a network first." : "Connect this phone to Wi-Fi first.");
             return;
         }
         final DirectPeer peer = new DirectPeer();
@@ -253,16 +256,21 @@ public final class DirectActivity extends Activity {
         screen("Connecting directly. Approve the phone in Orbit on Windows.");
         button("Cancel", view -> showPairing("Pairing canceled."));
         workers.execute(() -> {
+            boolean connected = false;
             try {
                 peer.connect(network, invite);
+                connected = true;
                 runOnUiThread(() -> { if (session == peer && !closed) showChat(peer); });
                 while (!Thread.currentThread().isInterrupted()) {
                     String text = peer.receive();
                     runOnUiThread(() -> { if (session == peer && !closed) append("Windows: " + text); });
                 }
             } catch (Exception error) {
-                final String message = error instanceof javax.net.ssl.SSLHandshakeException
-                    ? "Couldn't verify the Windows fingerprint." : "Session closed or couldn't connect. Messages cleared.";
+                final String message = connected ? "Session ended. Messages cleared."
+                    : error instanceof javax.net.ssl.SSLHandshakeException
+                    ? "Couldn't verify the Windows fingerprint."
+                    : invite.routed ? "Couldn't connect. Check the Windows address, port and firewall."
+                    : "Couldn't connect. Check that both devices are on the same Wi-Fi.";
                 runOnUiThread(() -> { if (session == peer && !closed) showPairing(message); });
             } finally {
                 Arrays.fill(invite.token, (byte) 0);

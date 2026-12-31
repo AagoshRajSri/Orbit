@@ -1,6 +1,8 @@
-# Orbit Direct Wi-Fi v1
+# Orbit Direct v1
 
-This is a separate, live, one-to-one native session. It opens a TCP listener on one selected private IPv4 LAN address on Windows. Android dials that address through a Wi-Fi network. Both devices must be online and able to reach one another. A direct session uses no relay, directory, discovery service, cloud signaling, or offline queue.
+This is a separate, live, one-to-one native session. **Same Wi-Fi** opens a TCP listener on one selected private IPv4 LAN address on Windows. Android dials it through Wi-Fi. **Different networks** opens a TCP listener on one selected Windows interface and port. The Windows user supplies a reachable IPv4 or IPv6 address to advertise to Android. The Android app uses the active network for this mode. Both devices must be online and able to reach one another. Neither mode uses a relay, directory, discovery service, cloud signaling, or offline queue.
+
+For a typical IPv4 home router, the user must arrange a TCP port forward to the chosen Windows address and port and allow the connection through the relevant firewall. A directly reachable IPv6 address can work with an inbound firewall rule. A routed private network can also work. Carrier-grade NAT or restrictive firewalls may leave no reachable path. Orbit creates no port-forwarding or firewall rules.
 
 ## Pairing
 
@@ -8,9 +10,10 @@ Windows creates a short-lived TLS certificate and a random 32-byte invitation to
 
 ```text
 orbit-wifi:1:<private IPv4>:<port>:<SHA-256 of certificate DER in lowercase hex>:<token in lowercase hex>
+orbit-net:1|<numeric IPv4 or IPv6>|<port>|<SHA-256 of certificate DER in lowercase hex>|<token in lowercase hex>
 ```
 
-The token is a secret. The invite expires after two minutes and permits at most one accepted phone. Use a new QR for a new session.
+The token is a secret. The invite expires after two minutes and permits at most one accepted phone. Use a new QR for a new session. Share a remote QR or its pairing code over a private channel. The two people compare the displayed fingerprints over a separate trusted channel.
 
 Android displays the first 128 bits of the certificate fingerprint in eight groups of four hex digits. Windows displays the same value. The Android user must explicitly approve the match before the socket opens. TLS must match the full SHA-256 fingerprint and the certificate must be within its validity window. The desktop user must approve the incoming phone after TLS and proof of QR possession. A party that obtains the QR can attempt to pair before the intended phone, so keep the QR private and reject unexpected requests.
 

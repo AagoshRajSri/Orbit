@@ -8,8 +8,8 @@ using Microsoft.Web.WebView2.WinForms;
 internal sealed class OrbitWindow : Form
 {
     private readonly TextBox address = new TextBox { Width = 440, AccessibleName = "HTTPS relay address" };
-    private readonly Button open = new Button { Text = "Open Orbit", AutoSize = true };
-    private readonly Button direct = new Button { Text = "Direct Wi-Fi", AutoSize = true };
+    private readonly Button open = new Button { Text = "Open relay chat", AutoSize = true };
+    private readonly Button direct = new Button { Text = "Direct chat", AutoSize = true };
     private readonly Label feedback = new Label { AutoSize = true };
     private readonly Panel surface = new Panel { Dock = DockStyle.Fill };
     private readonly string profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Orbit");

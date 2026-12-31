@@ -185,7 +185,7 @@ time, .message-state { display: inline-block; margin: .25rem .4rem 0; font-size:
   main { padding: 1rem; }
   .top-inner, .in-chat .top-inner { display: flex; flex-direction: row; padding: .5rem .75rem; gap: .5rem; min-height: 60px; flex-wrap: wrap; }
   .brand, .in-chat .brand { font-size: 22px; line-height: 1.1; margin: 0; flex-direction: row; gap: .35rem; }
-  .brand img, .in-chat .brand img { width: 32px; height: 32px; }
+  .brand img { width: 40px; height: 40px; }
   .in-chat .brand span, #lock span, .chat-head .caution span { display: none; }
   #status, .in-chat #status { margin: 0 auto 0 0; border: 0; font-size: .75rem; padding: 0; order: 1; }
   #lock, .in-chat .top #lock, .chat-head .caution { width: 44px; padding: 0; }

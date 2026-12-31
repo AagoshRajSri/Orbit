@@ -10,8 +10,8 @@ output=${1:-"$workspace/test-results/native"}
 mkdir -p "$output"
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-mkdir -p "$work/classes" "$work/dex" "$work/res/drawable-nodpi"
-cp "$workspace/apps/web/orbit.png" "$work/res/drawable-nodpi/orbit.png"
+mkdir -p "$work/classes" "$work/dex" "$work/res/drawable"
+cp "$workspace/apps/native/android/orbit_launcher.xml" "$work/res/drawable/"
 "$ANDROID_BUILD_TOOLS/aapt2" compile --dir "$work/res" -o "$work/resources.zip"
 "$ANDROID_BUILD_TOOLS/aapt2" link -I "$ANDROID_JAR" --manifest "$workspace/apps/native/android/AndroidManifest.xml"   -R "$work/resources.zip" -o "$work/base.apk"
 javac --release 8 -cp "$ANDROID_JAR:$ORBIT_ZXING_JAR" -d "$work/classes" "$workspace"/apps/native/android/*.java

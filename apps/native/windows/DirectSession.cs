@@ -22,6 +22,7 @@ internal sealed class DirectSession : IDisposable
     private readonly TcpListener listener;
     private readonly RSA key;
     private readonly X509Certificate2 certificate;
+    private readonly bool routed;
     private TcpClient peer;
     private SslStream stream;
     private readonly object lifecycle = new object();
@@ -37,18 +38,35 @@ internal sealed class DirectSession : IDisposable
             (bytes[0] == 192 && bytes[1] == 168) || (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31));
     }
 
-    internal static IEnumerable<IPAddress> LocalAddresses()
+    internal static bool RoutedAddress(IPAddress ip)
+    {
+        var bytes = ip.GetAddressBytes();
+        if (bytes.Length == 4)
+            return bytes[0] > 0 && bytes[0] < 224 && bytes[0] != 127 &&
+                   !(bytes[0] == 169 && bytes[1] == 254);
+        return ip.ScopeId == 0 && ((bytes[0] & 0xe0) == 0x20 || (bytes[0] & 0xfe) == 0xfc);
+    }
+
+    internal static IEnumerable<IPAddress> LocalAddresses(bool routed)
     {
         return NetworkInterface.GetAllNetworkInterfaces()
             .Where(item => item.OperationalStatus == OperationalStatus.Up)
             .OrderByDescending(item => item.NetworkInterfaceType == NetworkInterfaceType.Wireless80211)
             .SelectMany(item => item.GetIPProperties().UnicastAddresses)
-            .Select(item => item.Address).Where(PrivateAddress).Distinct();
+            .Select(item => item.Address).Where(routed ? (Func<IPAddress, bool>)RoutedAddress : PrivateAddress).Distinct();
     }
 
-    internal DirectSession(IPAddress address)
+    internal DirectSession(IPAddress address, IPAddress advertised = null, int port = 0)
     {
-        if (!PrivateAddress(address)) throw new ArgumentException("Choose a private LAN address.");
+        routed = advertised != null;
+        if (routed)
+        {
+            if (!RoutedAddress(address) || !RoutedAddress(advertised) ||
+                address.AddressFamily != advertised.AddressFamily || port < 1 || port > 65535)
+                throw new ArgumentException("Choose matching IPv4 or IPv6 addresses and a valid TCP port.");
+        }
+        else if (!PrivateAddress(address) || port != 0)
+            throw new ArgumentException("Choose a private LAN address.");
         using (var random = RandomNumberGenerator.Create()) random.GetBytes(token);
         key = RSA.Create(2048);
         try
@@ -67,10 +85,11 @@ internal sealed class DirectSession : IDisposable
             using (var sha = SHA256.Create()) hash = sha.ComputeHash(certificate.RawData);
             var hex = Hex(hash);
             Fingerprint = String.Join(" ", Enumerable.Range(0, 8).Select(i => hex.Substring(i * 4, 4))).ToUpperInvariant();
-            listener = new TcpListener(address, 0);
+            listener = new TcpListener(address, port);
             listener.Start(1);
-            Invite = String.Format(CultureInfo.InvariantCulture, "orbit-wifi:1:{0}:{1}:{2}:{3}",
-                address, ((IPEndPoint)listener.LocalEndpoint).Port, hex, Hex(token));
+            Invite = String.Format(CultureInfo.InvariantCulture,
+                routed ? "orbit-net:1|{0}|{1}|{2}|{3}" : "orbit-wifi:1:{0}:{1}:{2}:{3}",
+                advertised ?? address, ((IPEndPoint)listener.LocalEndpoint).Port, hex, Hex(token));
         }
         catch
         {
@@ -106,7 +125,8 @@ internal sealed class DirectSession : IDisposable
             try
             {
                 var endpoint = (IPEndPoint)incoming.Client.RemoteEndPoint;
-                if (!PrivateAddress(endpoint.Address)) throw new IOException("Expected a private network peer.");
+                if (routed ? !RoutedAddress(endpoint.Address) : !PrivateAddress(endpoint.Address))
+                    throw new IOException("Unexpected peer address.");
                 var checking = Task.Run(() =>
                 {
                     incoming.NoDelay = true;
