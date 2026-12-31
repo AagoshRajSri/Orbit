@@ -313,6 +313,23 @@ let themeTransition: ViewTransition | undefined;
 let mobileRipple: AbortController | undefined;
 const isAndroid = /Android/i.test(navigator.userAgent);
 let lastThemeTap = -Infinity;
+const waveSize = 128;
+
+function makeThemeWave(color: string) {
+  const wave = document.createElement("canvas");
+  wave.className = "theme-wave";
+  wave.width = wave.height = waveSize;
+  const paint = wave.getContext("2d");
+  if (!paint) return undefined;
+  paint.fillStyle = color;
+  paint.beginPath();
+  paint.arc(waveSize / 2, waveSize / 2, waveSize / 2, 0, 2 * Math.PI);
+  paint.fill();
+  return wave;
+}
+
+// Prepare both textures before the first tap, so raster setup stays out of the animation.
+const mobileWaves = isAndroid ? { light: makeThemeWave("#fbf9f5"), dark: makeThemeWave("#131412") } : undefined;
 
 function updateLogoLabel() {
   const next = root.classList.contains("dark") ? "light" : "dark";
@@ -337,19 +354,19 @@ function finishThemeAnimation() {
 }
 
 async function switchMobileTheme(x: number, y: number, radius: number) {
-  // Avoid capturing two full-screen snapshots on Android. Scale a small circle instead.
-  const pending = new AbortController();
-  mobileRipple = pending;
-  root.classList.add("switching", "mobile-ripple");
+  const wave = root.classList.contains("dark") ? mobileWaves?.light : mobileWaves?.dark;
+  if (!wave) {
+    applyTheme();
+    return;
+  }
   const overlay = document.createElement("div");
   overlay.className = "theme-wave-overlay";
   overlay.setAttribute("aria-hidden", "true");
-  const wave = document.createElement("div");
-  wave.className = root.classList.contains("dark") ? "theme-wave to-light" : "theme-wave";
-  const waveSize = 128;
-  wave.style.width = wave.style.height = `${String(waveSize)}px`;
   wave.style.left = `${String(x - waveSize / 2)}px`;
   wave.style.top = `${String(y - waveSize / 2)}px`;
+  const pending = new AbortController();
+  mobileRipple = pending;
+  root.classList.add("switching", "mobile-ripple");
   overlay.append(wave);
   document.body.append(overlay);
   const spin = element("orbit-mark", HTMLElement).animate(
@@ -375,6 +392,9 @@ async function switchMobileTheme(x: number, y: number, radius: number) {
   } catch {
     if (!applied) applyTheme();
   } finally {
+    // Clear filling effects before reusing this detached texture.
+    spread.cancel();
+    fade?.cancel();
     overlay.remove();
     root.classList.remove("switching", "mobile-ripple");
     mobileRipple = undefined;
@@ -1043,8 +1063,8 @@ function togglePanel() {
   if (panelOpen) clearAttachmentWarning();
   setPicker(false);
   render();
-  if (panelOpen) element("chats-title", HTMLHeadingElement).focus();
-  else panelToggle.focus();
+  if (panelOpen) element("chats-title", HTMLHeadingElement).focus({ preventScroll: true });
+  else panelToggle.focus({ preventScroll: true });
 }
 panelToggle.addEventListener("click", togglePanel);
 panelHide.addEventListener("click", togglePanel);

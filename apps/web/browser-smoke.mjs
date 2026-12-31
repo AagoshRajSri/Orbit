@@ -239,6 +239,36 @@ try {
     assert.ok(await focused(chatPanel(page)));
     assert.equal(await chatPanel(page).getAttribute("aria-expanded"), "false");
   }
+  const drawerMotion = await alice.locator(".panel-track").evaluate(async (track) => {
+    const doc = track.ownerDocument;
+    const view = doc.defaultView;
+    const toggle = doc.getElementById("panel-toggle");
+    const backdrop = doc.getElementById("panel-backdrop");
+    await Promise.all(track.getAnimations().map((animation) => animation.finished));
+    toggle.click();
+    void view.getComputedStyle(track).transform;
+    const opening = track.getAnimations().find((animation) => animation.transitionProperty === "transform");
+    await opening.finished;
+    toggle.click();
+    void view.getComputedStyle(track).transform;
+    const closing = track.getAnimations().find((animation) => animation.transitionProperty === "transform");
+    const dimming = backdrop.getAnimations().find((animation) => animation.transitionProperty === "opacity");
+    closing.currentTime = dimming.currentTime = 120;
+    const halfway = {
+      moving: track.getBoundingClientRect().left < track.parentElement.getBoundingClientRect().left,
+      panelVisible: view.getComputedStyle(track).visibility === "visible",
+      backdropFading: Number(view.getComputedStyle(backdrop).opacity) > 0,
+      equalDuration: opening.effect.getTiming().duration === closing.effect.getTiming().duration,
+    };
+    await Promise.all([...track.getAnimations(), ...backdrop.getAnimations()].map((animation) => animation.finished));
+    return {
+      ...halfway,
+      closed: view.getComputedStyle(track).visibility === "hidden" &&
+        view.getComputedStyle(backdrop).visibility === "hidden",
+    };
+  });
+  assert.deepEqual(drawerMotion, { moving: true, panelVisible: true, backdropFading: true, equalDuration: true, closed: true });
+  console.log("PASS: sidebar and backdrop stay visible through the closing slide");
   assert.ok(navigations.length >= 2);
   console.log("PASS: compact header and composer fit at 320, 390 and 768px; New chat preserves drafts; backdrop and Escape dismiss the panel");
   assert.ok(navigations.every((url) => !new URL(url).search && !new URL(url).hash));
