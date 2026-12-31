@@ -10,4 +10,5 @@ await build({
   target: "es2023",
   outfile: "dist/browser/app.js",
 });
-await Promise.all(["index.html", "app.css", "orbit.png", "orbit-dark.png", "theme.js"].map((asset) => copyFile(asset, `dist/browser/${asset}`)));
+const assets = ["index.html", "app.css", "manifest.webmanifest", "orbit.png", "orbit-dark.png", "theme.js"];
+await Promise.all(assets.map((asset) => copyFile(asset, `dist/browser/${asset}`)));

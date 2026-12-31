@@ -76,6 +76,15 @@ try {
     });
   }
   await alice.goto(origin);
+  const installSession = await aliceProfile.newCDPSession(alice);
+  const manifest = await installSession.send("Page.getAppManifest");
+  assert.deepEqual(manifest.errors, []);
+  assert.equal(manifest.url, new URL("/manifest.webmanifest", origin).href);
+  const app = JSON.parse(manifest.data);
+  assert.equal(app.id, "/");
+  assert.equal(app.start_url, "/");
+  assert.equal(app.display, "standalone");
+  await installSession.detach();
   await alice.waitForFunction(() => globalThis.document.querySelector(".brand img")?.naturalWidth === 512);
   await activate(alice, alice.getByRole("link", { name: "Skip to main content" }));
   assert.ok(await focused(alice.getByRole("main")));
