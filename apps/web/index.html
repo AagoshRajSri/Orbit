@@ -12,15 +12,18 @@
 <body>
   <a class="skip-link" href="#main">Skip to main content</a>
   <header class="top"><div class="top-inner">
-    <a href="/" class="brand" aria-label="Orbit home">
-      <img src="/orbit.png" width="56" height="56" alt="">Orbit</a>
+    <button type="button" id="home-button" class="brand" aria-label="Orbit home" disabled><img src="/orbit.png" width="48" height="48" alt=""><span>Orbit</span></button>
+    <button id="panel-toggle" type="button" aria-controls="orbit-panel" aria-expanded="false" hidden>
+      <svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3H9l-5 3v-4a3 3 0 0 1-1-2zM8 9h8M8 13h5"/></svg>Chats
+    </button>
     <p id="status" role="status">Vault locked</p>
-    <button id="lock" class="secondary caution" type="button" hidden aria-label="Wipe and lock"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/></svg><span class="wide">Wipe &amp; lock</span></button>
-    <button id="new-chat" type="button" hidden>New chat</button>
+    <button id="lock" class="secondary caution" type="button" hidden aria-label="Wipe and lock"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/></svg><span>Wipe &amp; lock</span></button>
+    <button id="new-chat" type="button" aria-label="New chat" title="New chat" hidden><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>New chat</span></button>
   </div></header>
   <main tabindex="-1" id="main">
     <section id="locked" class="welcome">
-      <h1>Open your vault</h1>
+      <div class="sky" aria-hidden="true"><div class="planet"><i></i><b></b><em></em></div></div>
+      <div class="gate"><h1>Open your vault</h1>
       <p>Enter your passphrase to unlock Orbit. For a new profile, choose a passphrase of at least 12 characters.</p>
       <p id="invite-pending" class="invite-notice" hidden>Open your vault to review the invitation.</p>
       <form id="unlock">
@@ -39,8 +42,24 @@
           <button type="submit">Restore vault</button>
         </form>
       </details>
+      </div>
+    </section>
+    <section id="home" hidden aria-labelledby="home-title">
+      <div class="sky">
+        <div class="planet" aria-hidden="true"><i></i><b></b><em></em></div>
+        <div id="satellites"></div>
+      </div>
+      <div class="home-copy">
+        <h1 id="home-title" tabindex="-1">Your orbit</h1>
+        <p id="home-hint"></p>
+        <div class="home-actions">
+          <button id="browse" type="button">View contacts <span aria-hidden="true">↗</span></button>
+          <button id="join" class="secondary" type="button">Use an invite</button>
+        </div>
+      </div>
     </section>
     <div id="workspace" class="workspace" hidden>
+      <button id="panel-backdrop" type="button" tabindex="-1" aria-label="Return to conversation"></button>
       <div class="panel-track">
       <aside id="orbit-panel" aria-labelledby="chats-title">
         <div class="panel-heading">
@@ -48,15 +67,16 @@
           <button id="panel-hide" type="button" class="secondary" aria-label="Hide chats and contacts" hidden>‹</button>
         </div>
         <p id="recovery-notice" class="form-note" role="status" hidden>Vault restored. Send a fresh message to reopen a conversation.</p>
-        <div class="banner"><span>Closing a chat clears its transcript on this screen. Queued messages can still be delivered.</span><button class="secondary caution" type="button" id="close-all">Close all</button></div>
+        <p id="first-chat" hidden>Share an invite or add a contact using a link you received.</p>
         <label class="visually-hidden" for="search">Search contacts</label>
         <input type="search" id="search" placeholder="Search contacts…">
-        <div class="filters" role="group" aria-label="Show contacts">
+        <div id="filters" class="filters" role="group" aria-label="Show contacts">
           <button type="button" data-filter="all" aria-pressed="true">All</button>
           <button type="button" data-filter="active" aria-pressed="false">Active sessions</button>
           <button type="button" data-filter="contacts" aria-pressed="false">Contacts</button>
         </div>
         <div id="directory-list"></div>
+        <div id="session-info" class="banner"><span>Closing a chat clears its transcript on this screen. Queued messages can still be delivered.</span><button class="secondary caution" type="button" id="close-all">Close all</button></div>
         <p id="wipe-status" role="status"></p>
         <details id="add-contact">
           <summary>Add a contact</summary>
@@ -120,36 +140,58 @@
       </div>
       <section id="chat" class="conversation" aria-label="Conversation" hidden>
         <div class="chat-head">
-          <button id="panel-toggle" type="button" class="secondary" aria-controls="orbit-panel" aria-expanded="false">
-            <img src="/orbit.png" width="24" height="24" alt=""><span class="panel-label">Chats</span>
-          </button>
+
           <span id="chat-avatar" class="avatar" aria-hidden="true"></span>
           <div><h2 id="conversation-title"></h2><small id="chat-key"></small></div>
-          <button id="close-chat" class="secondary caution" type="button">Close &amp; wipe</button>
+          <div class="chat-actions">
+            <button id="preferences" type="button" aria-label="Chat settings" title="Chat settings"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 8h6m4 0h6M4 16h2m4 0h10M14 8a2 2 0 1 1-4 0 2 2 0 1 1 4 0M10 16a2 2 0 1 1-4 0 2 2 0 1 1 4 0"/></svg></button>
+            <button id="close-chat" class="secondary caution" type="button" aria-label="Close &amp; wipe" title="Close &amp; wipe"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5m4-5v5"/></svg><span>Close &amp; wipe</span></button>
+          </div>
         </div>
-        <p class="notice">Closing clears this local transcript.</p>
-
-        <label class="receipt-setting"><input id="send-receipts" type="checkbox"> Send delivery confirmations</label>
+        <dialog id="chat-options" aria-labelledby="options-title">
+          <h2 id="options-title">Chat settings</h2>
+          <label class="receipt-setting"><input id="send-receipts" type="checkbox"> Send delivery confirmations</label>
+          <p>Applies to all chats on this browser. A confirmation tells the sender their message arrived.</p>
+          <button id="options-done" type="button">Done</button>
+        </dialog>
+        <div id="first-message">
+          <div class="planet" aria-hidden="true"><i></i><b></b><em></em></div>
+          <h3 id="greeting"></h3>
+          <p>Send a message or hold the mic to talk.</p>
+        </div>
         <ol id="messages" role="list" aria-label="Messages"></ol>
         <p id="message-announcement" class="visually-hidden" role="status"></p>
         <div id="voice-player" hidden>
           <audio id="voice-audio" controls preload="none" aria-label="Voice note"></audio>
           <button type="button" id="voice-stop" class="secondary">Close player</button>
         </div>
-        <details id="attach">
-          <summary>Attach a file</summary>
-          <form id="file-send">
+        <div class="dock">
+        <div id="attach">
+          <button type="button" id="attach-toggle" aria-controls="file-send" aria-expanded="false" title="Attach a file" aria-label="Attach a file"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M20 11l-8 8a6 6 0 0 1-8-8l8-8a4 4 0 0 1 6 6l-8 8a2 2 0 0 1-3-3l8-8"/></svg><span class="visually-hidden">Attach a file</span></button>
+          <form id="file-send" inert>
+            <div id="file-types">
+              <button type="button" data-accept="image/*"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3zM3 16l5-5 4 4 3-3 6 6M15 8h1"/></svg>Images</button>
+              <button type="button" data-accept="video/*"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h12v14H3zM15 10l6-4v12l-6-4"/></svg>Videos</button>
+              <button type="button" data-accept=".pdf,.txt,.md,.csv,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.rtf"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 2h9l5 5v15H5zM14 2v6h5M9 12h6M9 16h6"/></svg>Documents</button>
+            </div>
             <label for="attachment">File (up to 32 KiB)</label>
-            <input id="attachment" type="file" required>
-            <button type="submit">Send file</button>
+            <button type="button" id="any-file" data-accept="">Browse all files</button>
+            <input id="attachment" type="file" hidden>
+            <span id="file-choice" role="status"></span>
+            <button type="submit" id="file-confirm" hidden>Send file</button>
           </form>
-        </details>
+        </div>
         <form id="send">
           <label for="text">Message</label>
-          <button id="voice-hold" type="button" class="secondary" aria-describedby="voice-status">Hold to record</button>
-          <p id="voice-status" class="form-note" role="status">Release to send · up to 10 seconds</p>
-          <div class="compose"><input id="text" required autocomplete="off" placeholder="Write a message…"><button id="send-button" type="submit" aria-label="Send">↑</button></div>
+          <div class="compose">
+            <input id="text" required autocomplete="off" placeholder="Write a message…">
+            <button id="voice-hold" type="button" aria-label="Hold to record" title="Hold to record" aria-describedby="voice-status"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0zM5 11v1a7 7 0 0 0 14 0v-1M12 19v3"/></svg></button>
+            <button id="send-button" type="submit" aria-label="Send"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20V4M5 11l7-7 7 7"/></svg></button>
+          </div>
+          <p id="voice-status" class="form-note" role="status"></p>
         </form>
+        </div>
+        <p class="notice"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3"/></svg>End-to-end encrypted · Closing clears this chat here</p>
       </section>
     </div>
     <p id="error" role="alert" hidden></p>

@@ -2,7 +2,7 @@ import { MAX_INLINE_FILE_BYTES } from "@orbit/core";
 
 export const voiceFilename = "orbit-voice-note.webm";
 export const voiceMime = "audio/webm;codecs=opus";
-const idle = "Release to send · up to 10 seconds";
+const idle = "";
 
 /** A hold owns its permission request, recorder, timeout and pending result. */
 export function bindVoiceRecorder(button: HTMLButtonElement, status: HTMLElement, send: (bytes: Uint8Array) => Promise<void>) {
@@ -75,7 +75,7 @@ export function bindVoiceRecorder(button: HTMLButtonElement, status: HTMLElement
   async function release(input: string | number) {
     const hold = current;
     if (!hold || hold.input !== input || hold.released) return;
-    if (!hold.result) { cancel(); return; }
+    if (!hold.result) { cancel("Hold the mic to record up to 10 seconds. Release to send."); return; }
     hold.released = true;
     stop(hold);
     button.setAttribute("aria-pressed", "false");

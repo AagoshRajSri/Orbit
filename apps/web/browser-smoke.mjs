@@ -93,7 +93,7 @@ try {
     return { link, fingerprint };
   };
 
-  await activate(alice, alice.locator("#share-invite summary"));
+  await activate(alice, alice.getByRole("button", { name: "New chat" }));
   const aliceInvite = await invite(alice, "Alice");
   await aliceProfile.grantPermissions(["clipboard-read", "clipboard-write"], { origin });
   await activate(alice, alice.getByRole("button", { name: "Copy invite link", exact: true }));
@@ -200,6 +200,20 @@ try {
   }
   const chatPanel = (page) => page.getByRole("button", { name: "Chats", exact: true });
   assert.ok((await alice.locator("#chat").boundingBox()).width > 1100);
+  await bob.emulateMedia({ reducedMotion: "reduce" });
+  for (const width of [320, 768, 390]) {
+    await bob.setViewportSize({ width, height: 740 });
+    assert.equal(await bob.evaluate(() => globalThis.document.documentElement.scrollWidth > globalThis.innerWidth), false);
+    const dock = await bob.locator(".dock").boundingBox();
+    assert.ok(dock.x >= 0 && dock.x + dock.width <= width && dock.y + dock.height <= 740);
+    if (width <= 390) assert.ok((await bob.locator(".top").boundingBox()).height < 80);
+  }
+  await composer(alice).fill("Unsent draft");
+  await alice.getByRole("button", { name: "New chat" }).click();
+  await alice.getByLabel("Your name on the invite").waitFor();
+  await alice.locator("#panel-backdrop").click({ position: { x: 850, y: 200 } });
+  assert.equal(await composer(alice).inputValue(), "Unsent draft");
+  await composer(alice).clear();
   for (const page of [alice, bob]) {
     await chatPanel(page).click();
     await page.getByRole("heading", { name: "Chats & contacts" }).waitFor();
@@ -209,6 +223,7 @@ try {
     assert.equal(await chatPanel(page).getAttribute("aria-expanded"), "false");
   }
   assert.ok(navigations.length >= 2);
+  console.log("PASS: compact header and composer fit at 320, 390 and 768px; New chat preserves drafts; backdrop and Escape dismiss the panel");
   assert.ok(navigations.every((url) => !new URL(url).search && !new URL(url).hash));
   console.log("PASS: desktop (1280px) and mobile (390px) invite layouts fit; keyboard focus moves from verification to return invite and composer");
   console.log("PASS: a wrong-origin invite shows an error and the same form can review a corrected link");
@@ -237,9 +252,23 @@ try {
   await message(alice, first).getByText("Accepted by relay", { exact: true }).waitFor();
   assert.equal(await message(alice, first).getByText("Delivered", { exact: true }).count(), 0);
 
+  await alice.locator("#attach-toggle").click();
+  for (const [label, accept] of [["Images", "image/*"], ["Videos", "video/*"], ["Documents", ".pdf"]]) {
+    const chooser = alice.waitForEvent("filechooser");
+    await alice.getByRole("button", { name: label, exact: true }).click();
+    const picker = await chooser;
+    assert.ok((await picker.element().getAttribute("accept")).includes(accept));
+    await picker.setFiles([]);
+  }
+  await composer(alice).click();
+  assert.equal(await alice.locator("#attach-toggle").getAttribute("aria-expanded"), "false");
+  await alice.locator("#attach-toggle").click();
+  await alice.keyboard.press("Escape");
+  assert.ok(await focused(alice.locator("#attach-toggle")));
+  console.log("PASS: image, video and document chooser filters, outside click and Escape dismissal");
   const binaryName = "boundary.bin";
   const binary = Buffer.alloc(32768, 255);
-  await alice.getByText("Attach a file", { exact: true }).click();
+  await alice.locator("#attach-toggle").click();
   await alice.getByLabel("File (up to 32 KiB)").setInputFiles({
     name: binaryName, mimeType: "application/octet-stream", buffer: binary,
   });
@@ -261,14 +290,19 @@ try {
   await bob.getByRole("button", { name: "Open vault" }).click();
   await bob.getByRole("alert").waitFor({ timeout: 10_000 });
   await open(bob, bobPassword);
+  await bob.getByRole("button", { name: "View contacts" }).click();
   await bob.getByRole("button", { name: "Open chat with Alice" }).click();
+  await bob.getByRole("button", { name: "Orbit home" }).click();
+  await bob.locator("#satellites button").click();
   const reply = "Bob replied after reopening his vault";
   await send(bob, reply);
   await message(alice, reply).waitFor();
   await alice.locator("#message-announcement").filter({ hasText: `New message from Bob: ${reply}` }).waitFor({ state: "attached" });
   await message(bob, reply).getByText("Delivered", { exact: true }).waitFor();
   console.log("PASS: Bob → Alice after reload; wrong vault passphrase rejected and contacts restored");
+  await bob.getByRole("button", { name: "Chat settings" }).click();
   await bob.getByRole("checkbox", { name: "Send delivery confirmations" }).uncheck();
+  await bob.getByRole("button", { name: "Done", exact: true }).click();
   const noReceipt = "Accepted even with delivery confirmations off";
   await send(alice, noReceipt);
   await message(bob, noReceipt).waitFor();
@@ -321,7 +355,9 @@ try {
   await alice.getByText("Share an invite", { exact: true }).click();
   assert.equal((await invite(alice, "Alice")).fingerprint, aliceInvite.fingerprint);
 
+  await bob.getByRole("button", { name: "Chat settings" }).click();
   await bob.getByRole("checkbox", { name: "Send delivery confirmations" }).check();
+  await bob.getByRole("button", { name: "Done", exact: true }).click();
   await alice.getByRole("button", { name: "Open chat with Bob" }).click();
   const recoveredText = "Alice sent a fresh message after recovery";
   await send(alice, recoveredText);
@@ -338,7 +374,7 @@ try {
     await page.getByLabel("File (up to 32 KiB)").setInputFiles({ name: fileName, mimeType: "text/plain", buffer });
     await page.getByRole("button", { name: "Send file", exact: true }).click();
   };
-  await alice.getByText("Attach a file", { exact: true }).click();
+  await alice.locator("#attach-toggle").click();
   await attachFile(alice, Buffer.alloc(32769));
   await alice.getByRole("alert").filter({ hasText: "32 KiB or smaller" }).waitFor();
   await attachFile(alice, fileBytes);

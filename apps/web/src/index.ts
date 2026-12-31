@@ -92,7 +92,44 @@ function playNote(file: InlineFile) {
   });
 }
 const fileForm = element("file-send", HTMLFormElement);
-const attach = element("attach", HTMLDetailsElement);
+const home = element("home", HTMLElement);
+const homeButton = element("home-button", HTMLButtonElement);
+const attach = element("attach", HTMLDivElement);
+const attachToggle = element("attach-toggle", HTMLButtonElement);
+const fileInput = element("attachment", HTMLInputElement);
+const fileChoice = element("file-choice", HTMLSpanElement);
+const fileConfirm = element("file-confirm", HTMLButtonElement);
+
+function setPicker(open: boolean) {
+  fileForm.inert = !open;
+  attachToggle.setAttribute("aria-expanded", String(open));
+  if (!open) {
+    fileForm.reset();
+    fileChoice.textContent = "";
+    fileConfirm.hidden = true;
+  }
+}
+attachToggle.addEventListener("click", () => { setPicker(fileForm.inert); });
+document.addEventListener("click", (event) => {
+  if (!fileForm.inert && event.target instanceof Node && !attach.contains(event.target)) setPicker(false);
+}, true);
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || fileForm.inert) return;
+  setPicker(false);
+  attachToggle.focus();
+});
+for (const choice of fileForm.querySelectorAll<HTMLButtonElement>("[data-accept]")) {
+  choice.addEventListener("click", () => {
+    fileInput.accept = choice.dataset["accept"] ?? "";
+    fileInput.click();
+  });
+}
+fileInput.addEventListener("change", () => {
+  const source = fileInput.files?.[0];
+  fileChoice.textContent = source ? `${source.name} · ${Math.ceil(source.size / 1024).toLocaleString()} KiB` : "";
+  fileConfirm.hidden = !source;
+  if (source) fileConfirm.focus();
+});
 const viewer = element("file-viewer", HTMLDialogElement);
 const saveFile = element("save-file", HTMLAnchorElement);
 const fileContent = element("file-content", HTMLPreElement);
@@ -150,7 +187,55 @@ function initials(contact: string) {
   return contact.trim().split(/\s+/u).slice(0, 2).map((part) => Array.from(part)[0]).join("").toLocaleUpperCase();
 }
 
+function showDirectory() {
+  home.hidden = true;
+  workspace.hidden = false;
+}
+
+function showHome() {
+  if (!unlocked) return;
+  selected = "";
+  text.value = "";
+  messageAnnouncement.textContent = "";
+  panelOpen = false;
+  render();
+  workspace.hidden = true;
+  home.hidden = false;
+  renderHome();
+  element("home-title", HTMLHeadingElement).focus({ preventScroll: true });
+  window.scrollTo(0, 0);
+}
+
+function renderHome() {
+  const people = [...new Set([...conversations.keys(), ...contacts.keys()])].slice(0, 4);
+  element("home-hint", HTMLElement).textContent = people.length
+    ? "Choose a person to open your chat."
+    : "Start with someone you trust. Create a link with New chat or use one you received.";
+  element("satellites", HTMLElement).replaceChildren(...people.map((person) => {
+    const button = document.createElement("button");
+    const badge = document.createElement("span");
+    badge.textContent = initials(person);
+    badge.setAttribute("aria-hidden", "true");
+    const label = document.createElement("strong");
+    label.textContent = person;
+    button.append(badge, label);
+    button.addEventListener("click", () => { showChat(person); });
+    return button;
+  }));
+}
+homeButton.addEventListener("click", showHome);
+element("browse", HTMLButtonElement).addEventListener("click", () => {
+  showDirectory();
+  element("chats-title", HTMLHeadingElement).focus();
+});
+element("join", HTMLButtonElement).addEventListener("click", () => {
+  showDirectory();
+  addContact.open = true;
+  inviteInput.focus();
+});
+
 function showChat(contact: string) {
+  showDirectory();
   panelOpen = false;
   if (selected !== contact) text.value = "";
   selected = contact;
@@ -181,11 +266,20 @@ function closeChats(names: string[]) {
 
 function renderDirectory() {
   directoryList.replaceChildren();
+  if (!home.hidden) renderHome();
+  element("session-info", HTMLElement).hidden = !conversations.size;
+  const empty = contacts.size === 0;
+  element("first-chat", HTMLElement).hidden = !empty;
+  search.hidden = empty;
+  element("filters", HTMLElement).hidden = empty;
+  element("close-all", HTMLButtonElement).hidden = !conversations.size;
+  if (empty) return;
   const query = search.value.trim().toLocaleLowerCase();
   for (const active of [true, false]) {
     if ((active && filter === "contacts") || (!active && filter === "active")) continue;
     const group = [...contacts].filter(([contact]) =>
       (filter === "contacts" || conversations.has(contact) === active) && contact.toLocaleLowerCase().includes(query));
+    if (!group.length && filter === "all" && !query) continue;
     const heading = document.createElement("h2");
     heading.textContent = active ? "Active sessions" : "Trusted contacts";
     directoryList.append(heading);
@@ -227,51 +321,74 @@ function render() {
     stopPlayback();
     closePreview();
     fileForm.reset();
-    attach.open = false;
+    setPicker(false);
+    messages.replaceChildren();
     renderedContact = selected;
   }
   chat.hidden = !selected;
+  document.body.classList.toggle("in-chat", Boolean(selected));
+  panelToggle.hidden = !selected;
+  const emptyChat = !conversations.get(selected)?.length;
+  element("first-message", HTMLElement).hidden = !emptyChat;
+  messages.hidden = emptyChat;
+  element("greeting", HTMLHeadingElement).textContent = `Say hello to ${selected}`;
   workspace.classList.toggle("chat-open", Boolean(selected));
   workspace.classList.toggle("panel-open", Boolean(selected && panelOpen));
   panel.inert = Boolean(selected && !panelOpen);
+  chat.inert = Boolean(selected && panelOpen);
   panelToggle.setAttribute("aria-expanded", String(Boolean(selected && panelOpen)));
   panelHide.hidden = !selected;
   element("conversation-title", HTMLHeadingElement).textContent = selected;
   element("chat-avatar", HTMLSpanElement).textContent = initials(selected);
   element("chat-key", HTMLElement).textContent = `Key ${contacts.get(selected) ?? ""}`;
-  const atEnd = messages.scrollHeight - messages.clientHeight - messages.scrollTop < 24;
-  messages.replaceChildren(...(conversations.get(selected) ?? []).map((message) => {
-    const item = document.createElement("li");
-    const body = document.createElement("span");
-    body.textContent = message.text;
-    item.append(body);
-    const file = message.file;
-    if (file) {
-      const open = document.createElement("button");
-      open.type = "button";
-      open.className = "secondary";
-      const voice = file.name === voiceFilename;
-      open.textContent = voice ? "Play voice note" : `Open ${file.name}`;
-      open.addEventListener("click", () => { if (voice) playNote(file); else openFile(file); });
-      item.append(open);
-    }
-    if (message.state) {
-      item.className = "sent";
-      const label = document.createElement("small");
-      label.className = `message-state ${message.state}`;
-      label.textContent = deliveryStates[message.state];
-      item.append(label);
-    }
-    const time = document.createElement("time");
-    time.dateTime = new Date(message.time).toISOString();
-    time.textContent = new Date(message.time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-    item.append(time);
-    return item;
-  }));
-  if (atEnd) messages.scrollTop = messages.scrollHeight;
+  const thread = conversations.get(selected);
+  if (thread && messages.childElementCount < thread.length) {
+    const atEnd = messages.scrollHeight - messages.clientHeight - messages.scrollTop < 32;
+    const additions = thread.slice(messages.childElementCount);
+    messages.append(...additions.map(messageRow));
+    if (atEnd || additions.at(-1)?.state) messages.scrollTop = messages.scrollHeight;
+  }
   sendButton.disabled = !selected || sendButton.form?.getAttribute("aria-busy") === "true";
   addButton.disabled = accept.getAttribute("aria-busy") === "true"
     || !reviewedInvite || !matchesFingerprint(fingerprintInput.value, reviewedInvite.fingerprint);
+}
+
+const deliveryLabels = new WeakMap<Message, HTMLElement>();
+
+function messageRow(message: Message) {
+  const item = document.createElement("li");
+  const body = document.createElement("span");
+  body.textContent = message.text;
+  item.append(body);
+  const file = message.file;
+  if (file) {
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "secondary";
+    const voice = file.name === voiceFilename;
+    open.textContent = voice ? "Play voice note" : `Open ${file.name}`;
+    open.addEventListener("click", () => { if (voice) playNote(file); else openFile(file); });
+    item.append(open);
+  }
+  if (message.state) {
+    item.className = "sent";
+    const label = document.createElement("small");
+    label.className = "message-state";
+    label.textContent = deliveryStates[message.state];
+    item.append(label);
+    deliveryLabels.set(message, label);
+  }
+  const time = document.createElement("time");
+  time.dateTime = new Date(message.time).toISOString();
+  time.textContent = new Date(message.time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  item.append(time);
+  return item;
+}
+
+function setDelivery(message: Message, state: MessageState) {
+  message.state = state;
+  const label = deliveryLabels.get(message);
+  if (label) label.textContent = deliveryStates[state];
 }
 
 function addMessage(contact: string, message: Message) {
@@ -295,8 +412,7 @@ function updateOutgoing(message: OutgoingTextStatus) {
       text: message.text, envelopeId: message.envelopeId, identityHash: message.identityHash, state: message.state,
     });
   } else if (existing.state !== "delivered" && (message.state !== "queued" || existing.state === "queued")) {
-    existing.state = message.state;
-    render();
+    setDelivery(existing, message.state);
   }
 }
 
@@ -304,8 +420,7 @@ function recordDelivery(envelopeId: string, identityHash: string) {
   for (const thread of conversations.values()) {
     const message = thread.find((item) => item.envelopeId === envelopeId && item.identityHash === identityHash);
     if (message) {
-      message.state = "delivered";
-      render();
+      setDelivery(message, "delivered");
       return;
     }
   }
@@ -387,9 +502,13 @@ async function openVault(secret: string, backupFile?: File) {
       await client.initNewAccount();
     }
     await refreshContacts(store);
-    connection = new RelayConnection(client, (state) => { status.textContent = state; });
+    connection = new RelayConnection(client, (state) => {
+      status.textContent = state;
+      status.classList.toggle("connected", state === "Connected");
+    });
     unlocked = { client, directory, store, connection };
     newChat.hidden = false;
+    homeButton.disabled = false;
     element("locked", HTMLElement).hidden = true;
     element("workspace", HTMLDivElement).hidden = false;
     lock.hidden = false;
@@ -399,7 +518,8 @@ async function openVault(secret: string, backupFile?: File) {
       linkedInvite = undefined;
       reviewInvite(uri);
     } else {
-      search.focus();
+      if (profile) element("chats-title", HTMLHeadingElement).focus();
+      else showHome();
     }
 
   } catch (error) {
@@ -472,6 +592,7 @@ function clearReview() {
 }
 
 function reviewInvite(input: string) {
+  showDirectory();
   selected = "";
   text.value = "";
   messageAnnouncement.textContent = "";
@@ -624,7 +745,7 @@ fileForm.addEventListener("submit", (event) => {
   busy(fileForm, async () => {
     const contact = selected;
     const thread = conversations.get(contact);
-    const source = element("attachment", HTMLInputElement).files?.[0];
+    const source = fileInput.files?.[0];
     if (!thread || !source) return;
     if (source.size > MAX_INLINE_FILE_BYTES) throw new Error("Files must be 32 KiB or smaller");
     const file = { name: source.name, bytes: new Uint8Array(await source.arrayBuffer()) };
@@ -632,7 +753,7 @@ fileForm.addEventListener("submit", (event) => {
     await queueChatFile(contact, thread, file);
     if (selected === contact && conversations.get(contact) === thread) {
       fileForm.reset();
-      attach.open = false;
+      setPicker(false);
       text.focus();
     }
   });
@@ -649,16 +770,21 @@ send.addEventListener("submit", (event) => {
   });
 });
 
+const optionsDialog = element("chat-options", HTMLDialogElement);
+element("preferences", HTMLButtonElement).addEventListener("click", () => { optionsDialog.showModal(); });
+element("options-done", HTMLButtonElement).addEventListener("click", () => { optionsDialog.close(); });
 search.addEventListener("input", renderDirectory);
 function togglePanel() {
   if (!selected) return;
   panelOpen = !panelOpen;
+  setPicker(false);
   render();
   if (panelOpen) element("chats-title", HTMLHeadingElement).focus();
   else panelToggle.focus();
 }
 panelToggle.addEventListener("click", togglePanel);
 panelHide.addEventListener("click", togglePanel);
+element("panel-backdrop", HTMLButtonElement).addEventListener("click", togglePanel);
 panel.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && selected && panelOpen) togglePanel();
 });
@@ -669,10 +795,8 @@ for (const button of filters) button.addEventListener("click", () => {
   renderDirectory();
 });
 newChat.addEventListener("click", () => {
-  selected = "";
-  text.value = "";
-  messageAnnouncement.textContent = "";
-  render();
+  showDirectory();
+  if (selected && !panelOpen) togglePanel();
   shareInvite.open = true;
   displayName.focus();
 });
