@@ -1,0 +1,20 @@
+{
+  "name": "@orbit/cli",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": { "orbit": "./dist/main.js" },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "dependencies": {
+    "@orbit/client-sdk": "workspace:*",
+    "@orbit/core": "workspace:*"
+  },
+  "scripts": {
+    "start": "node dist/main.js",
+    "build": "tsc -b",
+    "typecheck": "tsc --noEmit"
+  }
+}
+

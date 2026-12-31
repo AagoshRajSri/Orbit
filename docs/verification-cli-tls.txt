@@ -1,0 +1,139 @@
+v22.13.1
+OpenSSL 3.5.0 8 Apr 2025 (Library: OpenSSL 3.5.0 8 Apr 2025)
+postgres (PostgreSQL) 17.12
+Redis server v=7.0.15 sha=00000000:0 malloc=jemalloc-5.3.0 bits=64 build=d064f9f48c901a92
+
+> orbit-workspace@0.0.0 test /tmp/orbit-local-ci.cRIoGHqF/repo
+> vitest run --reporter=verbose
+
+
+ RUN  v3.2.7 /tmp/orbit-local-ci.cRIoGHqF/repo
+
+ ✓ packages/core/tests/m2_mutation_killers.test.ts > M2 Mutation Killers (>= 90% target across identity, pqxdh, bundles, ratchet, sealedSender) > identity.ts: recovery word bounds, identity binding sig length, and deviceId range boundaries 178ms
+ ✓ packages/core/tests/p2d_hardening.test.ts > P2d Hardening Suite (Tests First) > H1: commitRatchetTransitionAsync awaits persist before zeroizing oldState; sync variant rejects promises 553ms
+ ✓ packages/core/tests/p2f_hardening.test.ts > P2f Hardening Suite (N1–N10, Tests First) > N1: EPK_UPDATE signed record rotation while online, 3 offline rotations, stale/forged rejection, no OTK consumed 661ms
+ ✓ packages/core/tests/m3_mutation_killers.test.ts > M3 Mutation Killers (pushing all 5 core files >= 90%) > identity.ts: validateRecoveryPhrase invalid inputs & OrbitCryptoError on deviceId > 0xffffffff 12ms
+ ✓ packages/core/tests/m3_mutation_killers.test.ts > M3 Mutation Killers (pushing all 5 core files >= 90%) > bundles.ts: exact SPK_GRACE_RETENTION_MS boundary, bad OTK sigs with/without fallback, decode bad flags, inboxId copy 675ms
+ ✓ packages/core/tests/p2e_hardening.test.ts > P2e #1: Initial-message loss, duplication, and seen_init_cache -> sessionId > maps init_tag -> sessionId and processes repeated init envelopes from same identity on existing session 811ms
+ ✓ packages/core/tests/p2d_hardening.test.ts > P2d Hardening Suite (Tests First) > H2: openSealedEnvelope takes no pinnedSender; separate resolver quarantines inbox spoofing without disturbing contact C 281ms
+ ✓ packages/core/tests/p2b_hardening.test.ts > P2b Hardening Suite (Tests First) > 1. SESSION_BREAK on unauthenticated counter gap preserves old state and supports non-destructive needsResync 840ms
+ ✓ apps/relay/tests/relay_p3b.test.ts > P3b Relay Milestone 1 (WS + In-Memory Queue + Auth/PoW/Partitioning) > binds SEND proof validation to the destination and server nonce 21ms
+ ✓ apps/relay/tests/relay_p3b.test.ts > P3b Relay Milestone 1 (WS + In-Memory Queue + Auth/PoW/Partitioning) > rejects a new ID when the dedupe set is full and accepts an existing ID as a duplicate 7ms
+ ✓ packages/core/tests/section68_regressions.test.ts > Master Prompt V2 §6.8 & P1 Spec Regression Tests (Tests-First) > §6.8 #1: pqxdh_blocks_changed_identity_key_until_verified 903ms
+ ✓ packages/core/tests/p2g_freeze.test.ts > Core v1 Freeze Review Round (Items 1–8) > Item 1: restore-safe monotonic bundleSeq and EPK recordSeq survive recovery-phrase restore 942ms
+ ✓ packages/core/tests/m3_mutation_killers.test.ts > M3 Mutation Killers (pushing all 5 core files >= 90%) > pqxdh.ts: no-OTK header roundtrip, pinnedPeer partial mismatch, respond version/suite/prevId, glare last-byte & null-loser 271ms
+ ✓ packages/core/tests/m2_mutation_killers.test.ts > M2 Mutation Killers (>= 90% target across identity, pqxdh, bundles, ratchet, sealedSender) > bundles.ts: verifyPrekeyBundle boundaries, encode/decode OTK flags, and rotation retainUntilMs boundaries 787ms
+ ✓ apps/relay/tests/relay_p3b.test.ts > P3b Relay Milestone 1 (WS + In-Memory Queue + Auth/PoW/Partitioning) > reports aggregate SEND and connection rate limits without retaining peer data in telemetry or the queue 81ms
+ ✓ packages/core/tests/p2c_hardening.test.ts > P2c Hardening Suite (Tests First) > ADR 0003 Option B: static-DH ss_mac authenticates inner+outer fields and checks KEY_CHANGED before ML-KEM decap 983ms
+ ✓ packages/core/tests/p2h_rc2.test.ts > Core v1 rc2 Hardening Suite (Tests First, Items 1–10) > Item 1: prepareOutbound verifies bundle on every path and checks recipient identity against existing session AD 1024ms
+ ✓ packages/core/tests/vectors.test.ts > @orbit/core Known-Answer Test Vectors (orbit_v1_vectors.json) > matches every committed KAT vector byte-for-byte 1092ms
+ ✓ packages/core/tests/p2d_hardening.test.ts > P2d Hardening Suite (Tests First) > M3: ratchetDecrypt preserves needsResync across decrypts until an authenticated new session replaces it 270ms
+ ✓ packages/core/tests/p2e_hardening.test.ts > P2e #1: Initial-message loss, duplication, and seen_init_cache -> sessionId > handles lost init envelope: non-init message fails clearly, and recovery via re-handshake succeeds 308ms
+ ✓ packages/core/tests/p2g_freeze.test.ts > Core v1 Freeze Review Round (Items 1–8) > Item 2: BUNDLE_VALIDITY_MS (14d) separated from ROTATION_INTERVAL_MS (7d); no-option defaults valid through day 13 and 2 rotations 253ms
+ ✓ packages/core/tests/section68_regressions.test.ts > Master Prompt V2 §6.8 & P1 Spec Regression Tests (Tests-First) > §6.8 #2 & Spec Fix #2: pqxdh_rejects_replayed_initial_message_even_without_opk + partitioned cache flood 283ms
+ ✓ packages/core/tests/p2c_hardening.test.ts > P2c Hardening Suite (Tests First) > H1: one-time prekeys (opk, pqOt) are individually signed; invalid sigs are rejected and fallback uses signed last-resort keys 256ms
+ ✓ packages/core/tests/m2_mutation_killers.test.ts > M2 Mutation Killers (>= 90% target across identity, pqxdh, bundles, ratchet, sealedSender) > pqxdh.ts: decodePQXDHHeader flags, CLOCK_SKEW/retainUntilMs boundaries, and glare tie/timeout 345ms
+ ✓ packages/core/tests/p2d_hardening.test.ts > P2d Hardening Suite (Tests First) > M4: glare dual-session receives on both, sends on canonical winner, and retires loser after threshold 225ms
+ ✓ packages/core/tests/p2f_hardening.test.ts > P2f Hardening Suite (N1–N10, Tests First) > N2 & N3: receiveEnvelope discriminated results, identity-tuple hash keying, required sessionId & existingSessions 696ms
+ ✓ packages/core/tests/p2b_hardening.test.ts > P2b Hardening Suite (Tests First) > 2. Sealed init carries and verifies idBindingSig, and enforces receiver-side KEY_CHANGED pinning 527ms
+ ✓ packages/core/tests/p2e_hardening.test.ts > P2e #2 & #5: Required contacts + UNVERIFIED_CLAIM quarantine before OPK/replay mutation > quarantines attacker claiming contact C's inboxId with UNVERIFIED_CLAIM before consuming OPK or replay cache, and real C succeeds 269ms
+ ✓ packages/core/tests/m3_mutation_killers.test.ts > M3 Mutation Killers (pushing all 5 core files >= 90%) > ratchet.ts: previous-chain skip on DH turn, pn/n > MAX_SKIP_PER_CALL, cloneState buffers, DHsPriv mismatch 447ms
+ ✓ packages/core/tests/p2c_hardening.test.ts > P2c Hardening Suite (Tests First) > H2: rotatePrekeyBundle advertises only one-time keys present in returned secrets and succeeds in full handshake 157ms
+ ✓ packages/core/tests/p2g_freeze.test.ts > Core v1 Freeze Review Round (Items 1–8) > Item 3a: pqxdhInitiate requires expectedIdentity + expectedInboxId (or explicit { tofu: true }) verified before ML-KEM encap 269ms
+ ✓ packages/core/tests/p2j_symmetry_sim.test.ts > Core v1 rc4 Symmetry & Model-Based Simulation (Item 2) > supports >= 4 alternating DH ratchet turns in both initiator and responder roles via prepareOutbound/receiveEnvelope 1472ms
+ ✓ packages/core/tests/section68_regressions.test.ts > Master Prompt V2 §6.8 & P1 Spec Regression Tests (Tests-First) > §6.8 #3: pqxdh_and_ratchet_fail_aead_if_sender_or_receiver_identity_swapped 252ms
+ ✓ packages/core/tests/p2d_hardening.test.ts > P2d Hardening Suite (Tests First) > M5: initial message inner payload bucket is capped at 512 B so outer init sealed box always lands in 2048 B 128ms
+ ✓ packages/core/tests/p2h_rc2.test.ts > Core v1 rc2 Hardening Suite (Tests First, Items 1–10) > Item 2: retention covers expiresAtMs + skew + QUEUE_TTL (72h) + MAX_OUTBOX_RETRY_WINDOW (24h) on active & retired keys 457ms
+ ✓ packages/core/tests/p2g_freeze.test.ts > Core v1 Freeze Review Round (Items 1–8) > Item 3b: PartitionedReplayCache enforces per-identity quota separately from global SPK partition cap 1ms
+ ✓ packages/core/tests/p2g_freeze.test.ts > Core v1 Freeze Review Round (Items 1–8) > Item 3c & 3e: pruneGlarePair is pure (returns retiredStates) and rotatePrekeyBundle does not alias opks/pqOts Maps 168ms
+ ✓ packages/core/tests/section68_regressions.test.ts > Master Prompt V2 §6.8 & P1 Spec Regression Tests (Tests-First) > §6.8 #4: bundle_rejects_missing_or_unbound_id_binding_signature 169ms
+ ✓ packages/core/tests/p2f_hardening.test.ts > P2f Hardening Suite (N1–N10, Tests First) > N4: retired remote DH public keys rejected before any X25519 DH work in ratchetDecrypt 261ms
+ ✓ packages/core/tests/p2c_hardening.test.ts > P2c Hardening Suite (Tests First) > M1b-c: cross-context signature separation prevents replaying signatures across IdBind, Bundle, and OTK 218ms
+ ✓ packages/core/tests/m2_mutation_killers.test.ts > M2 Mutation Killers (>= 90% target across identity, pqxdh, bundles, ratchet, sealedSender) > ratchet.ts: cloneState isolation, NO_SENDING_CHAIN, boundary skips/pn, and decodeRatchetState flag errors 334ms
+ ✓ packages/core/tests/p2b_hardening.test.ts > P2b Hardening Suite (Tests First) > 3. Outer sealed-box padding puts init and normal envelopes in identical 2048 B bucket 276ms
+ ✓ packages/core/tests/p2h_rc2.test.ts > Core v1 rc2 Hardening Suite (Tests First, Items 1–10) > Item 3: PendingNonInitBuffer & QuarantineStore enforce global caps, sweep ALL identities, and bound lastUiNotify 190ms
+ ✓ apps/relay/tests/relay_p3b_m2.test.ts > P3b Relay Milestone 2: Redis Lua Queue + Orphan Reaper & Directory API > Redis Lua queue: noeviction check, partitioned quotas, 64 in-flight FIFO & multi-instance chaos reaper (#11, #12, #14, #21) 502ms
+ ✓ packages/core/tests/p2e_hardening.test.ts > P2e #2 & #5: Required contacts + UNVERIFIED_CLAIM quarantine before OPK/replay mutation > M3: forged or unauthenticated init does not replace an existing session nor clear needsResync 409ms
+ ✓ packages/core/tests/p2f_hardening.test.ts > P2f Hardening Suite (N1–N10, Tests First) > N5: synchronous commitRatchetTransition is removed; only commitRatchetTransitionAsync exists 0ms
+ ✓ packages/core/tests/p2f_hardening.test.ts > P2f Hardening Suite (N1–N10, Tests First) > N6: decodeRatchetState enforces assertRatchetInvariants and wipes partially decoded secrets on failure 201ms
+ ✓ packages/core/tests/p2c_hardening.test.ts > P2c Hardening Suite (Tests First) > M2: deterministic randomness helpers live ONLY in @orbit/core/testing, not in package index 1ms
+ ✓ packages/core/tests/p2c_hardening.test.ts > P2c Hardening Suite (Tests First) > M3: monotonic bundleSeq pinning rejects rollbacks and issuedAtMs rejects future-dated bundles 205ms
+ ✓ packages/core/tests/section68_regressions.test.ts > Master Prompt V2 §6.8 & P1 Spec Regression Tests (Tests-First) > §6.8 #5: binary_codec_zero_json_and_canonical_aad_vector_match 14ms
+ ✓ packages/core/tests/section68_regressions.test.ts > Master Prompt V2 §6.8 & P1 Spec Regression Tests (Tests-First) > §6.8 #6: ratchet_state_unchanged_on_tampered_ciphertext_or_header 260ms
+ ✓ apps/relay/tests/relay_p3b.test.ts > P3b Relay Milestone 1 (WS + In-Memory Queue + Auth/PoW/Partitioning) > enforces OWNER vs SEND separation, origin canonicalization, tls-exporter guard, and 4001 supersede 938ms
+ ✓ packages/core/tests/p2b_hardening.test.ts > P2b Hardening Suite (Tests First) > 4. Public index exports no caller-supplied nonce override or deterministic test RNG 2ms
+ ✓ packages/core/tests/p2b_hardening.test.ts > P2b Hardening Suite (Tests First) > 6. pqxdhRespond returns key copies and completeInitialHandshake commits replay/OTK atomically only after AEAD 272ms
+ ✓ packages/core/tests/p2f_hardening.test.ts > P2f Hardening Suite (N1–N10, Tests First) > N7: single outward OrbitEnvelopeError hides internal failure stages 170ms
+ ✓ packages/core/tests/m3_mutation_killers.test.ts > M3 Mutation Killers (pushing all 5 core files >= 90%) > sealedSender.ts: bucket boundaries, idBindingSig/ssMac tamper, deviceId contact mismatch, no-OTK completeInitialHandshake 590ms
+ ✓ packages/core/tests/p2c_hardening.test.ts > P2c Hardening Suite (Tests First) > M4: Ed25519 enforces strict RFC 8032 (zip215: false) and rejects small-order public keys 22ms
+ ✓ packages/core/tests/p2c_hardening.test.ts > P2c Hardening Suite (Tests First) > Low: validates deviceId, wraps writeU64 errors, copies BinaryWriter inputs, binds inboxId into bundles 172ms
+ ✓ packages/core/tests/m2_mutation_killers.test.ts > M2 Mutation Killers (>= 90% target across identity, pqxdh, bundles, ratchet, sealedSender) > sealedSender.ts: pad/unpad boundaries, CLOCK_SKEW/retainUntilMs, and repeated-init identity mismatch 399ms
+ ✓ apps/relay/tests/relay_p3b.test.ts > P3b Relay Milestone 1 (WS + In-Memory Queue + Auth/PoW/Partitioning) > enforces PoW, queue partitioning, token revocation, global budget, dedupe, max payload, and disconnect reclaim 136ms
+ ✓ packages/core/tests/section68_regressions.test.ts > Master Prompt V2 §6.8 & P1 Spec Regression Tests (Tests-First) > §6.8 #7: ratchet_handles_initial_message_with_nonzero_pn_without_crash 200ms
+ ✓ packages/core/tests/p2b_hardening.test.ts > P2b Hardening Suite (Tests First) > 7. Transactional state lifecycle: persist -> zeroizeOld, with crash-before-persist preserving old state 199ms
+ ✓ packages/core/tests/p2e_hardening.test.ts > P2e #3: Bundle 30-day validity, 7-day rotation, and 8-day offline EPK/SPK grace > keeps bundle valid up to 30 days, rotates every 7 days, and lets an 8-day offline recipient open prior EPK/SPK 366ms
+ ✓ packages/core/tests/p2g_freeze.test.ts > Core v1 Freeze Review Round (Items 1–8) > Item 3f: verifyRecoveryWords rejects duplicate indices and mismatched requested set 3ms
+ ✓ packages/core/tests/p2g_freeze.test.ts > Core v1 Freeze Review Round (Items 1–8) > Items 4, 5 & 6: prepareOutbound + handshake state machine + bounded pending non-init & quarantine rate limiting 567ms
+ ✓ apps/relay/tests/relay_p3b.test.ts > P3b Relay Milestone 1 (WS + In-Memory Queue + Auth/PoW/Partitioning) > rejects auth timestamp skew > 60s (#20), enforces 64 in-flight FIFO + 1h ts bucket (#21), idle timeout & maxConnections (#22) 285ms
+ ✓ packages/core/tests/p2f_hardening.test.ts > P2f Hardening Suite (N1–N10, Tests First) > N9: 14-day bundle validity, 7-day rotation, and >= 2 retired key generations kept until bundle expiry + skew 300ms
+ ✓ packages/core/tests/p2f_hardening.test.ts > P2f Hardening Suite (N1–N10, Tests First) > N10: computeInitialReplayTag binds spkId, opkId, and pqKeyId 2ms
+ ✓ packages/core/tests/m1_mutation_killers.test.ts > M1 Mutation Killers (identity, bundles, pqxdh, ratchet, sealedSender) > identity: mnemonic validation, recovery words, bounds, and sorting 200ms
+ ✓ packages/core/tests/p2g_freeze.test.ts > Core v1 Freeze Review Round (Items 1–8) > Item 7: EPK_UPDATE binds protocolVersion, suiteId, deviceId, inboxId, epkId, epkPub, expiresAtMs, recordSeq and rejects cross-context 181ms
+ ✓ packages/core/tests/section68_regressions.test.ts > Master Prompt V2 §6.8 & P1 Spec Regression Tests (Tests-First) > §6.8 #8 & Spec Fix #1: ratchet_rejects_stale_counter_evicts_at_cap_and_signals_SESSION_BREAK 270ms
+ ✓ packages/core/tests/p2b_hardening.test.ts > P2b Hardening Suite (Tests First) > 9. Glare tie-breaker picks lexicographically smaller IK_sig_pub deterministically 1ms
+ ✓ packages/core/tests/p2b_hardening.test.ts > P2b Hardening Suite (Tests First) > 10. Minor checks: DHsPub mismatch on decodeRatchetState, rejection sampling, explicit sealEnvelope token/pow 226ms
+ ✓ packages/core/tests/p2d_hardening.test.ts > P2d Hardening Suite (Tests First) > Low: rejects deviceId 0 everywhere and domain-separates computeInitialReplayTag 39ms
+ ✓ packages/core/tests/p2d_hardening.test.ts > P2d Hardening Suite (Tests First) > P3a-6a: maximum-size 65,534 B inner payload seals and opens end-to-end within 73,728 B relay frame cap 889ms
+ ✓ packages/core/tests/p2b_hardening.test.ts > P2b Hardening Suite (Tests First) > 11. Official NIST ACVP FIPS 203 ML-KEM-768 vectors (KeyGen, Encap, Decap) 34ms
+ ✓ packages/core/tests/m4_mutation_killers.test.ts > M4 Mutation Killers (ratchet.ts & sealedSender.ts >= 90%) > ratchet.ts: assertRatchetInvariants branches, retiredRemoteDhPubs roundtrip & 64-cap eviction, CLOCK_SKEW boundary 2408ms
+ ✓ packages/core/tests/p2e_hardening.test.ts > P2e #4: commitRatchetTransitionAsync preserves old state on async failure > preserves old state and zeroizes newState when async persistence fails 90ms
+ ✓ packages/core/tests/p2e_hardening.test.ts > P2e #6: First-message size (short handshake message + follow-up content) > allows short init message within 512 B bucket followed by large content message, and rejects oversized init payload 262ms
+ ✓ packages/core/tests/p2h_rc2.test.ts > Core v1 rc2 Hardening Suite (Tests First, Items 1–10) > Item 4 & 6: Handshake state machine (split >512 B, hello lost/dup, content before hello, peer timeout, glare crossing inits) 876ms
+ ✓ packages/core/tests/p2g_freeze.test.ts > Core v1 Freeze Review Round (Items 1–8) > Item 8: N4 straggler in MKSKIPPED decrypts after DH turn, x25519 spy fires on new DH, N6 zeros actual decoded buffers 250ms
+ ✓ packages/core/tests/p2e_hardening.test.ts > P2e #7: Tightened decodeSealedEnvelope cap and duplicate skipped-key rejection > rejects sealedCiphertext exceeding MAX_SEALED_OUTER_FRAME + AEAD_TAG_BYTES 4ms
+ ✓ packages/core/tests/p2e_hardening.test.ts > P2e #7: Tightened decodeSealedEnvelope cap and duplicate skipped-key rejection > rejects duplicate skipped-key entries in decodeRatchetState 93ms
+ ✓ packages/core/tests/m1_mutation_killers.test.ts > M1 Mutation Killers (identity, bundles, pqxdh, ratchet, sealedSender) > bundles: encode/decode roundtrips, expiry bounds, OTK fallback, and rotation zeroization 311ms
+ ✓ packages/core/tests/section68_regressions.test.ts > Master Prompt V2 §6.8 & P1 Spec Regression Tests (Tests-First) > §6.8 #9 & Seed Isolation: zeroizes temp keys & exposes NO seed derivation path for prekeys/ratchet 349ms
+ ✓ apps/relay/tests/relay_p3b_m2.test.ts > P3b Relay Milestone 2: Redis Lua Queue + Orphan Reaper & Directory API > Directory HTTP API (#16, #17, #23): PoW register, bundle_seq, OTK pop vs last-resort, revoke, delete, rotate, <5ms cache-miss 990ms
+ ✓ packages/core/tests/p2d_hardening.test.ts > P2d Hardening Suite (Tests First) > M1-extra: kills remaining boundary mutants across pqxdh, sealedSender, and ratchet 372ms
+ ✓ packages/core/tests/m1_mutation_killers.test.ts > M1 Mutation Killers (identity, bundles, pqxdh, ratchet, sealedSender) > pqxdh: replay cache lifecycle, header errors, retained keys, and glare bounds 296ms
+ ✓ packages/core/tests/section68_regressions.test.ts > Master Prompt V2 §6.8 & P1 Spec Regression Tests (Tests-First) > §6.8 #10: bundle_enforces_spk_expiry_retains_prev_and_uses_last_resort_pq 72ms
+ ✓ packages/core/tests/section68_regressions.test.ts > Master Prompt V2 §6.8 & P1 Spec Regression Tests (Tests-First) > §6.8 #12: pqxdh_fails_closed_on_mlkem_error_never_falls_back_classical 159ms
+ ✓ packages/core/tests/m4_mutation_killers.test.ts > M4 Mutation Killers (ratchet.ts & sealedSender.ts >= 90%) > sealedSender.ts: receiveEnvelope branches (SESSION_BREAK, duplicate, non-init on existing, wrappers) & prepareOutbound/buffers 530ms
+ ✓ apps/relay/tests/relay_p3b_m2.test.ts > P3b Relay Milestone 2: Redis Lua Queue + Orphan Reaper & Directory API > refuses startup when Redis snapshot persistence is enabled 139ms
+ ✓ packages/core/tests/p2d_hardening.test.ts > P2d Hardening Suite (Tests First) > M1-survivors: kills ratchet, bundles, and sealedSender boundary survivors 255ms
+ ✓ packages/core/tests/p2h_rc2.test.ts > Core v1 rc2 Hardening Suite (Tests First, Items 1–10) > Item 5, 7, 8, 9 & 10: replay quota, undecryptable vs duplicate, EPK_UPDATE inbox check, seq plausibility, hygiene 568ms
+ ✓ packages/core/tests/m1_mutation_killers.test.ts > M1 Mutation Killers (identity, bundles, pqxdh, ratchet, sealedSender) > ratchet & sealedSender: outer padding buckets, state decode errors, and non-init handshake guard 198ms
+ ✓ packages/relay-protocol/tests/codec.test.ts > @orbit/relay-protocol framing codec & vectors (P3b) > matches committed relay framing KAT vectors 7ms
+ ✓ packages/relay-protocol/tests/codec.test.ts > @orbit/relay-protocol framing codec & vectors (P3b) > canonicalizes relay origins and rejects non-zero reserved byte, unknown flags, and oversized payloads 4ms
+ ✓ packages/core/tests/section68_regressions.test.ts > Master Prompt V2 §6.8 & P1 Spec Regression Tests (Tests-First) > §6.8 #13 & Spec Fix #3: sealed_sender_hides_sender_uses_rotating_epk_env_and_isolates_ik_dh 231ms
+ ✓ packages/core/tests/openssl_interop.test.ts > OpenSSL >= 3.5 CLI ML-KEM-768 Interop > interoperates OpenSSL >= 3.5 ML-KEM-768 encap/decap in both directions with @noble/post-quantum 223ms
+ ✓ packages/relay-protocol/tests/scaffold.test.ts > @orbit/relay-protocol scaffold > exports P0 scaffold marker 4ms
+ ✓ packages/core/tests/p2i_rc3.test.ts > Core v1 rc3 Hardening Suite (Items 1, 2 & 5) > Item 1: verifyRecoveryWords requires expectedIndices (old 2-arg signature does not compile) 9ms
+ ✓ packages/core/tests/p2i_rc3.test.ts > Core v1 rc3 Hardening Suite (Items 1, 2 & 5) > Item 2: prepareOutbound requires finite non-negative handshakeStartedAtMs whenever awaitingFirstReply is true 932ms
+ ✓ packages/client-sdk/tests/vault_v1.test.ts > Client SDK Tier-1 Vault Format (ORBV v1) KAT & Negative Tests > matches ORBV v1 raw-key and Argon2id KAT vectors byte-for-byte 149ms
+ ✓ packages/core/tests/section68_regressions.test.ts > Master Prompt V2 §6.8 & P1 Spec Regression Tests (Tests-First) > Spec Fix #4: Delivery receipt user setting & outbox retry decoupling 2ms
+ ✓ packages/core/tests/section68_regressions.test.ts > Master Prompt V2 §6.8 & P1 Spec Regression Tests (Tests-First) > Spec §5: Enforces MAX_SKIPPED_GLOBAL=1000 FIFO eviction and 7d skipped-key TTL expiry 836ms
+ ✓ packages/core/tests/scaffold.test.ts > @orbit/core module baseline > exports protocol version and suite id 3ms
+ ✓ packages/client-sdk/tests/vault_v1.test.ts > Client SDK Tier-1 Vault Format (ORBV v1) KAT & Negative Tests > rejects wrong password, tampered blob, truncated blob, and old/unsupported format versions 51ms
+ ✓ packages/client-sdk/tests/scaffold.test.ts > @orbit/client-sdk scaffold > resolves workspace project references 4ms
+ ✓ packages/core/tests/p2i_rc3.test.ts > Core v1 rc3 Hardening Suite (Items 1, 2 & 5) > Item 5: Glare ownership — persist glarePair via commitRatchetTransitionAsync, pruneGlarePair -> persist -> zeroize, crash-safe 639ms
+ ✓ packages/core/tests/m4_mutation_killers.test.ts > M4 Mutation Killers (ratchet.ts & sealedSender.ts >= 90%) > pqxdh.ts & sealedSender.ts: replay cache quotas/getSessionId, PendingNonInitBuffer byte/TTL bounds, QuarantineStore sweep, prepareOutbound & glare 1787ms
+ ✓ packages/client-sdk/tests/persistent_outbox.test.ts > recovers the persisted ratchet and exact outbox envelope after a disconnect before ACK 1168ms
+ ✓ packages/core/tests/p2i_rc3.test.ts > Core v1 rc3 Hardening Suite (Items 1, 2 & 5) > Item 6 (E2E fix): prepareOutbound accepts responder-side sessionState.ad (buildAssociatedData(initiator, responder)) 351ms
+ ✓ packages/core/tests/m4_mutation_killers.test.ts > M4 Mutation Killers (ratchet.ts & sealedSender.ts >= 90%) > sealedSender.ts: PendingNonInitBuffer & QuarantineStore eviction, sweep, and rate-limit boundaries 155ms
+ ✓ packages/core/tests/fuzz.test.ts > @orbit/core binary parser & decrypt fuzz harness > never crashes or mutates state on 2,000+ malformed/truncated/random inputs 1511ms
+ ✓ packages/client-sdk/tests/e2e_client.test.ts > Client SDK E2E Acceptance Test (Two Clients + Live Relay) > invite -> handshake -> messages both ways -> offline delivery -> relay restart -> key rotation -> session break recovery 1837ms
+ ✓ packages/core/tests/m4_mutation_killers.test.ts > M4 Mutation Killers (ratchet.ts & sealedSender.ts >= 90%) > sealedSender.ts: receiveEnvelope glare both sides, non-SESSION_BREAK rethrow, and initTag identityHash mismatch 433ms
+ ✓ packages/core/tests/m4_mutation_killers.test.ts > M4 Mutation Killers (ratchet.ts & sealedSender.ts >= 90%) > sealedSender.ts: prepareOutbound with existing sessionState guards, deviceId=2 EPK_UPDATE, runtime arg checks, and OPK/PQ zeroization 407ms
+ ✓ packages/core/tests/m4_mutation_killers.test.ts > M4 Mutation Killers (ratchet.ts & sealedSender.ts >= 90%) > bundles.ts & pqxdh.ts: nextMonotonicSeq bounds, exact baseId offsets, verifyPrekeyBundle boundaries, and pqxdhRespond/glare boundaries 434ms
+ ✓ packages/core/tests/p2j_symmetry_sim.test.ts > Core v1 rc4 Symmetry & Model-Based Simulation (Item 2) > fast-check stateful model simulation: loss, dup, reorder, delay, rotation, restart, glare via prepareOutbound/receiveEnvelope only 5183ms
+ ✓ packages/core/tests/m4_mutation_killers.test.ts > M4 Mutation Killers (ratchet.ts & sealedSender.ts >= 90%) > rc4 survivor killers: pqxdh hasOpk=false/2/missing, handshakeStartedAtMs=0 & non-number, TOFU quota, and buffer-ref zeroization 645ms
+ ✓ packages/core/tests/properties.test.ts > @orbit/core property-based tests (fast-check) > handles arbitrary send turns, out-of-order delivery within skip cap, drops, duplicates, and serialization 3791ms
+ ✓ packages/core/tests/properties.test.ts > @orbit/core property-based tests (fast-check) > safety numbers are symmetric and stable across byte patterns 1737ms
+ ✓ apps/relay/tests/relay_p3b_m2.test.ts > P3b Relay Milestone 2: Redis Lua Queue + Orphan Reaper & Directory API > runs PostgreSQL migrations, exchanges CLI messages over TLS, supersedes owners, and drains live traffic on SIGTERM 18981ms
+
+ Test Files  27 passed (27)
+      Tests  123 passed (123)
+   Start at  17:00:07
+   Duration  23.41s (transform 4.07s, setup 0ms, collect 20.46s, tests 76.32s, environment 20ms, prepare 7.41s)

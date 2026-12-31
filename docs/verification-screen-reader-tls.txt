@@ -1,0 +1,9 @@
+Local Windows browser test with NVDA 2026.3.3 AMD64 and a disposable loopback TLS relay.
+The test checked utterances in NVDA's speech log. This excerpt records assertions without retaining raw speech logs or test invites.
+
+PASS: verified two browser invites and delivered the first message against the loopback TLS relay
+NVDA speech verified: verification heading
+NVDA speech verified: fingerprint instructions
+NVDA speech verified: mismatch feedback
+NVDA speech verified: match feedback
+NVDA speech verified: incoming message

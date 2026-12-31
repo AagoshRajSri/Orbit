@@ -1,0 +1,12 @@
+{
+  "files": [],
+  "references": [
+    { "path": "packages/core" },
+    { "path": "packages/relay-protocol" },
+    { "path": "packages/client-sdk" },
+    { "path": "apps/relay" },
+    { "path": "apps/cli" },
+    { "path": "apps/web" }
+  ]
+}
+

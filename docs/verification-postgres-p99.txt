@@ -1,0 +1,15 @@
+
+ RUN  v3.2.7 /tmp/orbit-local-ci.nYl3ARsL/repo
+
+stdout | apps/relay/tests/relay_p3b_m2.test.ts > P3b Relay Milestone 2: Redis Lua Queue + Orphan Reaper & Directory API > runs PostgreSQL migrations and concurrent prekey claims, supersedes across relay instances, and drains live traffic on SIGTERM
+PostgreSQL token-cache misses, n=1000, p50=0.290 ms, p95=0.521 ms, p99=0.699 ms
+
+ ↓ apps/relay/tests/relay_p3b_m2.test.ts > P3b Relay Milestone 2: Redis Lua Queue + Orphan Reaper & Directory API > Redis Lua queue: noeviction check, partitioned quotas, 64 in-flight FIFO & multi-instance chaos reaper (#11, #12, #14, #21)
+ ↓ apps/relay/tests/relay_p3b_m2.test.ts > P3b Relay Milestone 2: Redis Lua Queue + Orphan Reaper & Directory API > Directory HTTP API (#16, #17, #23): PoW register, bundle_seq, OTK pop vs last-resort, revoke, delete, rotate, <5ms cache-miss
+ ↓ apps/relay/tests/relay_p3b_m2.test.ts > P3b Relay Milestone 2: Redis Lua Queue + Orphan Reaper & Directory API > refuses startup when Redis snapshot persistence is enabled
+ ✓ apps/relay/tests/relay_p3b_m2.test.ts > P3b Relay Milestone 2: Redis Lua Queue + Orphan Reaper & Directory API > runs PostgreSQL migrations and concurrent prekey claims, supersedes across relay instances, and drains live traffic on SIGTERM 14943ms
+
+ Test Files  1 passed (1)
+      Tests  1 passed | 3 skipped (4)
+   Start at  16:50:49
+   Duration  15.88s (transform 290ms, setup 0ms, collect 504ms, tests 14.96s, environment 0ms, prepare 123ms)

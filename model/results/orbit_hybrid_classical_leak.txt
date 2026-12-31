@@ -1,0 +1,458 @@
+Source git HEAD: c74f088dee9f119dc181d54a1f047edb05689262
+Linear part:
+exp(exp(g,x),y) = exp(exp(g,y),x)
+Completing equations...
+Completed equations:
+exp(exp(g,x),y) = exp(exp(g,y),x)
+Convergent part: No equation.
+Process 0 (that is, the initial process):
+{1}new idA: inbox_id;
+{2}new ikA_sig: ssk;
+{3}new ikA_dh: sk;
+{4}new idB: inbox_id;
+{5}new ikB_sig: ssk;
+{6}new ikB_dh: sk;
+{7}new spkB: sk;
+{8}new epkEnvB: sk;
+{9}new opkB: sk;
+{10}new pqB: kem_sk;
+{11}new ekA: sk;
+{12}new dhsA: sk;
+{13}new ek_ss: sk;
+{14}out(c, (idA,idB,ikA_sig,ikA_dh,ikB_sig,ikB_dh,spkB,epkEnvB,opkB,ekA,dhsA,ek_ss,kem_pub(pqB)));
+(
+    {15}new r_pq: seed;
+    {16}new m1: bitstring;
+    {17}let ct_kem: bitstring = kem_encap_ct(kem_pub(pqB),r_pq) in
+    {18}let sk_root: key = kdf_pqxdh(exp(exp(g,spkB),ikA_dh),exp(exp(g,ikB_dh),ekA),exp(exp(g,spkB),ekA),exp(exp(g,opkB),ekA),kem_encap_ss(kem_pub(pqB),r_pq),(vk(ikA_sig),exp(g,ikA_dh),vk(ikB_sig),exp(g,ikB_dh),exp(g,spkB),exp(g,epkEnvB),exp(g,opkB),kem_pub(pqB),exp(g,ekA),ct_kem)) in
+    {19}let ad: bitstring = (vk(ikA_sig),exp(g,ikA_dh),vk(ikB_sig),exp(g,ikB_dh)) in
+    {20}let dhsA_pub: G = exp(g,dhsA) in
+    {21}let mk1: key = kdf_ck_mk(kdf_rk_chain(sk_root,exp(exp(g,spkB),dhsA))) in
+    {22}event SendHybridClassicalLeak(m1);
+    {23}let inner1: bitstring = aead_enc(mk1,m1,(ad,dhsA_pub)) in
+    {24}let ek_ss_pub: G = exp(g,ek_ss) in
+    {25}let k_ss: key = kdf_ss(exp(exp(g,epkEnvB),ek_ss),idB,ek_ss_pub) in
+    {26}let id_bind_sig: bitstring = sign((vk(ikA_sig),exp(g,ikA_dh)),ikA_sig) in
+    {27}let k_mac: key = kdf_ss_mac(exp(exp(g,ikB_dh),ikA_dh),ek_ss_pub,vk(ikA_sig),exp(g,ikA_dh),vk(ikB_sig),exp(g,ikB_dh)) in
+    {28}let ss_mac: bitstring = hmac(k_mac,(idB,ek_ss_pub,idA,vk(ikA_sig),exp(g,ikA_dh),id_bind_sig,exp(g,ekA),ct_kem,dhsA_pub,inner1)) in
+    {29}let sealed_ct: bitstring = aead_enc(k_ss,(idA,vk(ikA_sig),exp(g,ikA_dh),id_bind_sig,ss_mac,exp(g,ekA),ct_kem,dhsA_pub,inner1),(idB,ek_ss_pub)) in
+    {30}out(c, (idB,ek_ss_pub,sealed_ct))
+) | (
+    {31}in(c, (=idB,ek_ss_pub_1: G,sealed_ct_1: bitstring));
+    {32}let (idA_claim: inbox_id,ikA_sig_pub: spk,ikA_dh_pub: G,id_bind_sig_1: bitstring,ss_mac_1: bitstring,ekA_pub: G,ct_kem_1: bitstring,dhsA_pub_1: G,inner1_1: bitstring) = aead_dec(sealed_ct_1,kdf_ss(exp(ek_ss_pub_1,epkEnvB),idB,ek_ss_pub_1),(idB,ek_ss_pub_1)) in
+    {33}let (=ikA_sig_pub,=ikA_dh_pub) = checksign(id_bind_sig_1,ikA_sig_pub) in
+    {34}if ((ikA_sig_pub = vk(ikA_sig)) && (ikA_dh_pub = exp(g,ikA_dh))) then
+    {35}let k_mac_1: key = kdf_ss_mac(exp(ikA_dh_pub,ikB_dh),ek_ss_pub_1,ikA_sig_pub,ikA_dh_pub,vk(ikB_sig),exp(g,ikB_dh)) in
+    {36}if (ss_mac_1 = hmac(k_mac_1,(idB,ek_ss_pub_1,idA_claim,ikA_sig_pub,ikA_dh_pub,id_bind_sig_1,ekA_pub,ct_kem_1,dhsA_pub_1,inner1_1))) then
+    {37}let sk_root_1: key = kdf_pqxdh(exp(ikA_dh_pub,spkB),exp(ekA_pub,ikB_dh),exp(ekA_pub,spkB),exp(ekA_pub,opkB),kem_decap(ct_kem_1,pqB),(ikA_sig_pub,ikA_dh_pub,vk(ikB_sig),exp(g,ikB_dh),exp(g,spkB),exp(g,epkEnvB),exp(g,opkB),kem_pub(pqB),ekA_pub,ct_kem_1)) in
+    {38}let ad_1: bitstring = (ikA_sig_pub,ikA_dh_pub,vk(ikB_sig),exp(g,ikB_dh)) in
+    {39}let mk1_1: key = kdf_ck_mk(kdf_rk_chain(sk_root_1,exp(dhsA_pub_1,spkB))) in
+    {40}let m1_1: bitstring = aead_dec(inner1_1,mk1_1,(ad_1,dhsA_pub_1)) in
+    {41}event RecvHybridClassicalLeak(m1_1)
+)
+
+--  Process 1 (that is, process 0, with let moved downwards):
+{1}new idA: inbox_id;
+{2}new ikA_sig: ssk;
+{3}new ikA_dh: sk;
+{4}new idB: inbox_id;
+{5}new ikB_sig: ssk;
+{6}new ikB_dh: sk;
+{7}new spkB: sk;
+{8}new epkEnvB: sk;
+{9}new opkB: sk;
+{10}new pqB: kem_sk;
+{11}new ekA: sk;
+{12}new dhsA: sk;
+{13}new ek_ss: sk;
+{14}out(c, (idA,idB,ikA_sig,ikA_dh,ikB_sig,ikB_dh,spkB,epkEnvB,opkB,ekA,dhsA,ek_ss,kem_pub(pqB)));
+(
+    {15}new r_pq: seed;
+    {16}new m1: bitstring;
+    {22}event SendHybridClassicalLeak(m1);
+    {24}let ek_ss_pub: G = exp(g,ek_ss) in
+    {27}let k_mac: key = kdf_ss_mac(exp(exp(g,ikB_dh),ikA_dh),ek_ss_pub,vk(ikA_sig),exp(g,ikA_dh),vk(ikB_sig),exp(g,ikB_dh)) in
+    {26}let id_bind_sig: bitstring = sign((vk(ikA_sig),exp(g,ikA_dh)),ikA_sig) in
+    {17}let ct_kem: bitstring = kem_encap_ct(kem_pub(pqB),r_pq) in
+    {18}let sk_root: key = kdf_pqxdh(exp(exp(g,spkB),ikA_dh),exp(exp(g,ikB_dh),ekA),exp(exp(g,spkB),ekA),exp(exp(g,opkB),ekA),kem_encap_ss(kem_pub(pqB),r_pq),(vk(ikA_sig),exp(g,ikA_dh),vk(ikB_sig),exp(g,ikB_dh),exp(g,spkB),exp(g,epkEnvB),exp(g,opkB),kem_pub(pqB),exp(g,ekA),ct_kem)) in
+    {21}let mk1: key = kdf_ck_mk(kdf_rk_chain(sk_root,exp(exp(g,spkB),dhsA))) in
+    {20}let dhsA_pub: G = exp(g,dhsA) in
+    {19}let ad: bitstring = (vk(ikA_sig),exp(g,ikA_dh),vk(ikB_sig),exp(g,ikB_dh)) in
+    {23}let inner1: bitstring = aead_enc(mk1,m1,(ad,dhsA_pub)) in
+    {28}let ss_mac: bitstring = hmac(k_mac,(idB,ek_ss_pub,idA,vk(ikA_sig),exp(g,ikA_dh),id_bind_sig,exp(g,ekA),ct_kem,dhsA_pub,inner1)) in
+    {25}let k_ss: key = kdf_ss(exp(exp(g,epkEnvB),ek_ss),idB,ek_ss_pub) in
+    {29}let sealed_ct: bitstring = aead_enc(k_ss,(idA,vk(ikA_sig),exp(g,ikA_dh),id_bind_sig,ss_mac,exp(g,ekA),ct_kem,dhsA_pub,inner1),(idB,ek_ss_pub)) in
+    {30}out(c, (idB,ek_ss_pub,sealed_ct))
+) | (
+    {31}in(c, (=idB,ek_ss_pub_1: G,sealed_ct_1: bitstring));
+    {32}let (idA_claim: inbox_id,ikA_sig_pub: spk,ikA_dh_pub: G,id_bind_sig_1: bitstring,ss_mac_1: bitstring,ekA_pub: G,ct_kem_1: bitstring,dhsA_pub_1: G,inner1_1: bitstring) = aead_dec(sealed_ct_1,kdf_ss(exp(ek_ss_pub_1,epkEnvB),idB,ek_ss_pub_1),(idB,ek_ss_pub_1)) in
+    {33}let (=ikA_sig_pub,=ikA_dh_pub) = checksign(id_bind_sig_1,ikA_sig_pub) in
+    {34}if ((ikA_sig_pub = vk(ikA_sig)) && (ikA_dh_pub = exp(g,ikA_dh))) then
+    {35}let k_mac_1: key = kdf_ss_mac(exp(ikA_dh_pub,ikB_dh),ek_ss_pub_1,ikA_sig_pub,ikA_dh_pub,vk(ikB_sig),exp(g,ikB_dh)) in
+    {36}if (ss_mac_1 = hmac(k_mac_1,(idB,ek_ss_pub_1,idA_claim,ikA_sig_pub,ikA_dh_pub,id_bind_sig_1,ekA_pub,ct_kem_1,dhsA_pub_1,inner1_1))) then
+    {37}let sk_root_1: key = kdf_pqxdh(exp(ikA_dh_pub,spkB),exp(ekA_pub,ikB_dh),exp(ekA_pub,spkB),exp(ekA_pub,opkB),kem_decap(ct_kem_1,pqB),(ikA_sig_pub,ikA_dh_pub,vk(ikB_sig),exp(g,ikB_dh),exp(g,spkB),exp(g,epkEnvB),exp(g,opkB),kem_pub(pqB),ekA_pub,ct_kem_1)) in
+    {39}let mk1_1: key = kdf_ck_mk(kdf_rk_chain(sk_root_1,exp(dhsA_pub_1,spkB))) in
+    {38}let ad_1: bitstring = (ikA_sig_pub,ikA_dh_pub,vk(ikB_sig),exp(g,ikB_dh)) in
+    {40}let m1_1: bitstring = aead_dec(inner1_1,mk1_1,(ad_1,dhsA_pub_1)) in
+    {41}event RecvHybridClassicalLeak(m1_1)
+)
+
+-- Query not (event(SendHybridClassicalLeak(m1_2)) && attacker_bitstring(m1_2)) in process 1.
+Translating the process into Horn clauses...
+Completing...
+200 rules inserted. Base: 199 rules (119 with conclusion selected). Queue: 163 rules.
+400 rules inserted. Base: 398 rules (225 with conclusion selected). Queue: 204 rules.
+600 rules inserted. Base: 598 rules (225 with conclusion selected). Queue: 204 rules.
+800 rules inserted. Base: 798 rules (225 with conclusion selected). Queue: 162 rules.
+1000 rules inserted. Base: 836 rules (225 with conclusion selected). Queue: 102 rules.
+1200 rules inserted. Base: 430 rules (225 with conclusion selected). Queue: 102 rules.
+1400 rules inserted. Base: 443 rules (290 with conclusion selected). Queue: 32 rules.
+Starting query not (event(SendHybridClassicalLeak(m1_2)) && attacker_bitstring(m1_2))
+RESULT not (event(SendHybridClassicalLeak(m1_2)) && attacker_bitstring(m1_2)) is true.
+-- Query not event(RecvHybridClassicalLeak(m1_2)) in process 1.
+Translating the process into Horn clauses...
+Completing...
+200 rules inserted. Base: 199 rules (119 with conclusion selected). Queue: 292 rules.
+400 rules inserted. Base: 399 rules (224 with conclusion selected). Queue: 334 rules.
+600 rules inserted. Base: 598 rules (224 with conclusion selected). Queue: 333 rules.
+800 rules inserted. Base: 798 rules (224 with conclusion selected). Queue: 333 rules.
+1000 rules inserted. Base: 997 rules (224 with conclusion selected). Queue: 333 rules.
+1200 rules inserted. Base: 1197 rules (224 with conclusion selected). Queue: 283 rules.
+1400 rules inserted. Base: 1395 rules (224 with conclusion selected). Queue: 231 rules.
+1600 rules inserted. Base: 1391 rules (225 with conclusion selected). Queue: 230 rules.
+1800 rules inserted. Base: 1489 rules (225 with conclusion selected). Queue: 230 rules.
+2000 rules inserted. Base: 1077 rules (225 with conclusion selected). Queue: 230 rules.
+2200 rules inserted. Base: 1266 rules (290 with conclusion selected). Queue: 187 rules.
+2400 rules inserted. Base: 1440 rules (290 with conclusion selected). Queue: 160 rules.
+2600 rules inserted. Base: 1640 rules (290 with conclusion selected). Queue: 160 rules.
+2800 rules inserted. Base: 1808 rules (290 with conclusion selected). Queue: 96 rules.
+3000 rules inserted. Base: 1945 rules (290 with conclusion selected). Queue: 35 rules.
+Starting query not event(RecvHybridClassicalLeak(m1_2))
+goal reachable: attacker_bitstring(m1_2) -> event(RecvHybridClassicalLeak(m1_2))
+
+Derivation:
+
+1. The attacker has some term ek_ss_pub_2.
+attacker_G(ek_ss_pub_2).
+
+2. The message (idA[],idB[],ikA_sig[],ikA_dh[],ikB_sig[],ikB_dh[],spkB[],epkEnvB[],opkB[],ekA[],dhsA[],ek_ss[],kem_pub(pqB[])) may be sent to the attacker at output {14}.
+attacker_bitstring((idA[],idB[],ikA_sig[],ikA_dh[],ikB_sig[],ikB_dh[],spkB[],epkEnvB[],opkB[],ekA[],dhsA[],ek_ss[],kem_pub(pqB[]))).
+
+3. By 2, the attacker may know (idA[],idB[],ikA_sig[],ikA_dh[],ikB_sig[],ikB_dh[],spkB[],epkEnvB[],opkB[],ekA[],dhsA[],ek_ss[],kem_pub(pqB[])).
+Using the function 2-proj-inbox_id-inbox_id-ssk-sk-ssk-sk-sk-sk-sk-sk-sk-sk-kem_pk-tuple the attacker may obtain idB[].
+attacker_inbox_id(idB[]).
+
+4. By 3, the attacker may know idB[].
+By 1, the attacker may know ek_ss_pub_2.
+Using the function inbox_id-G-tuple the attacker may obtain (idB[],ek_ss_pub_2).
+attacker_bitstring((idB[],ek_ss_pub_2)).
+
+5. The attacker has some term dhsA_pub_2.
+attacker_G(dhsA_pub_2).
+
+6. By 2, the attacker may know (idA[],idB[],ikA_sig[],ikA_dh[],ikB_sig[],ikB_dh[],spkB[],epkEnvB[],opkB[],ekA[],dhsA[],ek_ss[],kem_pub(pqB[])).
+Using the function 6-proj-inbox_id-inbox_id-ssk-sk-ssk-sk-sk-sk-sk-sk-sk-sk-kem_pk-tuple the attacker may obtain ikB_dh[].
+attacker_sk(ikB_dh[]).
+
+7. Using the function g the attacker may obtain g.
+attacker_G(g).
+
+8. By 7, the attacker may know g.
+By 6, the attacker may know ikB_dh[].
+Using the function exp the attacker may obtain exp(g,ikB_dh[]).
+attacker_G(exp(g,ikB_dh[])).
+
+9. By 2, the attacker may know (idA[],idB[],ikA_sig[],ikA_dh[],ikB_sig[],ikB_dh[],spkB[],epkEnvB[],opkB[],ekA[],dhsA[],ek_ss[],kem_pub(pqB[])).
+Using the function 5-proj-inbox_id-inbox_id-ssk-sk-ssk-sk-sk-sk-sk-sk-sk-sk-kem_pk-tuple the attacker may obtain ikB_sig[].
+attacker_ssk(ikB_sig[]).
+
+10. By 9, the attacker may know ikB_sig[].
+Using the function vk the attacker may obtain vk(ikB_sig[]).
+attacker_spk(vk(ikB_sig[])).
+
+11. By 2, the attacker may know (idA[],idB[],ikA_sig[],ikA_dh[],ikB_sig[],ikB_dh[],spkB[],epkEnvB[],opkB[],ekA[],dhsA[],ek_ss[],kem_pub(pqB[])).
+Using the function 4-proj-inbox_id-inbox_id-ssk-sk-ssk-sk-sk-sk-sk-sk-sk-sk-kem_pk-tuple the attacker may obtain ikA_dh[].
+attacker_sk(ikA_dh[]).
+
+12. By 7, the attacker may know g.
+By 11, the attacker may know ikA_dh[].
+Using the function exp the attacker may obtain exp(g,ikA_dh[]).
+attacker_G(exp(g,ikA_dh[])).
+
+13. By 2, the attacker may know (idA[],idB[],ikA_sig[],ikA_dh[],ikB_sig[],ikB_dh[],spkB[],epkEnvB[],opkB[],ekA[],dhsA[],ek_ss[],kem_pub(pqB[])).
+Using the function 3-proj-inbox_id-inbox_id-ssk-sk-ssk-sk-sk-sk-sk-sk-sk-sk-kem_pk-tuple the attacker may obtain ikA_sig[].
+attacker_ssk(ikA_sig[]).
+
+14. By 13, the attacker may know ikA_sig[].
+Using the function vk the attacker may obtain vk(ikA_sig[]).
+attacker_spk(vk(ikA_sig[])).
+
+15. By 14, the attacker may know vk(ikA_sig[]).
+By 12, the attacker may know exp(g,ikA_dh[]).
+By 10, the attacker may know vk(ikB_sig[]).
+By 8, the attacker may know exp(g,ikB_dh[]).
+Using the function spk-G-spk-G-tuple the attacker may obtain (vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])).
+attacker_bitstring((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]))).
+
+16. By 15, the attacker may know (vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])).
+By 5, the attacker may know dhsA_pub_2.
+Using the function bitstring-G-tuple the attacker may obtain ((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),dhsA_pub_2).
+attacker_bitstring(((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),dhsA_pub_2)).
+
+17. We assume as hypothesis that
+attacker_bitstring(m1_2).
+
+18. By 2, the attacker may know (idA[],idB[],ikA_sig[],ikA_dh[],ikB_sig[],ikB_dh[],spkB[],epkEnvB[],opkB[],ekA[],dhsA[],ek_ss[],kem_pub(pqB[])).
+Using the function 7-proj-inbox_id-inbox_id-ssk-sk-ssk-sk-sk-sk-sk-sk-sk-sk-kem_pk-tuple the attacker may obtain spkB[].
+attacker_sk(spkB[]).
+
+19. By 5, the attacker may know dhsA_pub_2.
+By 18, the attacker may know spkB[].
+Using the function exp the attacker may obtain exp(dhsA_pub_2,spkB[]).
+attacker_G(exp(dhsA_pub_2,spkB[])).
+
+20. The attacker has some term r.
+attacker_seed(r).
+
+21. By 2, the attacker may know (idA[],idB[],ikA_sig[],ikA_dh[],ikB_sig[],ikB_dh[],spkB[],epkEnvB[],opkB[],ekA[],dhsA[],ek_ss[],kem_pub(pqB[])).
+Using the function 13-proj-inbox_id-inbox_id-ssk-sk-ssk-sk-sk-sk-sk-sk-sk-sk-kem_pk-tuple the attacker may obtain kem_pub(pqB[]).
+attacker_kem_pk(kem_pub(pqB[])).
+
+22. By 21, the attacker may know kem_pub(pqB[]).
+By 20, the attacker may know r.
+Using the function kem_encap_ct the attacker may obtain kem_encap_ct(kem_pub(pqB[]),r).
+attacker_bitstring(kem_encap_ct(kem_pub(pqB[]),r)).
+
+23. The attacker has some term ekA_pub_1.
+attacker_G(ekA_pub_1).
+
+24. By 2, the attacker may know (idA[],idB[],ikA_sig[],ikA_dh[],ikB_sig[],ikB_dh[],spkB[],epkEnvB[],opkB[],ekA[],dhsA[],ek_ss[],kem_pub(pqB[])).
+Using the function 9-proj-inbox_id-inbox_id-ssk-sk-ssk-sk-sk-sk-sk-sk-sk-sk-kem_pk-tuple the attacker may obtain opkB[].
+attacker_sk(opkB[]).
+
+25. By 7, the attacker may know g.
+By 24, the attacker may know opkB[].
+Using the function exp the attacker may obtain exp(g,opkB[]).
+attacker_G(exp(g,opkB[])).
+
+26. By 2, the attacker may know (idA[],idB[],ikA_sig[],ikA_dh[],ikB_sig[],ikB_dh[],spkB[],epkEnvB[],opkB[],ekA[],dhsA[],ek_ss[],kem_pub(pqB[])).
+Using the function 8-proj-inbox_id-inbox_id-ssk-sk-ssk-sk-sk-sk-sk-sk-sk-sk-kem_pk-tuple the attacker may obtain epkEnvB[].
+attacker_sk(epkEnvB[]).
+
+27. By 7, the attacker may know g.
+By 26, the attacker may know epkEnvB[].
+Using the function exp the attacker may obtain exp(g,epkEnvB[]).
+attacker_G(exp(g,epkEnvB[])).
+
+28. By 7, the attacker may know g.
+By 18, the attacker may know spkB[].
+Using the function exp the attacker may obtain exp(g,spkB[]).
+attacker_G(exp(g,spkB[])).
+
+29. By 14, the attacker may know vk(ikA_sig[]).
+By 12, the attacker may know exp(g,ikA_dh[]).
+By 10, the attacker may know vk(ikB_sig[]).
+By 8, the attacker may know exp(g,ikB_dh[]).
+By 28, the attacker may know exp(g,spkB[]).
+By 27, the attacker may know exp(g,epkEnvB[]).
+By 25, the attacker may know exp(g,opkB[]).
+By 21, the attacker may know kem_pub(pqB[]).
+By 23, the attacker may know ekA_pub_1.
+By 22, the attacker may know kem_encap_ct(kem_pub(pqB[]),r).
+Using the function spk-G-spk-G-G-G-G-kem_pk-G-bitstring-tuple the attacker may obtain (vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,epkEnvB[]),exp(g,opkB[]),kem_pub(pqB[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r)).
+attacker_bitstring((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,epkEnvB[]),exp(g,opkB[]),kem_pub(pqB[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r))).
+
+30. By 21, the attacker may know kem_pub(pqB[]).
+By 20, the attacker may know r.
+Using the function kem_encap_ss the attacker may obtain kem_encap_ss(kem_pub(pqB[]),r).
+attacker_key(kem_encap_ss(kem_pub(pqB[]),r)).
+
+31. By 23, the attacker may know ekA_pub_1.
+By 24, the attacker may know opkB[].
+Using the function exp the attacker may obtain exp(ekA_pub_1,opkB[]).
+attacker_G(exp(ekA_pub_1,opkB[])).
+
+32. By 23, the attacker may know ekA_pub_1.
+By 18, the attacker may know spkB[].
+Using the function exp the attacker may obtain exp(ekA_pub_1,spkB[]).
+attacker_G(exp(ekA_pub_1,spkB[])).
+
+33. By 23, the attacker may know ekA_pub_1.
+By 6, the attacker may know ikB_dh[].
+Using the function exp the attacker may obtain exp(ekA_pub_1,ikB_dh[]).
+attacker_G(exp(ekA_pub_1,ikB_dh[])).
+
+34. By 28, the attacker may know exp(g,spkB[]).
+By 11, the attacker may know ikA_dh[].
+Using the function exp the attacker may obtain exp(exp(g,spkB[]),ikA_dh[]).
+attacker_G(exp(exp(g,spkB[]),ikA_dh[])).
+
+35. By 34, the attacker may know exp(exp(g,spkB[]),ikA_dh[]).
+By 33, the attacker may know exp(ekA_pub_1,ikB_dh[]).
+By 32, the attacker may know exp(ekA_pub_1,spkB[]).
+By 31, the attacker may know exp(ekA_pub_1,opkB[]).
+By 30, the attacker may know kem_encap_ss(kem_pub(pqB[]),r).
+By 29, the attacker may know (vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,epkEnvB[]),exp(g,opkB[]),kem_pub(pqB[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r)).
+Using the function kdf_pqxdh the attacker may obtain kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(ekA_pub_1,ikB_dh[]),exp(ekA_pub_1,spkB[]),exp(ekA_pub_1,opkB[]),kem_encap_ss(kem_pub(pqB[]),r),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,epkEnvB[]),exp(g,opkB[]),kem_pub(pqB[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r))).
+attacker_key(kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(ekA_pub_1,ikB_dh[]),exp(ekA_pub_1,spkB[]),exp(ekA_pub_1,opkB[]),kem_encap_ss(kem_pub(pqB[]),r),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,epkEnvB[]),exp(g,opkB[]),kem_pub(pqB[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r)))).
+
+36. By 35, the attacker may know kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(ekA_pub_1,ikB_dh[]),exp(ekA_pub_1,spkB[]),exp(ekA_pub_1,opkB[]),kem_encap_ss(kem_pub(pqB[]),r),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,epkEnvB[]),exp(g,opkB[]),kem_pub(pqB[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r))).
+By 19, the attacker may know exp(dhsA_pub_2,spkB[]).
+Using the function kdf_rk_chain the attacker may obtain kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(ekA_pub_1,ikB_dh[]),exp(ekA_pub_1,spkB[]),exp(ekA_pub_1,opkB[]),kem_encap_ss(kem_pub(pqB[]),r),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,epkEnvB[]),exp(g,opkB[]),kem_pub(pqB[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r))),exp(dhsA_pub_2,spkB[])).
+attacker_key(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(ekA_pub_1,ikB_dh[]),exp(ekA_pub_1,spkB[]),exp(ekA_pub_1,opkB[]),kem_encap_ss(kem_pub(pqB[]),r),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,epkEnvB[]),exp(g,opkB[]),kem_pub(pqB[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r))),exp(dhsA_pub_2,spkB[]))).
+
+37. By 36, the attacker may know kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(ekA_pub_1,ikB_dh[]),exp(ekA_pub_1,spkB[]),exp(ekA_pub_1,opkB[]),kem_encap_ss(kem_pub(pqB[]),r),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,epkEnvB[]),exp(g,opkB[]),kem_pub(pqB[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r))),exp(dhsA_pub_2,spkB[])).
+Using the function kdf_ck_mk the attacker may obtain kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(ekA_pub_1,ikB_dh[]),exp(ekA_pub_1,spkB[]),exp(ekA_pub_1,opkB[]),kem_encap_ss(kem_pub(pqB[]),r),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,epkEnvB[]),exp(g,opkB[]),kem_pub(pqB[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r))),exp(dhsA_pub_2,spkB[]))).
+attacker_key(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(ekA_pub_1,ikB_dh[]),exp(ekA_pub_1,spkB[]),exp(ekA_pub_1,opkB[]),kem_encap_ss(kem_pub(pqB[]),r),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,epkEnvB[]),exp(g,opkB[]),kem_pub(pqB[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r))),exp(dhsA_pub_2,spkB[])))).
+
+38. By 37, the attacker may know kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(ekA_pub_1,ikB_dh[]),exp(ekA_pub_1,spkB[]),exp(ekA_pub_1,opkB[]),kem_encap_ss(kem_pub(pqB[]),r),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,epkEnvB[]),exp(g,opkB[]),kem_pub(pqB[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r))),exp(dhsA_pub_2,spkB[]))).
+By 17, the attacker may know m1_2.
+By 16, the attacker may know ((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),dhsA_pub_2).
+Using the function aead_enc the attacker may obtain aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(ekA_pub_1,ikB_dh[]),exp(ekA_pub_1,spkB[]),exp(ekA_pub_1,opkB[]),kem_encap_ss(kem_pub(pqB[]),r),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,epkEnvB[]),exp(g,opkB[]),kem_pub(pqB[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r))),exp(dhsA_pub_2,spkB[]))),m1_2,((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),dhsA_pub_2)).
+attacker_bitstring(aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(ekA_pub_1,ikB_dh[]),exp(ekA_pub_1,spkB[]),exp(ekA_pub_1,opkB[]),kem_encap_ss(kem_pub(pqB[]),r),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,epkEnvB[]),exp(g,opkB[]),kem_pub(pqB[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r))),exp(dhsA_pub_2,spkB[]))),m1_2,((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),dhsA_pub_2))).
+
+39. By 14, the attacker may know vk(ikA_sig[]).
+By 12, the attacker may know exp(g,ikA_dh[]).
+Using the function spk-G-tuple the attacker may obtain (vk(ikA_sig[]),exp(g,ikA_dh[])).
+attacker_bitstring((vk(ikA_sig[]),exp(g,ikA_dh[]))).
+
+40. By 39, the attacker may know (vk(ikA_sig[]),exp(g,ikA_dh[])).
+By 13, the attacker may know ikA_sig[].
+Using the function sign the attacker may obtain sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[]).
+attacker_bitstring(sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[])).
+
+41. The attacker has some term idA_claim_1.
+attacker_inbox_id(idA_claim_1).
+
+42. By 3, the attacker may know idB[].
+By 1, the attacker may know ek_ss_pub_2.
+By 41, the attacker may know idA_claim_1.
+By 14, the attacker may know vk(ikA_sig[]).
+By 12, the attacker may know exp(g,ikA_dh[]).
+By 40, the attacker may know sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[]).
+By 23, the attacker may know ekA_pub_1.
+By 22, the attacker may know kem_encap_ct(kem_pub(pqB[]),r).
+By 5, the attacker may know dhsA_pub_2.
+By 38, the attacker may know aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(ekA_pub_1,ikB_dh[]),exp(ekA_pub_1,spkB[]),exp(ekA_pub_1,opkB[]),kem_encap_ss(kem_pub(pqB[]),r),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,epkEnvB[]),exp(g,opkB[]),kem_pub(pqB[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r))),exp(dhsA_pub_2,spkB[]))),m1_2,((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),dhsA_pub_2)).
+Using the function inbox_id-G-inbox_id-spk-G-bitstring-G-bitstring-G-bitstring-tuple the attacker may obtain (idB[],ek_ss_pub_2,idA_claim_1,vk(ikA_sig[]),exp(g,ikA_dh[]),sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r),dhsA_pub_2,aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(ekA_pub_1,ikB_dh[]),exp(ekA_pub_1,spkB[]),exp(ekA_pub_1,opkB[]),kem_encap_ss(kem_pub(pqB[]),r),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,epkEnvB[]),exp(g,opkB[]),kem_pub(pqB[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r))),exp(dhsA_pub_2,spkB[]))),m1_2,((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),dhsA_pub_2))).
+attacker_bitstring((idB[],ek_ss_pub_2,idA_claim_1,vk(ikA_sig[]),exp(g,ikA_dh[]),sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r),dhsA_pub_2,aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(ekA_pub_1,ikB_dh[]),exp(ekA_pub_1,spkB[]),exp(ekA_pub_1,opkB[]),kem_encap_ss(kem_pub(pqB[]),r),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,epkEnvB[]),exp(g,opkB[]),kem_pub(pqB[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r))),exp(dhsA_pub_2,spkB[]))),m1_2,((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),dhsA_pub_2)))).
+
+43. By 8, the attacker may know exp(g,ikB_dh[]).
+By 11, the attacker may know ikA_dh[].
+Using the function exp the attacker may obtain exp(exp(g,ikB_dh[]),ikA_dh[]).
+attacker_G(exp(exp(g,ikB_dh[]),ikA_dh[])).
+
+44. By 43, the attacker may know exp(exp(g,ikB_dh[]),ikA_dh[]).
+By 1, the attacker may know ek_ss_pub_2.
+By 14, the attacker may know vk(ikA_sig[]).
+By 12, the attacker may know exp(g,ikA_dh[]).
+By 10, the attacker may know vk(ikB_sig[]).
+By 8, the attacker may know exp(g,ikB_dh[]).
+Using the function kdf_ss_mac the attacker may obtain kdf_ss_mac(exp(exp(g,ikB_dh[]),ikA_dh[]),ek_ss_pub_2,vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])).
+attacker_key(kdf_ss_mac(exp(exp(g,ikB_dh[]),ikA_dh[]),ek_ss_pub_2,vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]))).
+
+45. By 44, the attacker may know kdf_ss_mac(exp(exp(g,ikB_dh[]),ikA_dh[]),ek_ss_pub_2,vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])).
+By 42, the attacker may know (idB[],ek_ss_pub_2,idA_claim_1,vk(ikA_sig[]),exp(g,ikA_dh[]),sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r),dhsA_pub_2,aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(ekA_pub_1,ikB_dh[]),exp(ekA_pub_1,spkB[]),exp(ekA_pub_1,opkB[]),kem_encap_ss(kem_pub(pqB[]),r),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,epkEnvB[]),exp(g,opkB[]),kem_pub(pqB[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r))),exp(dhsA_pub_2,spkB[]))),m1_2,((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),dhsA_pub_2))).
+Using the function hmac the attacker may obtain hmac(kdf_ss_mac(exp(exp(g,ikB_dh[]),ikA_dh[]),ek_ss_pub_2,vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),(idB[],ek_ss_pub_2,idA_claim_1,vk(ikA_sig[]),exp(g,ikA_dh[]),sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r),dhsA_pub_2,aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(ekA_pub_1,ikB_dh[]),exp(ekA_pub_1,spkB[]),exp(ekA_pub_1,opkB[]),kem_encap_ss(kem_pub(pqB[]),r),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,epkEnvB[]),exp(g,opkB[]),kem_pub(pqB[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r))),exp(dhsA_pub_2,spkB[]))),m1_2,((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),dhsA_pub_2)))).
+attacker_bitstring(hmac(kdf_ss_mac(exp(exp(g,ikB_dh[]),ikA_dh[]),ek_ss_pub_2,vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),(idB[],ek_ss_pub_2,idA_claim_1,vk(ikA_sig[]),exp(g,ikA_dh[]),sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r),dhsA_pub_2,aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(ekA_pub_1,ikB_dh[]),exp(ekA_pub_1,spkB[]),exp(ekA_pub_1,opkB[]),kem_encap_ss(kem_pub(pqB[]),r),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,epkEnvB[]),exp(g,opkB[]),kem_pub(pqB[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r))),exp(dhsA_pub_2,spkB[]))),m1_2,((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),dhsA_pub_2))))).
+
+46. By 41, the attacker may know idA_claim_1.
+By 14, the attacker may know vk(ikA_sig[]).
+By 12, the attacker may know exp(g,ikA_dh[]).
+By 40, the attacker may know sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[]).
+By 45, the attacker may know hmac(kdf_ss_mac(exp(exp(g,ikB_dh[]),ikA_dh[]),ek_ss_pub_2,vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),(idB[],ek_ss_pub_2,idA_claim_1,vk(ikA_sig[]),exp(g,ikA_dh[]),sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r),dhsA_pub_2,aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(ekA_pub_1,ikB_dh[]),exp(ekA_pub_1,spkB[]),exp(ekA_pub_1,opkB[]),kem_encap_ss(kem_pub(pqB[]),r),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,epkEnvB[]),exp(g,opkB[]),kem_pub(pqB[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r))),exp(dhsA_pub_2,spkB[]))),m1_2,((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),dhsA_pub_2)))).
+By 23, the attacker may know ekA_pub_1.
+By 22, the attacker may know kem_encap_ct(kem_pub(pqB[]),r).
+By 5, the attacker may know dhsA_pub_2.
+By 38, the attacker may know aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(ekA_pub_1,ikB_dh[]),exp(ekA_pub_1,spkB[]),exp(ekA_pub_1,opkB[]),kem_encap_ss(kem_pub(pqB[]),r),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,epkEnvB[]),exp(g,opkB[]),kem_pub(pqB[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r))),exp(dhsA_pub_2,spkB[]))),m1_2,((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),dhsA_pub_2)).
+Using the function inbox_id-spk-G-bitstring-bitstring-G-bitstring-G-bitstring-tuple the attacker may obtain (idA_claim_1,vk(ikA_sig[]),exp(g,ikA_dh[]),sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[]),hmac(kdf_ss_mac(exp(exp(g,ikB_dh[]),ikA_dh[]),ek_ss_pub_2,vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),(idB[],ek_ss_pub_2,idA_claim_1,vk(ikA_sig[]),exp(g,ikA_dh[]),sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r),dhsA_pub_2,aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(ekA_pub_1,ikB_dh[]),exp(ekA_pub_1,spkB[]),exp(ekA_pub_1,opkB[]),kem_encap_ss(kem_pub(pqB[]),r),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,epkEnvB[]),exp(g,opkB[]),kem_pub(pqB[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r))),exp(dhsA_pub_2,spkB[]))),m1_2,((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),dhsA_pub_2)))),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r),dhsA_pub_2,aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(ekA_pub_1,ikB_dh[]),exp(ekA_pub_1,spkB[]),exp(ekA_pub_1,opkB[]),kem_encap_ss(kem_pub(pqB[]),r),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,epkEnvB[]),exp(g,opkB[]),kem_pub(pqB[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r))),exp(dhsA_pub_2,spkB[]))),m1_2,((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),dhsA_pub_2))).
+attacker_bitstring((idA_claim_1,vk(ikA_sig[]),exp(g,ikA_dh[]),sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[]),hmac(kdf_ss_mac(exp(exp(g,ikB_dh[]),ikA_dh[]),ek_ss_pub_2,vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),(idB[],ek_ss_pub_2,idA_claim_1,vk(ikA_sig[]),exp(g,ikA_dh[]),sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r),dhsA_pub_2,aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(ekA_pub_1,ikB_dh[]),exp(ekA_pub_1,spkB[]),exp(ekA_pub_1,opkB[]),kem_encap_ss(kem_pub(pqB[]),r),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,epkEnvB[]),exp(g,opkB[]),kem_pub(pqB[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r))),exp(dhsA_pub_2,spkB[]))),m1_2,((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),dhsA_pub_2)))),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r),dhsA_pub_2,aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(ekA_pub_1,ikB_dh[]),exp(ekA_pub_1,spkB[]),exp(ekA_pub_1,opkB[]),kem_encap_ss(kem_pub(pqB[]),r),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,epkEnvB[]),exp(g,opkB[]),kem_pub(pqB[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r))),exp(dhsA_pub_2,spkB[]))),m1_2,((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),dhsA_pub_2)))).
+
+47. By 1, the attacker may know ek_ss_pub_2.
+By 26, the attacker may know epkEnvB[].
+Using the function exp the attacker may obtain exp(ek_ss_pub_2,epkEnvB[]).
+attacker_G(exp(ek_ss_pub_2,epkEnvB[])).
+
+48. By 47, the attacker may know exp(ek_ss_pub_2,epkEnvB[]).
+By 3, the attacker may know idB[].
+By 1, the attacker may know ek_ss_pub_2.
+Using the function kdf_ss the attacker may obtain kdf_ss(exp(ek_ss_pub_2,epkEnvB[]),idB[],ek_ss_pub_2).
+attacker_key(kdf_ss(exp(ek_ss_pub_2,epkEnvB[]),idB[],ek_ss_pub_2)).
+
+49. By 48, the attacker may know kdf_ss(exp(ek_ss_pub_2,epkEnvB[]),idB[],ek_ss_pub_2).
+By 46, the attacker may know (idA_claim_1,vk(ikA_sig[]),exp(g,ikA_dh[]),sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[]),hmac(kdf_ss_mac(exp(exp(g,ikB_dh[]),ikA_dh[]),ek_ss_pub_2,vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),(idB[],ek_ss_pub_2,idA_claim_1,vk(ikA_sig[]),exp(g,ikA_dh[]),sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r),dhsA_pub_2,aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(ekA_pub_1,ikB_dh[]),exp(ekA_pub_1,spkB[]),exp(ekA_pub_1,opkB[]),kem_encap_ss(kem_pub(pqB[]),r),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,epkEnvB[]),exp(g,opkB[]),kem_pub(pqB[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r))),exp(dhsA_pub_2,spkB[]))),m1_2,((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),dhsA_pub_2)))),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r),dhsA_pub_2,aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(ekA_pub_1,ikB_dh[]),exp(ekA_pub_1,spkB[]),exp(ekA_pub_1,opkB[]),kem_encap_ss(kem_pub(pqB[]),r),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,epkEnvB[]),exp(g,opkB[]),kem_pub(pqB[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r))),exp(dhsA_pub_2,spkB[]))),m1_2,((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),dhsA_pub_2))).
+By 4, the attacker may know (idB[],ek_ss_pub_2).
+Using the function aead_enc the attacker may obtain aead_enc(kdf_ss(exp(ek_ss_pub_2,epkEnvB[]),idB[],ek_ss_pub_2),(idA_claim_1,vk(ikA_sig[]),exp(g,ikA_dh[]),sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[]),hmac(kdf_ss_mac(exp(exp(g,ikB_dh[]),ikA_dh[]),ek_ss_pub_2,vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),(idB[],ek_ss_pub_2,idA_claim_1,vk(ikA_sig[]),exp(g,ikA_dh[]),sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r),dhsA_pub_2,aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(ekA_pub_1,ikB_dh[]),exp(ekA_pub_1,spkB[]),exp(ekA_pub_1,opkB[]),kem_encap_ss(kem_pub(pqB[]),r),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,epkEnvB[]),exp(g,opkB[]),kem_pub(pqB[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r))),exp(dhsA_pub_2,spkB[]))),m1_2,((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),dhsA_pub_2)))),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r),dhsA_pub_2,aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(ekA_pub_1,ikB_dh[]),exp(ekA_pub_1,spkB[]),exp(ekA_pub_1,opkB[]),kem_encap_ss(kem_pub(pqB[]),r),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,epkEnvB[]),exp(g,opkB[]),kem_pub(pqB[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r))),exp(dhsA_pub_2,spkB[]))),m1_2,((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),dhsA_pub_2))),(idB[],ek_ss_pub_2)).
+attacker_bitstring(aead_enc(kdf_ss(exp(ek_ss_pub_2,epkEnvB[]),idB[],ek_ss_pub_2),(idA_claim_1,vk(ikA_sig[]),exp(g,ikA_dh[]),sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[]),hmac(kdf_ss_mac(exp(exp(g,ikB_dh[]),ikA_dh[]),ek_ss_pub_2,vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),(idB[],ek_ss_pub_2,idA_claim_1,vk(ikA_sig[]),exp(g,ikA_dh[]),sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r),dhsA_pub_2,aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(ekA_pub_1,ikB_dh[]),exp(ekA_pub_1,spkB[]),exp(ekA_pub_1,opkB[]),kem_encap_ss(kem_pub(pqB[]),r),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,epkEnvB[]),exp(g,opkB[]),kem_pub(pqB[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r))),exp(dhsA_pub_2,spkB[]))),m1_2,((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),dhsA_pub_2)))),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r),dhsA_pub_2,aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(ekA_pub_1,ikB_dh[]),exp(ekA_pub_1,spkB[]),exp(ekA_pub_1,opkB[]),kem_encap_ss(kem_pub(pqB[]),r),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,epkEnvB[]),exp(g,opkB[]),kem_pub(pqB[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r))),exp(dhsA_pub_2,spkB[]))),m1_2,((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),dhsA_pub_2))),(idB[],ek_ss_pub_2))).
+
+50. By 3, the attacker may know idB[].
+By 1, the attacker may know ek_ss_pub_2.
+By 49, the attacker may know aead_enc(kdf_ss(exp(ek_ss_pub_2,epkEnvB[]),idB[],ek_ss_pub_2),(idA_claim_1,vk(ikA_sig[]),exp(g,ikA_dh[]),sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[]),hmac(kdf_ss_mac(exp(exp(g,ikB_dh[]),ikA_dh[]),ek_ss_pub_2,vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),(idB[],ek_ss_pub_2,idA_claim_1,vk(ikA_sig[]),exp(g,ikA_dh[]),sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r),dhsA_pub_2,aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(ekA_pub_1,ikB_dh[]),exp(ekA_pub_1,spkB[]),exp(ekA_pub_1,opkB[]),kem_encap_ss(kem_pub(pqB[]),r),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,epkEnvB[]),exp(g,opkB[]),kem_pub(pqB[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r))),exp(dhsA_pub_2,spkB[]))),m1_2,((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),dhsA_pub_2)))),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r),dhsA_pub_2,aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(ekA_pub_1,ikB_dh[]),exp(ekA_pub_1,spkB[]),exp(ekA_pub_1,opkB[]),kem_encap_ss(kem_pub(pqB[]),r),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,epkEnvB[]),exp(g,opkB[]),kem_pub(pqB[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r))),exp(dhsA_pub_2,spkB[]))),m1_2,((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),dhsA_pub_2))),(idB[],ek_ss_pub_2)).
+Using the function inbox_id-G-bitstring-tuple the attacker may obtain (idB[],ek_ss_pub_2,aead_enc(kdf_ss(exp(ek_ss_pub_2,epkEnvB[]),idB[],ek_ss_pub_2),(idA_claim_1,vk(ikA_sig[]),exp(g,ikA_dh[]),sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[]),hmac(kdf_ss_mac(exp(exp(g,ikB_dh[]),ikA_dh[]),ek_ss_pub_2,vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),(idB[],ek_ss_pub_2,idA_claim_1,vk(ikA_sig[]),exp(g,ikA_dh[]),sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r),dhsA_pub_2,aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(ekA_pub_1,ikB_dh[]),exp(ekA_pub_1,spkB[]),exp(ekA_pub_1,opkB[]),kem_encap_ss(kem_pub(pqB[]),r),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,epkEnvB[]),exp(g,opkB[]),kem_pub(pqB[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r))),exp(dhsA_pub_2,spkB[]))),m1_2,((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),dhsA_pub_2)))),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r),dhsA_pub_2,aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(ekA_pub_1,ikB_dh[]),exp(ekA_pub_1,spkB[]),exp(ekA_pub_1,opkB[]),kem_encap_ss(kem_pub(pqB[]),r),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,epkEnvB[]),exp(g,opkB[]),kem_pub(pqB[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r))),exp(dhsA_pub_2,spkB[]))),m1_2,((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),dhsA_pub_2))),(idB[],ek_ss_pub_2))).
+attacker_bitstring((idB[],ek_ss_pub_2,aead_enc(kdf_ss(exp(ek_ss_pub_2,epkEnvB[]),idB[],ek_ss_pub_2),(idA_claim_1,vk(ikA_sig[]),exp(g,ikA_dh[]),sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[]),hmac(kdf_ss_mac(exp(exp(g,ikB_dh[]),ikA_dh[]),ek_ss_pub_2,vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),(idB[],ek_ss_pub_2,idA_claim_1,vk(ikA_sig[]),exp(g,ikA_dh[]),sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r),dhsA_pub_2,aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(ekA_pub_1,ikB_dh[]),exp(ekA_pub_1,spkB[]),exp(ekA_pub_1,opkB[]),kem_encap_ss(kem_pub(pqB[]),r),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,epkEnvB[]),exp(g,opkB[]),kem_pub(pqB[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r))),exp(dhsA_pub_2,spkB[]))),m1_2,((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),dhsA_pub_2)))),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r),dhsA_pub_2,aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(ekA_pub_1,ikB_dh[]),exp(ekA_pub_1,spkB[]),exp(ekA_pub_1,opkB[]),kem_encap_ss(kem_pub(pqB[]),r),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,epkEnvB[]),exp(g,opkB[]),kem_pub(pqB[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r))),exp(dhsA_pub_2,spkB[]))),m1_2,((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),dhsA_pub_2))),(idB[],ek_ss_pub_2)))).
+
+51. The message (idB[],ek_ss_pub_2,aead_enc(kdf_ss(exp(ek_ss_pub_2,epkEnvB[]),idB[],ek_ss_pub_2),(idA_claim_1,vk(ikA_sig[]),exp(g,ikA_dh[]),sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[]),hmac(kdf_ss_mac(exp(exp(g,ikB_dh[]),ikA_dh[]),ek_ss_pub_2,vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),(idB[],ek_ss_pub_2,idA_claim_1,vk(ikA_sig[]),exp(g,ikA_dh[]),sign((vk(ikA_sig[]),exp(g,ikA_dh[])),ikA_sig[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r),dhsA_pub_2,aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(ekA_pub_1,ikB_dh[]),exp(ekA_pub_1,spkB[]),exp(ekA_pub_1,opkB[]),kem_encap_ss(kem_pub(pqB[]),r),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,epkEnvB[]),exp(g,opkB[]),kem_pub(pqB[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r))),exp(dhsA_pub_2,spkB[]))),m1_2,((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),dhsA_pub_2)))),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r),dhsA_pub_2,aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB[]),ikA_dh[]),exp(ekA_pub_1,ikB_dh[]),exp(ekA_pub_1,spkB[]),exp(ekA_pub_1,opkB[]),kem_encap_ss(kem_pub(pqB[]),r),(vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[]),exp(g,spkB[]),exp(g,epkEnvB[]),exp(g,opkB[]),kem_pub(pqB[]),ekA_pub_1,kem_encap_ct(kem_pub(pqB[]),r))),exp(dhsA_pub_2,spkB[]))),m1_2,((vk(ikA_sig[]),exp(g,ikA_dh[]),vk(ikB_sig[]),exp(g,ikB_dh[])),dhsA_pub_2))),(idB[],ek_ss_pub_2))) that the attacker may have by 50 may be received at input {31}.
+So event RecvHybridClassicalLeak(m1_2) may be executed at {41}.
+event(RecvHybridClassicalLeak(m1_2)).
+
+52. By 51, event(RecvHybridClassicalLeak(m1_2)).
+The goal is reached, represented in the following fact:
+event(RecvHybridClassicalLeak(m1_2)).
+
+
+A more detailed output of the traces is available with
+  set traceDisplay = long.
+
+new idA: inbox_id creating idA_1 at {1}
+
+new ikA_sig: ssk creating ikA_sig_1 at {2}
+
+new ikA_dh: sk creating ikA_dh_1 at {3}
+
+new idB: inbox_id creating idB_1 at {4}
+
+new ikB_sig: ssk creating ikB_sig_1 at {5}
+
+new ikB_dh: sk creating ikB_dh_1 at {6}
+
+new spkB: sk creating spkB_1 at {7}
+
+new epkEnvB: sk creating epkEnvB_1 at {8}
+
+new opkB: sk creating opkB_1 at {9}
+
+new pqB: kem_sk creating pqB_1 at {10}
+
+new ekA: sk creating ekA_1 at {11}
+
+new dhsA: sk creating dhsA_1 at {12}
+
+new ek_ss: sk creating ek_ss_1 at {13}
+
+out(c, (~M,~M_1,~M_2,~M_3,~M_4,~M_5,~M_6,~M_7,~M_8,~M_9,~M_10,~M_11,~M_12)) with ~M = idA_1, ~M_1 = idB_1, ~M_2 = ikA_sig_1, ~M_3 = ikA_dh_1, ~M_4 = ikB_sig_1, ~M_5 = ikB_dh_1, ~M_6 = spkB_1, ~M_7 = epkEnvB_1, ~M_8 = opkB_1, ~M_9 = ekA_1, ~M_10 = dhsA_1, ~M_11 = ek_ss_1, ~M_12 = kem_pub(pqB_1) at {14}
+
+new r_pq: seed creating r_pq_1 at {15}
+
+new m1: bitstring creating m1_3 at {16}
+
+event SendHybridClassicalLeak(m1_3) at {22}
+
+out(c, (~M_13,~M_14,~M_15)) with ~M_13 = idB_1, ~M_14 = exp(g,ek_ss_1), ~M_15 = aead_enc(kdf_ss(exp(exp(g,epkEnvB_1),ek_ss_1),idB_1,exp(g,ek_ss_1)),(idA_1,vk(ikA_sig_1),exp(g,ikA_dh_1),sign((vk(ikA_sig_1),exp(g,ikA_dh_1)),ikA_sig_1),hmac(kdf_ss_mac(exp(exp(g,ikB_dh_1),ikA_dh_1),exp(g,ek_ss_1),vk(ikA_sig_1),exp(g,ikA_dh_1),vk(ikB_sig_1),exp(g,ikB_dh_1)),(idB_1,exp(g,ek_ss_1),idA_1,vk(ikA_sig_1),exp(g,ikA_dh_1),sign((vk(ikA_sig_1),exp(g,ikA_dh_1)),ikA_sig_1),exp(g,ekA_1),kem_encap_ct(kem_pub(pqB_1),r_pq_1),exp(g,dhsA_1),aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB_1),ikA_dh_1),exp(exp(g,ikB_dh_1),ekA_1),exp(exp(g,spkB_1),ekA_1),exp(exp(g,opkB_1),ekA_1),kem_encap_ss(kem_pub(pqB_1),r_pq_1),(vk(ikA_sig_1),exp(g,ikA_dh_1),vk(ikB_sig_1),exp(g,ikB_dh_1),exp(g,spkB_1),exp(g,epkEnvB_1),exp(g,opkB_1),kem_pub(pqB_1),exp(g,ekA_1),kem_encap_ct(kem_pub(pqB_1),r_pq_1))),exp(exp(g,spkB_1),dhsA_1))),m1_3,((vk(ikA_sig_1),exp(g,ikA_dh_1),vk(ikB_sig_1),exp(g,ikB_dh_1)),exp(g,dhsA_1))))),exp(g,ekA_1),kem_encap_ct(kem_pub(pqB_1),r_pq_1),exp(g,dhsA_1),aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB_1),ikA_dh_1),exp(exp(g,ikB_dh_1),ekA_1),exp(exp(g,spkB_1),ekA_1),exp(exp(g,opkB_1),ekA_1),kem_encap_ss(kem_pub(pqB_1),r_pq_1),(vk(ikA_sig_1),exp(g,ikA_dh_1),vk(ikB_sig_1),exp(g,ikB_dh_1),exp(g,spkB_1),exp(g,epkEnvB_1),exp(g,opkB_1),kem_pub(pqB_1),exp(g,ekA_1),kem_encap_ct(kem_pub(pqB_1),r_pq_1))),exp(exp(g,spkB_1),dhsA_1))),m1_3,((vk(ikA_sig_1),exp(g,ikA_dh_1),vk(ikB_sig_1),exp(g,ikB_dh_1)),exp(g,dhsA_1)))),(idB_1,exp(g,ek_ss_1))) at {30}
+
+in(c, (~M_1,a,aead_enc(kdf_ss(exp(a,~M_7),~M_1,a),(a_1,vk(~M_2),exp(g,~M_3),sign((vk(~M_2),exp(g,~M_3)),~M_2),hmac(kdf_ss_mac(exp(exp(g,~M_5),~M_3),a,vk(~M_2),exp(g,~M_3),vk(~M_4),exp(g,~M_5)),(~M_1,a,a_1,vk(~M_2),exp(g,~M_3),sign((vk(~M_2),exp(g,~M_3)),~M_2),a_2,kem_encap_ct(~M_12,a_3),a_4,aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,~M_6),~M_3),exp(a_2,~M_5),exp(a_2,~M_6),exp(a_2,~M_8),kem_encap_ss(~M_12,a_3),(vk(~M_2),exp(g,~M_3),vk(~M_4),exp(g,~M_5),exp(g,~M_6),exp(g,~M_7),exp(g,~M_8),~M_12,a_2,kem_encap_ct(~M_12,a_3))),exp(a_4,~M_6))),a_5,((vk(~M_2),exp(g,~M_3),vk(~M_4),exp(g,~M_5)),a_4)))),a_2,kem_encap_ct(~M_12,a_3),a_4,aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,~M_6),~M_3),exp(a_2,~M_5),exp(a_2,~M_6),exp(a_2,~M_8),kem_encap_ss(~M_12,a_3),(vk(~M_2),exp(g,~M_3),vk(~M_4),exp(g,~M_5),exp(g,~M_6),exp(g,~M_7),exp(g,~M_8),~M_12,a_2,kem_encap_ct(~M_12,a_3))),exp(a_4,~M_6))),a_5,((vk(~M_2),exp(g,~M_3),vk(~M_4),exp(g,~M_5)),a_4))),(~M_1,a)))) with ~M_1 = idB_1, aead_enc(kdf_ss(exp(a,~M_7),~M_1,a),(a_1,vk(~M_2),exp(g,~M_3),sign((vk(~M_2),exp(g,~M_3)),~M_2),hmac(kdf_ss_mac(exp(exp(g,~M_5),~M_3),a,vk(~M_2),exp(g,~M_3),vk(~M_4),exp(g,~M_5)),(~M_1,a,a_1,vk(~M_2),exp(g,~M_3),sign((vk(~M_2),exp(g,~M_3)),~M_2),a_2,kem_encap_ct(~M_12,a_3),a_4,aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,~M_6),~M_3),exp(a_2,~M_5),exp(a_2,~M_6),exp(a_2,~M_8),kem_encap_ss(~M_12,a_3),(vk(~M_2),exp(g,~M_3),vk(~M_4),exp(g,~M_5),exp(g,~M_6),exp(g,~M_7),exp(g,~M_8),~M_12,a_2,kem_encap_ct(~M_12,a_3))),exp(a_4,~M_6))),a_5,((vk(~M_2),exp(g,~M_3),vk(~M_4),exp(g,~M_5)),a_4)))),a_2,kem_encap_ct(~M_12,a_3),a_4,aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,~M_6),~M_3),exp(a_2,~M_5),exp(a_2,~M_6),exp(a_2,~M_8),kem_encap_ss(~M_12,a_3),(vk(~M_2),exp(g,~M_3),vk(~M_4),exp(g,~M_5),exp(g,~M_6),exp(g,~M_7),exp(g,~M_8),~M_12,a_2,kem_encap_ct(~M_12,a_3))),exp(a_4,~M_6))),a_5,((vk(~M_2),exp(g,~M_3),vk(~M_4),exp(g,~M_5)),a_4))),(~M_1,a)) = aead_enc(kdf_ss(exp(a,epkEnvB_1),idB_1,a),(a_1,vk(ikA_sig_1),exp(g,ikA_dh_1),sign((vk(ikA_sig_1),exp(g,ikA_dh_1)),ikA_sig_1),hmac(kdf_ss_mac(exp(exp(g,ikB_dh_1),ikA_dh_1),a,vk(ikA_sig_1),exp(g,ikA_dh_1),vk(ikB_sig_1),exp(g,ikB_dh_1)),(idB_1,a,a_1,vk(ikA_sig_1),exp(g,ikA_dh_1),sign((vk(ikA_sig_1),exp(g,ikA_dh_1)),ikA_sig_1),a_2,kem_encap_ct(kem_pub(pqB_1),a_3),a_4,aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB_1),ikA_dh_1),exp(a_2,ikB_dh_1),exp(a_2,spkB_1),exp(a_2,opkB_1),kem_encap_ss(kem_pub(pqB_1),a_3),(vk(ikA_sig_1),exp(g,ikA_dh_1),vk(ikB_sig_1),exp(g,ikB_dh_1),exp(g,spkB_1),exp(g,epkEnvB_1),exp(g,opkB_1),kem_pub(pqB_1),a_2,kem_encap_ct(kem_pub(pqB_1),a_3))),exp(a_4,spkB_1))),a_5,((vk(ikA_sig_1),exp(g,ikA_dh_1),vk(ikB_sig_1),exp(g,ikB_dh_1)),a_4)))),a_2,kem_encap_ct(kem_pub(pqB_1),a_3),a_4,aead_enc(kdf_ck_mk(kdf_rk_chain(kdf_pqxdh(exp(exp(g,spkB_1),ikA_dh_1),exp(a_2,ikB_dh_1),exp(a_2,spkB_1),exp(a_2,opkB_1),kem_encap_ss(kem_pub(pqB_1),a_3),(vk(ikA_sig_1),exp(g,ikA_dh_1),vk(ikB_sig_1),exp(g,ikB_dh_1),exp(g,spkB_1),exp(g,epkEnvB_1),exp(g,opkB_1),kem_pub(pqB_1),a_2,kem_encap_ct(kem_pub(pqB_1),a_3))),exp(a_4,spkB_1))),a_5,((vk(ikA_sig_1),exp(g,ikA_dh_1),vk(ikB_sig_1),exp(g,ikB_dh_1)),a_4))),(idB_1,a)) at {31}
+
+event RecvHybridClassicalLeak(a_5) at {41} (goal)
+
+The event RecvHybridClassicalLeak(a_5) is executed at {41}.
+A trace has been found.
+RESULT not event(RecvHybridClassicalLeak(m1_2)) is false.
+
+--------------------------------------------------------------
+Verification summary:
+
+Query not (event(SendHybridClassicalLeak(m1_2)) && attacker_bitstring(m1_2)) is true.
+
+Query not event(RecvHybridClassicalLeak(m1_2)) is false.
+
+--------------------------------------------------------------
+

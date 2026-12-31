@@ -1,0 +1,6 @@
+{
+  "pingFrameHex": "01200000000000070000018bcfe56800",
+  "deliverAckFrameHex": "0113000000000009aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "errorSupersededHex": "017f0000000000010009bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb00000000"
+}
+

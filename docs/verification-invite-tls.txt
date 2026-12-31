@@ -1,0 +1,24 @@
+v22.13.1
+postgres (PostgreSQL) 17.12
+Redis server v=7.0.15 sha=00000000:0 malloc=jemalloc-5.3.0 bits=64 build=d064f9f48c901a92
+Chromium 143.0.7499.0
+
+> @orbit/web@0.0.0 test:browser /tmp/orbit-invite-ci.ODzpwsHA/repo/apps/web
+> node browser-smoke.mjs
+
+PASS: both invite links opened without sending their fragments; mismatched fingerprints blocked approval
+PASS: Alice → Bob via HTTPS directory and WSS relay
+PASS: Bob → Alice after reload; wrong vault passphrase rejected and contacts restored
+
+> orbit-workspace@0.0.0 test /tmp/orbit-invite-ci.ODzpwsHA/repo
+> vitest run --reporter=dot
+
+
+ RUN  v3.2.7 /tmp/orbit-invite-ci.ODzpwsHA/repo
+
+···························································································································
+
+ Test Files  27 passed (27)
+      Tests  123 passed (123)
+   Start at  17:20:04
+   Duration  22.87s (transform 5.05s, setup 0ms, collect 19.68s, tests 69.33s, environment 14ms, prepare 6.74s)

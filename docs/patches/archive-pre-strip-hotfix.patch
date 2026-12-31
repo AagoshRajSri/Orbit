@@ -1,0 +1,82 @@
+diff --git a/backend/src/controllers/admin.auth.controller.js b/backend/src/controllers/admin.auth.controller.js
+index 0000000..1111111 100644
+--- a/backend/src/controllers/admin.auth.controller.js
++++ b/backend/src/controllers/admin.auth.controller.js
+@@ -1,19 +1,41 @@
++import crypto from "crypto";
+ import jwt from "jsonwebtoken";
+ 
+-// Hardcoded admin credentials
+-const ADMIN_USERNAME = "aagosh0000@gmail.com";
+-const ADMIN_PASSWORD = "Aagosh_0000";
++const timingSafeStringEqual = (a, b) => {
++  if (typeof a !== "string" || typeof b !== "string") return false;
++  const hashA = crypto.createHash("sha256").update(a).digest();
++  const hashB = crypto.createHash("sha256").update(b).digest();
++  return crypto.timingSafeEqual(hashA, hashB);
++};
+ 
+ export const adminLogin = async (req, res) => {
+   const { username, password } = req.body;
++  const expectedUsername = process.env.ADMIN_USERNAME;
++  const expectedPassword = process.env.ADMIN_PASSWORD;
++  const jwtSecret = process.env.JWT_SECRET;
+ 
+-  if (username === ADMIN_USERNAME && password === ADMIN_PASSWORD) {
++  if (!expectedUsername || !expectedPassword || !jwtSecret) {
++    return res.status(503).json({
++      success: false,
++      message: "Admin authentication is not configured",
++    });
++  }
++
++  const usernameOk = timingSafeStringEqual(username, expectedUsername);
++  const passwordOk = timingSafeStringEqual(password, expectedPassword);
++
++  if (usernameOk && passwordOk) {
+     // Issue Admin JWT
+     const token = jwt.sign(
+       { role: "admin", username },
+-      process.env.JWT_SECRET || "fallback_secret",
++      jwtSecret,
+       { expiresIn: "12h" }
+     );
+ 
+     res.cookie("admin_jwt", token, {
+diff --git a/backend/src/lib/utils.js b/backend/src/lib/utils.js
+index 0000000..1111111 100644
+--- a/backend/src/lib/utils.js
++++ b/backend/src/lib/utils.js
+@@ -69,16 +69,8 @@ export const refreshAccessToken = async (req, res) => {
+       session = await Session.findOne({ refreshTokenHash: hashedToken });
+     }
+ 
+-    // Fallback for mobile devices / cross-origin setups where httpOnly cookies are stripped by browser
+-    if (!session && req.body?.sessionId) {
+-      const reqSessionId = req.body.sessionId;
+-      const existingSession = await Session.findOne({ _id: reqSessionId, isValid: true });
+-      if (existingSession && (Date.now() - existingSession.lastActive.getTime() < 7 * 24 * 60 * 60 * 1000)) {
+-        session = existingSession;
+-      }
+-    }
+-
++    // Do NOT allow refreshing by public ObjectId sessionId; require cryptographic refresh_jwt cookie.
+     if (!session || !session.isValid) {
+       return res.status(401).json({ code: "INVALID_SESSION", message: "Session invalid or expired" });
+     }
+diff --git a/backend/src/socket/socket.js b/backend/src/socket/socket.js
+index 0000000..1111111 100644
+--- a/backend/src/socket/socket.js
++++ b/backend/src/socket/socket.js
+@@ -169,7 +169,10 @@ export const initializeSocketIO = (io) => {
+       }
+ 
+       // 3. Token Verification
+-      const decoded = jwt.verify(token, process.env.JWT_SECRET || (socket.isAdmin ? "fallback_secret" : process.env.JWT_SECRET));
++      if (!process.env.JWT_SECRET) {
++        return next(new Error("Server configuration error"));
++      }
++      const decoded = jwt.verify(token, process.env.JWT_SECRET);
+       
+       if (socket.isAdmin && decoded.role === "admin") {
+         socket.userId = "admin";

@@ -1,0 +1,14 @@
+Source commit: f49b513 Record Android TalkBack verification
+Environment: two fresh desktop Chromium 143 profiles at 1366 px and 1280 px, Node 22, OpenSSL 3.5.0, disposable local TLS relay with Redis and PostgreSQL.
+Method: automated browser smoke flow with desktop viewports for both profiles.
+
+PASS: fresh vaults opened; reciprocal invites were verified; fingerprint mismatch blocked approval.
+PASS: wrong-origin invite review recovered after correction; manual copying worked with clipboard writes denied.
+PASS: first message queued offline, was accepted by the relay, and reached Delivered after the recipient reconnected.
+PASS: the recipient replied after reloading; an incorrect vault passphrase was rejected.
+PASS: with delivery confirmations disabled, the sender remained at Accepted by relay.
+PASS: after browser site data was cleared, recovery rejected a tampered file and a wrong passphrase, restored the original fingerprint and contact, and enabled fresh messages in both directions.
+PASS: a superseded tab did not reconnect automatically.
+
+Full local suite: 124 tests passed across 28 files, zero skipped.
+No blockers observed in the automated desktop dry run.

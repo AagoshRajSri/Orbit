@@ -1,61 +1,51 @@
-version: '3.8'
-
 services:
-  app:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    ports:
-      - "${PORT:-3000}:3000"
+  relay:
+    build: .
     environment:
-      - NODE_ENV=production
-      - PORT=3000
-      - MONGODB_URI=${MONGODB_URI}
-      - JWT_SECRET=${JWT_SECRET}
-      - CLOUDINARY_CLOUD_NAME=${CLOUDINARY_CLOUD_NAME}
-      - CLOUDINARY_API_KEY=${CLOUDINARY_API_KEY}
-      - CLOUDINARY_SECRET_KEY=${CLOUDINARY_SECRET_KEY}
-      - CONSTELLATION_PEPPER=${CONSTELLATION_PEPPER:-}
-      - FRONTEND_URL=${FRONTEND_URL:-http://localhost:5173}
-      - REDIS_URL=${REDIS_URL:-}
+      ORBIT_RELAY_ORIGIN: ${ORBIT_RELAY_ORIGIN:?Set the HTTPS relay origin}
+      ORBIT_TLS_KEY_FILE: /run/secrets/relay_key
+      ORBIT_TLS_CERT_FILE: /run/secrets/relay_cert
+      ORBIT_REDIS_URL: redis://redis:6379
+      ORBIT_DATABASE_URL: ${ORBIT_DATABASE_URL:?Set the PostgreSQL URL}
+    secrets: [relay_key, relay_cert]
+    ports: ["8443:8443"]
+    stop_grace_period: 20s
     depends_on:
-      - mongodb
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:3000/health"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 10s
-
-  mongodb:
-    image: mongo:7
-    volumes:
-      - mongodb_data:/data/db
-    ports:
-      - "27017:27017"
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-      start_period: 10s
-
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
   redis:
     image: redis:7-alpine
-    ports:
-      - "6379:6379"
-    volumes:
-      - redis_data:/data
-    restart: unless-stopped
-    command: redis-server --appendonly yes
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory-policy", "noeviction", "--maxmemory", "384mb"]
+    read_only: true
+    tmpfs: ["/data"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-
+      interval: 2s
+      timeout: 2s
+      retries: 20
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: orbit
+      POSTGRES_DB: orbit
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    secrets: [db_password]
+    volumes:
+      - directory_data:/var/lib/postgresql/data
+      - ./apps/relay/migrations:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U orbit -d orbit && psql -U orbit -d orbit -Atc 'SELECT auth_pub_hash FROM inboxes LIMIT 0'"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
 volumes:
-  mongodb_data:
-  redis_data:
+  directory_data:
+secrets:
+  relay_key:
+    file: ${ORBIT_TLS_KEY_FILE:?Set the path to the TLS key}
+  relay_cert:
+    file: ${ORBIT_TLS_CERT_FILE:?Set the path to the TLS certificate}
+  db_password:
+    file: ${ORBIT_DB_PASSWORD_FILE:?Set the path to the database password file}

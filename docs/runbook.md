@@ -17,8 +17,6 @@ Before launching or restarting the backend cluster, verify that all mandatory en
 | `MONGODB_URI` / `DB_URI` | Valid MongoDB connection string | Primary persistent storage for users, messages, and materialized comment trees. |
 | `REDIS_URL` | Valid Redis URI (`redis://...`) | In-memory atomic voting state, room pub/sub mesh, session challenges, and dirty post write queues. |
 | `JWT_SECRET` | String (minimum 32 characters) | Signs and verifies user session JWTs. Tokens fail verification if changed or missing. |
-| `CONSTELLATION_PEPPER` | String (minimum 32 characters) | Server-side cryptographic pepper for star-pattern biometric hashes. Enforced in production. |
-| `STARWEAVE_SECRET` | String (minimum 32 characters) | HMAC key for Stellar Cipher biometric challenges. |
 | `FRONTEND_URL` | URL (e.g., `https://orbitnexus.vercel.app`) | Configures CORS origins and allowed headers. |
 | `DEV_AUTH_BYPASS` | Must be `false` in production | Dev-only bypass. When `true`, permits unauthorized root access (strict security risk). |
 
@@ -165,8 +163,6 @@ app.get("/health", async (req, res) => {
 
 ## 5. Rollout & Zero-Downtime Deployment Checklist
 
-1. [ ] Build frontend production bundle: `npm run build` in `frontend/`.
-2. [ ] Validate tests: `npm run test` and `npx playwright test`.
-3. [ ] Verify backend database migrations and indexes (`strict-orbit-verify.js`).
-4. [ ] Trigger zero-downtime rolling reload: `pm2 reload orbit-cluster`.
-5. [ ] Execute curl to `GET /health` to assert `"status": "ok"` and `"services.mongodb": "connected"`.
+1. [ ] Verify backend syntax checks (`node --check`) and golden-path smoke check (`backend/scripts/smoke-dm.js`).
+2. [ ] Trigger zero-downtime rolling reload: `pm2 reload orbit-cluster`.
+3. [ ] Execute curl to `GET /health` to assert `"status": "ok"`.

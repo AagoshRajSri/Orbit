@@ -1,0 +1,25 @@
+{
+  "name": "@orbit/relay",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "files": ["dist"],
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "dependencies": {
+    "@orbit/core": "workspace:*",
+    "@orbit/relay-protocol": "workspace:*",
+    "ioredis": "^6.1.1",
+    "pg": "^8.23.1",
+    "ws": "8.23.1"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.23.1"
+  },
+  "scripts": {
+    "start": "node dist/main.js",
+    "build": "tsc -b",
+    "typecheck": "tsc --noEmit"
+  }
+}
