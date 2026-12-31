@@ -1,5 +1,6 @@
 param(
   [Parameter(Mandatory=$true)][string]$WebViewSdk,
+  [Parameter(Mandatory=$true)][string]$QrSdk,
   [Parameter(Mandatory=$true)][string]$SigningThumbprint,
   [string]$OutputDirectory = "$PSScriptRoot/../../../test-results/native",
   [string]$SignTool = "${env:ProgramFiles(x86)}/Windows Kits/10/bin/10.0.26100.0/x64/signtool.exe"
@@ -13,6 +14,8 @@ Copy-Item "$WebViewSdk/lib/net462/Microsoft.Web.WebView2.WinForms.dll" -Destinat
 Copy-Item "$WebViewSdk/runtimes/win-x64/native/WebView2Loader.dll" -Destination $payload
 Copy-Item "$WebViewSdk/LICENSE.txt" -Destination "$payload/WebView2-License.txt"
 Copy-Item "$WebViewSdk/NOTICE.txt" -Destination "$payload/WebView2-Notice.txt"
+Copy-Item "$QrSdk/lib/net48/zxing.dll" -Destination $payload
+Copy-Item "$PSScriptRoot/../THIRD-PARTY.txt" -Destination "$payload/Orbit-Third-Party.txt"
 
 function Invoke-BuildTool($ToolPath, $ToolArguments) {
     $windowsArguments = $ToolArguments | ForEach-Object { if ($_ -match '^[A-Za-z]:[\\/]|:[A-Za-z]:[\\/]') { $_.Substring(0, $_.IndexOf(':')+1) + $_.Substring($_.IndexOf(':')+1).Replace('/','\') } else { $_ } }
@@ -48,10 +51,13 @@ try {
 Invoke-BuildTool $compiler @('/nologo','/target:winexe','/platform:x64',"/out:$payload/Orbit.exe",
   "/win32icon:$payload/Orbit.ico",'/r:System.Windows.Forms.dll','/r:System.Drawing.dll',
   "/r:$payload/Microsoft.Web.WebView2.Core.dll","/r:$payload/Microsoft.Web.WebView2.WinForms.dll",
-  (Join-Path $PSScriptRoot "OrbitWindow.cs"))
+  "/r:$payload/zxing.dll",
+  (Join-Path $PSScriptRoot "OrbitWindow.cs"),
+  (Join-Path $PSScriptRoot "DirectWindow.cs"),
+  (Join-Path $PSScriptRoot "DirectSession.cs"))
 Invoke-BuildTool $SignTool @('sign','/fd','sha256','/sha1',$SigningThumbprint,"$payload/Orbit.exe")
 $files = 'Orbit.exe','Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll','WebView2Loader.dll',
-  'WebView2-License.txt','WebView2-Notice.txt'
+  'WebView2-License.txt','WebView2-Notice.txt','zxing.dll','Orbit-Third-Party.txt'
 $resources = $files | ForEach-Object { "/resource:$payload/$_,$_" }
 Invoke-BuildTool $compiler (@('/nologo','/target:winexe','/platform:x64',"/out:$dir/Orbit-Windows-x64-Setup.exe",
   "/win32icon:$payload/Orbit.ico",'/r:System.Windows.Forms.dll','/r:Microsoft.CSharp.dll',

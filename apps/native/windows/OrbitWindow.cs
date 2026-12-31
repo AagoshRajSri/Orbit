@@ -9,6 +9,7 @@ internal sealed class OrbitWindow : Form
 {
     private readonly TextBox address = new TextBox { Width = 440, AccessibleName = "HTTPS relay address" };
     private readonly Button open = new Button { Text = "Open Orbit", AutoSize = true };
+    private readonly Button direct = new Button { Text = "Direct Wi-Fi", AutoSize = true };
     private readonly Label feedback = new Label { AutoSize = true };
     private readonly Panel surface = new Panel { Dock = DockStyle.Fill };
     private readonly string profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Orbit");
@@ -26,6 +27,7 @@ internal sealed class OrbitWindow : Form
         bar.Controls.Add(new Label { Text = "HTTPS relay address", AutoSize = true, Margin = new Padding(3, 8, 8, 3) });
         bar.Controls.Add(address);
         bar.Controls.Add(open);
+        bar.Controls.Add(direct);
         bar.Controls.Add(feedback);
         Controls.Add(surface);
         Controls.Add(bar);
@@ -47,6 +49,10 @@ internal sealed class OrbitWindow : Form
         };
         FormClosed += (sender, args) => connectionTimeout.Dispose();
         open.Click += Connect;
+        direct.Click += (sender, args) =>
+        {
+            using (var chat = new DirectWindow()) chat.ShowDialog(this);
+        };
     }
 
     private void ShowConnectionError(string message)
@@ -103,6 +109,7 @@ internal sealed class OrbitWindow : Form
             return;
         }
         open.Enabled = false;
+        direct.Enabled = false;
         feedback.Text = "Connecting to the relay…";
         browser.Visible = false;
         try

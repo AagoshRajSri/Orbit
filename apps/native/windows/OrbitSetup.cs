@@ -9,7 +9,7 @@ internal static class OrbitSetup
 {
     private static readonly string[] Files = {
         "Orbit.exe", "Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll", "WebView2Loader.dll",
-        "WebView2-License.txt", "WebView2-Notice.txt"
+        "WebView2-License.txt", "WebView2-Notice.txt", "zxing.dll", "Orbit-Third-Party.txt"
     };
 
     [STAThread]

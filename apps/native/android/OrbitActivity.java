@@ -70,6 +70,10 @@ public final class OrbitActivity extends Activity {
         title.setText("Orbit");
         title.setTextSize(30);
         inputs.addView(title);
+        Button direct = new Button(this);
+        direct.setText("Direct Wi-Fi");
+        inputs.addView(direct);
+        direct.setOnClickListener(view -> startActivity(new Intent(this, DirectActivity.class)));
         TextView label = new TextView(this);
         label.setText("HTTPS relay address");
         inputs.addView(label);
