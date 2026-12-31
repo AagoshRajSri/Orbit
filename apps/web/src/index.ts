@@ -1,4 +1,4 @@
-import { computeIdentityTupleHash, MAX_INLINE_FILE_BYTES, randomBytes, restorePrekeyBundle, type InlineFile } from "@orbit/core";
+import { bytesToHex, computeIdentityTupleHash, FILE_PART_BYTES, MAX_INLINE_FILE_BYTES, MAX_TRANSFER_FILE_BYTES, type FilePart, randomBytes, restorePrekeyBundle, type InlineFile } from "@orbit/core";
 import { HttpDirectoryClient, OrbitClient, type OutgoingTextStatus } from "@orbit/client-sdk/browser";
 import { formatFingerprint, inviteFingerprint, makeInviteLink, matchesFingerprint, readInvite } from "./inviteLink.js";
 import { openBackup, sealBackup } from "./backup.js";
@@ -61,8 +61,49 @@ interface Message {
   envelopeId?: string;
   identityHash?: string;
   state?: MessageState;
+  outgoing?: boolean;
 }
 const conversations = new Map<string, Message[]>();
+interface IncomingTransfer {
+  contact: string;
+  file: InlineFile;
+  received: Set<number>;
+  timer: number;
+}
+const incomingTransfers = new Map<string, IncomingTransfer>();
+const sendingTransfers = new Map<string, AbortController>();
+
+function discardIncomingTransfer(id: string) {
+  const transfer = incomingTransfers.get(id);
+  if (!transfer) return;
+  window.clearTimeout(transfer.timer);
+  transfer.file.bytes.fill(0);
+  incomingTransfers.delete(id);
+}
+
+function assemblePart(contact: string, sessionId: string, part: FilePart): InlineFile | undefined {
+  const id = JSON.stringify([contact, sessionId, bytesToHex(part.transferId)]);
+  let transfer = incomingTransfers.get(id);
+  if (!transfer) {
+    if (incomingTransfers.size >= 4) return;
+    transfer = {
+      contact,
+      file: { name: part.name, bytes: new Uint8Array(part.totalBytes) },
+      received: new Set(),
+      timer: window.setTimeout(() => { discardIncomingTransfer(id); }, 10 * 60 * 1000),
+    };
+    incomingTransfers.set(id, transfer);
+  }
+  if (transfer.file.name !== part.name ||
+      transfer.file.bytes.length !== part.totalBytes || transfer.received.has(part.index)) return;
+  transfer.file.bytes.set(part.bytes, part.index * FILE_PART_BYTES);
+  transfer.received.add(part.index);
+  if (transfer.received.size !== Math.ceil(part.totalBytes / FILE_PART_BYTES)) return;
+  window.clearTimeout(transfer.timer);
+  incomingTransfers.delete(id);
+  return transfer.file;
+}
+
 const pendingFiles = new WeakMap<InlineFile, Message[]>();
 const audio = element("voice-audio", HTMLAudioElement);
 const player = element("voice-player", HTMLDivElement);
@@ -133,10 +174,18 @@ fileInput.addEventListener("change", () => {
 const viewer = element("file-viewer", HTMLDialogElement);
 const saveFile = element("save-file", HTMLAnchorElement);
 const fileContent = element("file-content", HTMLPreElement);
+const fileMedia = element("file-media", HTMLDivElement);
 let previewUrl: string | undefined;
 let renderedContact = "";
 
 function clearPreview() {
+  const video = fileMedia.querySelector("video");
+  if (video) {
+    video.pause();
+    video.removeAttribute("src");
+    video.load();
+  }
+  fileMedia.replaceChildren();
   if (previewUrl) URL.revokeObjectURL(previewUrl);
   previewUrl = undefined;
   saveFile.removeAttribute("href");
@@ -156,22 +205,54 @@ element("close-preview", HTMLButtonElement).addEventListener("click", closePrevi
 function openFile(file: InlineFile) {
   clearPreview();
   element("file-title", HTMLHeadingElement).textContent = file.name;
-  let content: string;
-  let format: string;
-  try {
-    content = new TextDecoder("utf-8", { fatal: true }).decode(file.bytes);
-    if (/[\p{Cc}]/u.test(content.replace(/[\t\r\n]/gu, ""))) throw new Error("Binary content");
-    format = "Text preview";
-  } catch {
-    content = Array.from(file.bytes, (byte) => byte.toString(16).padStart(2, "0")).join(" ");
-    format = "Binary preview (hex)";
+  const extension = file.name.split(".").at(-1)?.toLowerCase() ?? "";
+  const imageTypes = new Map([["png", "image/png"], ["jpeg", "image/jpeg"], ["jpg", "image/jpeg"], ["webp", "image/webp"]]);
+  const videoTypes = new Map([["webm", "video/webm"], ["mp4", "video/mp4"]]);
+  const imageType = imageTypes.get(extension);
+  const videoType = videoTypes.get(extension);
+  const mediaType = imageType ?? videoType;
+  previewUrl = URL.createObjectURL(new Blob([Uint8Array.from(file.bytes)], { type: mediaType ?? "application/octet-stream" }));
+  let format = "File";
+  fileContent.hidden = Boolean(mediaType);
+  if (mediaType) {
+    if (imageType) {
+      const image = document.createElement("img");
+      image.alt = file.name;
+      image.src = previewUrl;
+      fileMedia.append(image);
+      format = "Image preview";
+    } else {
+      const video = document.createElement("video");
+      video.controls = true;
+      video.playsInline = true;
+      video.preload = "metadata";
+      video.src = previewUrl;
+      fileMedia.append(video);
+      format = "Video preview";
+    }
+  } else {
+    format = previewFileBytes(file);
   }
-  fileContent.textContent = content;
-  element("file-format", HTMLParagraphElement).textContent = `${format} · ${file.bytes.length.toLocaleString()} bytes`;
-  previewUrl = URL.createObjectURL(new Blob([Uint8Array.from(file.bytes)], { type: "application/octet-stream" }));
+  element("file-format", HTMLParagraphElement).textContent = format + " · " + file.bytes.length.toLocaleString() + " bytes";
   saveFile.href = previewUrl;
   saveFile.download = file.name;
   viewer.showModal();
+}
+
+function previewFileBytes(file: InlineFile): string {
+  const sample = file.bytes.subarray(0, MAX_INLINE_FILE_BYTES);
+  let content: string;
+  let format: string;
+  try {
+    content = new TextDecoder("utf-8", { fatal: true }).decode(sample, { stream: sample.length < file.bytes.length });
+    if (/[\p{Cc}]/u.test(content.replace(/[\t\r\n]/gu, ""))) throw new Error("Binary content");
+    format = "Text preview";
+  } catch {
+    content = Array.from(sample, (byte) => byte.toString(16).padStart(2, "0")).join(" ");
+    format = "Binary preview (hex)";
+  }
+  fileContent.textContent = content;
+  return sample.length < file.bytes.length ? format + " · first 32 KiB" : format;
 }
 const deliveryStates: Record<MessageState, string> = {
   queued: "Queued", accepted: "Accepted by relay", delivered: "Delivered", expired: "Expired",
@@ -189,6 +270,8 @@ function initials(contact: string) {
 
 function showDirectory() {
   home.hidden = true;
+  themeTransition?.skipTransition();
+  updateLogoLabel();
   workspace.hidden = false;
 }
 
@@ -201,6 +284,7 @@ function showHome() {
   render();
   workspace.hidden = true;
   home.hidden = false;
+  updateLogoLabel();
   renderHome();
   element("home-title", HTMLHeadingElement).focus({ preventScroll: true });
   window.scrollTo(0, 0);
@@ -223,7 +307,58 @@ function renderHome() {
     return button;
   }));
 }
-homeButton.addEventListener("click", showHome);
+const root = document.documentElement;
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+let themeTransition: ViewTransition | undefined;
+
+function updateLogoLabel() {
+  const next = root.classList.contains("dark") ? "light" : "dark";
+  const label = home.hidden ? "Orbit home" : "Switch to " + next + " theme";
+  homeButton.setAttribute("aria-label", label);
+  homeButton.title = label;
+}
+
+function applyTheme() {
+  const dark = root.classList.toggle("dark");
+  updateLogoLabel();
+  try {
+    localStorage.setItem("orbit-theme", dark ? "dark" : "light");
+  } catch {
+    // Switching still works for this page without browser storage.
+  }
+}
+
+function switchTheme() {
+  if (themeTransition) return;
+  if (reducedMotion.matches || typeof document.startViewTransition !== "function") {
+    applyTheme();
+    return;
+  }
+
+  const mark = element("orbit-mark", HTMLElement).getBoundingClientRect();
+  const x = mark.left + mark.width / 2;
+  const y = mark.top + mark.height / 2;
+  const radius = Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y));
+  root.style.setProperty("--wave-origin", `${String(x)}px ${String(y)}px`);
+  root.style.setProperty("--wave-radius", `${String(Math.ceil(radius))}px`);
+  root.classList.add("switching");
+  themeTransition = document.startViewTransition(applyTheme);
+  // A resize or navigation may skip the animation while the theme still changes.
+  void themeTransition.ready.catch(() => undefined);
+  void themeTransition.finished.finally(() => {
+    root.classList.remove("switching");
+    root.style.removeProperty("--wave-origin");
+    root.style.removeProperty("--wave-radius");
+    themeTransition = undefined;
+  });
+}
+
+window.addEventListener("resize", () => { themeTransition?.skipTransition(); });
+reducedMotion.addEventListener("change", () => { themeTransition?.skipTransition(); });
+homeButton.addEventListener("click", () => {
+  if (home.hidden) showHome();
+  else switchTheme();
+});
 element("browse", HTMLButtonElement).addEventListener("click", () => {
   showDirectory();
   element("chats-title", HTMLHeadingElement).focus();
@@ -250,6 +385,10 @@ function showChat(contact: string) {
 
 function closeChats(names: string[]) {
   for (const contact of names) {
+    sendingTransfers.get(contact)?.abort();
+    for (const [id, transfer] of incomingTransfers) {
+      if (transfer.contact === contact) discardIncomingTransfer(id);
+    }
     for (const message of conversations.get(contact) ?? []) message.file?.bytes.fill(0);
     conversations.delete(contact);
   }
@@ -370,8 +509,8 @@ function messageRow(message: Message) {
     open.addEventListener("click", () => { if (voice) playNote(file); else openFile(file); });
     item.append(open);
   }
+  if (message.state || message.outgoing) item.className = "sent";
   if (message.state) {
-    item.className = "sent";
     const label = document.createElement("small");
     label.className = "message-state";
     label.textContent = deliveryStates[message.state];
@@ -398,6 +537,12 @@ function addMessage(contact: string, message: Message) {
   conversations.set(contact, conversation);
   if (isNew) renderDirectory();
   render();
+}
+
+function showIncomingFile(contact: string, file: InlineFile) {
+  addMessage(contact, { text: "", file, time: Date.now() });
+  if (contact === selected) messageAnnouncement.textContent = file.name === voiceFilename
+    ? "New voice note from " + contact : "New attachment from " + contact + ": " + file.name;
 }
 
 function updateOutgoing(message: OutgoingTextStatus) {
@@ -478,10 +623,14 @@ async function openVault(secret: string, backupFile?: File) {
         }
       },
       onOutgoingText: updateOutgoing,
-      onFile: (contact, file) => {
-        addMessage(contact, { text: "", file, time: Date.now() });
-        if (contact === selected) messageAnnouncement.textContent = file.name === voiceFilename
-          ? `New voice note from ${contact}` : `New attachment from ${contact}: ${file.name}`;
+      onFile: showIncomingFile,
+      onFilePart: (contact, sessionId, part) => {
+        try {
+          const file = assemblePart(contact, sessionId, part);
+          if (file) showIncomingFile(contact, file);
+        } finally {
+          part.bytes.fill(0);
+        }
       },
       retainOutboxText: false,
       onDeliveryReceipt: recordDelivery,
@@ -736,6 +885,32 @@ async function queueChatFile(contact: string, thread: Message[], file: InlineFil
     pendingFiles.delete(file);
   }
 }
+async function queueLargeFile(contact: string, thread: Message[], file: InlineFile) {
+  const client = unlocked?.client;
+  if (!client) return;
+  const transfer = new AbortController();
+  sendingTransfers.set(contact, transfer);
+  const transferId = randomBytes(16);
+  let queued = false;
+  try {
+    for (let offset = 0; offset < file.bytes.length; offset += FILE_PART_BYTES) {
+      await client.queueFilePart(contact, {
+        name: file.name, totalBytes: file.bytes.length, transferId, index: offset / FILE_PART_BYTES,
+        bytes: file.bytes.subarray(offset, offset + FILE_PART_BYTES),
+      }, transfer.signal);
+    }
+    if (conversations.get(contact) === thread && !transfer.signal.aborted) {
+      addMessage(contact, { file, time: Date.now(), text: "", outgoing: true });
+      queued = true;
+    }
+  } catch (error) {
+    if (!transfer.signal.aborted) throw error;
+  } finally {
+    sendingTransfers.delete(contact);
+    if (!queued) file.bytes.fill(0);
+  }
+}
+
 const cancelRecording = bindVoiceRecorder(element("voice-hold", HTMLButtonElement), element("voice-status", HTMLElement), async (bytes) => {
   const thread = conversations.get(selected);
   if (thread) await queueChatFile(selected, thread, { name: voiceFilename, bytes });
@@ -747,10 +922,14 @@ fileForm.addEventListener("submit", (event) => {
     const thread = conversations.get(contact);
     const source = fileInput.files?.[0];
     if (!thread || !source) return;
-    if (source.size > MAX_INLINE_FILE_BYTES) throw new Error("Files must be 32 KiB or smaller");
+    if (source.size > MAX_TRANSFER_FILE_BYTES) throw new Error("Files must be 2 MiB or smaller");
     const file = { name: source.name, bytes: new Uint8Array(await source.arrayBuffer()) };
-    if (selected !== contact || conversations.get(contact) !== thread) return;
-    await queueChatFile(contact, thread, file);
+    if (selected !== contact || conversations.get(contact) !== thread) {
+      file.bytes.fill(0);
+      return;
+    }
+    if (file.bytes.length > MAX_INLINE_FILE_BYTES) await queueLargeFile(contact, thread, file);
+    else await queueChatFile(contact, thread, file);
     if (selected === contact && conversations.get(contact) === thread) {
       fileForm.reset();
       setPicker(false);
@@ -801,10 +980,15 @@ newChat.addEventListener("click", () => {
   displayName.focus();
 });
 element("close-chat", HTMLButtonElement).addEventListener("click", () => { closeChats([selected]); });
-element("close-all", HTMLButtonElement).addEventListener("click", () => { closeChats([...conversations.keys()]); });
+function closeAllChats() {
+  const names = new Set(conversations.keys());
+  for (const transfer of incomingTransfers.values()) names.add(transfer.contact);
+  closeChats([...names]);
+}
+element("close-all", HTMLButtonElement).addEventListener("click", closeAllChats);
 lock.addEventListener("click", () => {
   busy(lock, async () => {
-    closeChats([...conversations.keys()]);
+    closeAllChats();
     selected = "";
     text.value = "";
     messageAnnouncement.textContent = "";

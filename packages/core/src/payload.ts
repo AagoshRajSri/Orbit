@@ -36,7 +36,17 @@ export interface InlineFile {
 }
 export const MAX_INLINE_FILE_BYTES = 32 * 1024;
 
+export const FILE_PART_BYTES = 60 * 1024;
+export const MAX_TRANSFER_FILE_BYTES = 2 * 1024 * 1024;
+
+export interface FilePart extends InlineFile {
+  readonly transferId: Uint8Array;
+  readonly totalBytes: number;
+  readonly index: number;
+}
+
 export type InnerPayload =
+  | { readonly type: "FILE_PART"; readonly sentTsMs: number; readonly part: FilePart }
   | { readonly type: "INLINE_FILE"; readonly sentTsMs: number; readonly file: InlineFile }
   | { readonly type: "TEXT"; readonly sentTsMs: number; readonly text: string }
   | { readonly type: "DELIVERY_RECEIPT"; readonly sentTsMs: number; readonly targetEnvelopeId: Uint8Array }
@@ -46,6 +56,7 @@ const TYPE_TEXT = 0x01;
 const TYPE_DELIVERY_RECEIPT = 0x02;
 const TYPE_EPK_UPDATE = 0x03;
 const TYPE_INLINE_FILE = 0x05;
+const TYPE_FILE_PART = 0x06;
 
 export interface EpkUpdateSignContext {
   readonly protocolVersion?: number | undefined;
@@ -213,6 +224,23 @@ export function encodeInlineFilePayload(file: InlineFile, sentTsMs = Date.now())
     .writeVarU16(checkedFilename(file.name)).writeVarU32(file.bytes).toBytes();
 }
 
+function checkFilePart(part: FilePart): void {
+  const offset = part.index * FILE_PART_BYTES;
+  if (!Number.isInteger(part.totalBytes) || part.totalBytes <= MAX_INLINE_FILE_BYTES ||
+      part.totalBytes > MAX_TRANSFER_FILE_BYTES || !Number.isInteger(part.index) ||
+      part.index < 0 || offset >= part.totalBytes ||
+      part.bytes.length !== Math.min(FILE_PART_BYTES, part.totalBytes - offset)) {
+    throw new OrbitCryptoError("INVALID_PAYLOAD", "Invalid file part bounds");
+  }
+}
+
+export function encodeFilePartPayload(part: FilePart, sentTsMs = Date.now()): Uint8Array {
+  checkFilePart(part);
+  return new BinaryWriter().writeU8(TYPE_FILE_PART).writeU64(sentTsMs)
+    .writeFixed(part.transferId, 16, "transferId").writeU32(part.totalBytes).writeU16(part.index)
+    .writeVarU16(checkedFilename(part.name)).writeVarU32(part.bytes).toBytes();
+}
+
 export function encodeDeliveryReceiptPayload(
   targetEnvelopeId: Uint8Array,
   sentTsMs: number = Date.now()
@@ -228,6 +256,18 @@ export function decodeInnerPayload(bytes: Uint8Array): InnerPayload {
   const r = new BinaryReader(bytes);
   const payloadType = r.readU8();
   const sentTsMs = r.readU64Number();
+
+  if (payloadType === TYPE_FILE_PART) {
+    const transferId = r.readFixed(16);
+    const totalBytes = r.readU32();
+    const index = r.readU16();
+    const name = UTF8_DECODER.decode(r.readVarU16(255));
+    checkedFilename(name);
+    const part = { transferId, totalBytes, index, name, bytes: r.readVarU32(FILE_PART_BYTES) };
+    r.assertEnd();
+    checkFilePart(part);
+    return { type: "FILE_PART", sentTsMs, part };
+  }
 
   if (payloadType === TYPE_INLINE_FILE) {
     const name = UTF8_DECODER.decode(r.readVarU16(255));
@@ -330,5 +370,5 @@ export function shouldEmitDeliveryReceipt(options: {
   readonly type: InnerPayload["type"] | "MEDIA_REF";
   readonly sendDeliveryReceipts: boolean;
 }): boolean {
-  return options.sendDeliveryReceipts && options.type !== "DELIVERY_RECEIPT";
+  return options.sendDeliveryReceipts && options.type !== "DELIVERY_RECEIPT" && options.type !== "FILE_PART";
 }

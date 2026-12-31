@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { createHash, X509Certificate } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { Buffer } from "node:buffer";
+import { buffer as readBuffer } from "node:stream/consumers";
 import { chromium } from "playwright-core";
 
 const origin = process.env.ORBIT_RELAY_ORIGIN;
@@ -79,6 +80,22 @@ try {
   await activate(alice, alice.getByRole("link", { name: "Skip to main content" }));
   assert.ok(await focused(alice.getByRole("main")));
   await open(alice, alicePassword);
+
+  const themeButton = alice.locator("#home-button");
+  const themeReady = (page) => page.locator("html:not(.switching)").waitFor();
+  await alice.getByRole("button", { name: "Switch to dark theme" }).click();
+  await themeReady(alice);
+  assert.ok(await alice.locator("html.dark").count());
+  assert.ok(await themeButton.locator('img[src="/orbit-dark.png"]').evaluate((img) =>
+    img.naturalWidth === 512 && img.ownerDocument.defaultView.getComputedStyle(img).visibility === "visible"));
+  await alice.getByRole("button", { name: "View contacts" }).click();
+  await alice.getByRole("button", { name: "Orbit home" }).click();
+  assert.ok(await alice.locator("html.dark").count());
+  await alice.emulateMedia({ reducedMotion: "reduce" });
+  await alice.getByRole("button", { name: "Switch to light theme" }).press("Enter");
+  assert.equal(await alice.locator("html.dark, html.switching").count(), 0);
+  await alice.emulateMedia({ reducedMotion: "no-preference" });
+  console.log("PASS: Home switches themes, Contacts returns home, reduced motion switches instantly");
 
   const invite = async (page, name) => {
     await write(page, page.getByLabel("Your name on the invite"), name);
@@ -269,11 +286,20 @@ try {
   const binaryName = "boundary.bin";
   const binary = Buffer.alloc(32768, 255);
   await alice.locator("#attach-toggle").click();
-  await alice.getByLabel("File (up to 32 KiB)").setInputFiles({
+  await alice.getByLabel("File (up to 2 MiB)").setInputFiles({
     name: binaryName, mimeType: "application/octet-stream", buffer: binary,
   });
   await alice.getByRole("button", { name: "Send file", exact: true }).click();
   await message(alice, binaryName).getByText("Accepted by relay", { exact: true }).waitFor();
+
+  const largeName = "large-document.txt";
+  const largeDocument = Buffer.alloc(2 * 1024 * 1024, 65);
+  await alice.locator("#attach-toggle").click();
+  await alice.getByLabel("File (up to 2 MiB)").setInputFiles({
+    name: largeName, mimeType: "text/plain", buffer: largeDocument,
+  });
+  await alice.getByRole("button", { name: "Send file", exact: true }).click();
+  await message(alice, largeName).waitFor();
 
   await bobProfile.setOffline(false);
   await connection(bob, "Connected").waitFor();
@@ -281,6 +307,14 @@ try {
   await bob.getByRole("button", { name: `Open ${binaryName}` }).click();
   assert.equal(await bob.locator("#file-content").textContent(), "ff ".repeat(binary.length).trimEnd());
   await bob.getByRole("button", { name: "Close preview" }).click();
+  const openLarge = (page) => page.getByRole("button", { name: "Open " + largeName, exact: true });
+  await openLarge(bob).click();
+  assert.match(await bob.locator("#file-format").textContent(), /first 32 KiB/);
+  const downloadLarge = bob.waitForEvent("download");
+  await bob.getByRole("link", { name: "Save a copy" }).click();
+  assert.deepEqual(await readBuffer(await (await downloadLarge).createReadStream()), largeDocument);
+  await bob.getByRole("button", { name: "Close preview" }).click();
+  console.log("PASS: 2 MiB attachment decoded before first reply after recipient reconnect");
   console.log("PASS: full 32 KiB binary attachment accepted before first reply and opened byte-for-byte after recipient reconnect");
   await message(alice, first).getByText("Delivered", { exact: true }).waitFor();
   assert.equal(await message(bob, first).count(), 1);
@@ -371,12 +405,12 @@ try {
   const fileName = "orbit-note.txt";
   const fileBytes = Buffer.from("Private test file\n<article>Show markup literally.</article>");
   const attachFile = async (page, buffer) => {
-    await page.getByLabel("File (up to 32 KiB)").setInputFiles({ name: fileName, mimeType: "text/plain", buffer });
+    await page.getByLabel("File (up to 2 MiB)").setInputFiles({ name: fileName, mimeType: "text/plain", buffer });
     await page.getByRole("button", { name: "Send file", exact: true }).click();
   };
   await alice.locator("#attach-toggle").click();
-  await attachFile(alice, Buffer.alloc(32769));
-  await alice.getByRole("alert").filter({ hasText: "32 KiB or smaller" }).waitFor();
+  await attachFile(alice, Buffer.alloc(2 * 1024 * 1024 + 1));
+  await alice.getByRole("alert").filter({ hasText: "2 MiB or smaller" }).waitFor();
   await attachFile(alice, fileBytes);
   const openFile = (page) => page.getByRole("button", { name: `Open ${fileName}`, exact: true });
   await openFile(bob).click();

@@ -20,6 +20,8 @@ import {
   encodeSealedEnvelope,
   encodeTextPayload,
   encodeInlineFilePayload,
+  encodeFilePartPayload,
+  type FilePart,
   type InlineFile,
   generatePrekeyBundle,
   generateRecoveryPhrase,
@@ -131,6 +133,7 @@ export interface OrbitClientOptions {
   readonly store?: Tier1SecretStore;
   readonly nowFn?: () => number;
   readonly onMessage?: (msg: ReceivedTextMessage) => void;
+  readonly onFilePart?: (contactId: string, sessionId: string, part: FilePart) => void;
   readonly onFile?: (contactId: string, file: InlineFile) => void;
   readonly onSessionBreak?: (identityHash: string) => void;
 }
@@ -200,6 +203,7 @@ export class OrbitClient {
   private readonly onOwnerClose: OrbitClientOptions["onOwnerClose"];
   private readonly onOutboxReady: OrbitClientOptions["onOutboxReady"];
   private readonly onOutgoingText: OrbitClientOptions["onOutgoingText"];
+  private readonly onFilePart: OrbitClientOptions["onFilePart"];
   private readonly onFile: OrbitClientOptions["onFile"];
   private readonly retainOutboxText: boolean;
   private readonly onDeliveryReceipt: OrbitClientOptions["onDeliveryReceipt"];
@@ -229,6 +233,7 @@ export class OrbitClient {
     this.onOwnerClose = options.onOwnerClose;
     this.onOutboxReady = options.onOutboxReady;
     this.onOutgoingText = options.onOutgoingText;
+    this.onFilePart = options.onFilePart;
     this.onFile = options.onFile;
     this.retainOutboxText = options.retainOutboxText ?? true;
     this.onDeliveryReceipt = options.onDeliveryReceipt;
@@ -320,7 +325,11 @@ export class OrbitClient {
     return this.updateState(() => this.prepareMessage(contactId, file, true));
   }
 
-  private async prepareMessage(contactId: string, message: string | InlineFile, track: boolean): Promise<void> {
+  public queueFilePart(contactId: string, part: FilePart, signal: AbortSignal): Promise<void> {
+    return this.updateState(() => this.prepareMessage(contactId, part, false, signal));
+  }
+
+  private async prepareMessage(contactId: string, message: string | InlineFile | FilePart, track: boolean, signal?: AbortSignal): Promise<void> {
     const identity = await this.store.getIdentity();
     const contact = await this.store.getContact(contactId);
     if (!identity || !contact) throw new OrbitCryptoError("INVALID_STATE", "Missing identity or contact");
@@ -336,7 +345,8 @@ export class OrbitClient {
       await this.store.upsertContact({ ...contact, latestBundle: bundle, minBundleSeq: bundle.bundleSeq });
     }
     const text = typeof message === "string" ? message : "";
-    const rawPayload = typeof message === "string" ? encodeTextPayload(message, nowMs) : encodeInlineFilePayload(message, nowMs);
+    const rawPayload = typeof message === "string" ? encodeTextPayload(message, nowMs)
+      : "transferId" in message ? encodeFilePartPayload(message, nowMs) : encodeInlineFilePayload(message, nowMs);
 
     const enqueuePrepared = async (
       plaintext: Uint8Array,
@@ -390,6 +400,7 @@ export class OrbitClient {
           contactId, text: this.retainOutboxText ? text : "", identityHash,
         } } : {}),
       };
+      signal?.throwIfAborted();
       await this.store.commitOutbound(nextSess, entry);
       this.outbox.enqueue(entry);
       this.reportOutgoing(entry, "queued", message);
@@ -777,6 +788,8 @@ export class OrbitClient {
           text: inner.text,
           sessionId: res.sessionId,
         });
+      } else if (inner.type === "FILE_PART" && matchedContact) {
+        this.onFilePart?.(matchedContact.contactId, res.sessionId, inner.part);
       } else if (inner.type === "INLINE_FILE" && matchedContact) {
         this.onFile?.(matchedContact.contactId, inner.file);
       } else if (inner.type === "EPK_UPDATE" && matchedContact) {
