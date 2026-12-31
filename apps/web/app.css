@@ -96,8 +96,9 @@ button, #attach-toggle { display: inline-flex; align-items: center; justify-cont
 .receipt-setting { display: flex; align-items: center; gap: .5rem; min-height: 44px; }
 .receipt-setting input { width: 18px; height: 18px; accent-color: var(--primary); }
 #chat-options p, #first-chat { color: var(--muted); font-size: .9rem; }
-#error { color: var(--error-ink); background: var(--error); padding: .75rem 1rem; border-radius: 12px; overflow-wrap: anywhere; }
-.in-chat #error { position: fixed; top: 6rem; inset-inline: 1rem; margin: auto; max-width: 28rem; z-index: 4; }
+#error, #attachment-warning { color: var(--error-ink); background: var(--error); padding: .75rem 1rem; border-radius: 12px; overflow-wrap: anywhere; }
+.in-chat #error, #attachment-warning { position: fixed; top: 6rem; inset-inline: 1rem; margin: auto; max-width: 28rem; z-index: 4; }
+#attachment-warning { pointer-events: none; }
 
 /* The rail stays in place while chats slide over the left edge. */
 .in-chat { --rail: 96px; display: grid; grid-template-columns: var(--rail) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); height: 100dvh; overflow: hidden; }
@@ -209,14 +210,21 @@ time, .message-state { display: inline-block; margin: .25rem .4rem 0; font-size:
   .in-chat .brand { margin-bottom: 0; }
 }
 /* The home map doubles as a shortcut to the current conversations. */
-#home-button { background: transparent; color: var(--primary); border: 0; padding: 0; }
+#home-button { background: transparent; color: var(--primary); border: 0; padding: 0; touch-action: manipulation; }
 .orbit-mark { display: grid; flex: none; }
 .orbit-mark img { grid-area: 1 / 1; }
 .orbit-mark img:last-child, .dark .orbit-mark img:first-child { visibility: hidden; }
 .dark .orbit-mark img:last-child { visibility: visible; }
 
 /* Capture the mark independently so the wave never clips the spinning blades. */
-.switching .orbit-mark { view-transition-name: orbit-mark; }
+.switching:not(.mobile-ripple) .orbit-mark { view-transition-name: orbit-mark; }
+.mobile-ripple .top { z-index: 6; }
+.theme-wave-overlay { position: fixed; inset: 0; z-index: 5; overflow: hidden; pointer-events: none; }
+.theme-wave {
+  position: absolute; border-radius: 50%; will-change: transform, opacity;
+  background: #131412;
+}
+.theme-wave.to-light { background: #fbf9f5; }
 .switching * { transition: none !important; }
 .switching::view-transition { pointer-events: none; }
 .switching::view-transition-old(root),

@@ -410,7 +410,16 @@ try {
   };
   await alice.locator("#attach-toggle").click();
   await attachFile(alice, Buffer.alloc(2 * 1024 * 1024 + 1));
-  await alice.getByRole("alert").filter({ hasText: "2 MiB or smaller" }).waitFor();
+  const sizeWarning = alice.getByRole("alert").filter({ hasText: "2 MiB or smaller" });
+  await sizeWarning.waitFor();
+  await sizeWarning.waitFor({ state: "hidden", timeout: 5000 });
+  await attachFile(alice, Buffer.alloc(2 * 1024 * 1024 + 1));
+  await sizeWarning.waitFor();
+  await alice.getByRole("button", { name: "Orbit home" }).click();
+  assert.equal(await sizeWarning.count(), 0);
+  await alice.locator("#satellites button").filter({ hasText: "Bob" }).click();
+  assert.equal(await sizeWarning.count(), 0);
+  await alice.locator("#attach-toggle").click();
   await attachFile(alice, fileBytes);
   const openFile = (page) => page.getByRole("button", { name: `Open ${fileName}`, exact: true });
   await openFile(bob).click();

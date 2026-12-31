@@ -270,7 +270,7 @@ function initials(contact: string) {
 
 function showDirectory() {
   home.hidden = true;
-  themeTransition?.skipTransition();
+  finishThemeAnimation();
   updateLogoLabel();
   workspace.hidden = false;
 }
@@ -310,6 +310,9 @@ function renderHome() {
 const root = document.documentElement;
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 let themeTransition: ViewTransition | undefined;
+let mobileRipple: AbortController | undefined;
+const isAndroid = /Android/i.test(navigator.userAgent);
+let lastThemeTap = -Infinity;
 
 function updateLogoLabel() {
   const next = root.classList.contains("dark") ? "light" : "dark";
@@ -328,8 +331,58 @@ function applyTheme() {
   }
 }
 
+function finishThemeAnimation() {
+  themeTransition?.skipTransition();
+  mobileRipple?.abort();
+}
+
+async function switchMobileTheme(x: number, y: number, radius: number) {
+  // Avoid capturing two full-screen snapshots on Android. Scale a small circle instead.
+  const pending = new AbortController();
+  mobileRipple = pending;
+  root.classList.add("switching", "mobile-ripple");
+  const overlay = document.createElement("div");
+  overlay.className = "theme-wave-overlay";
+  overlay.setAttribute("aria-hidden", "true");
+  const wave = document.createElement("div");
+  wave.className = root.classList.contains("dark") ? "theme-wave to-light" : "theme-wave";
+  const waveSize = 128;
+  wave.style.width = wave.style.height = `${String(waveSize)}px`;
+  wave.style.left = `${String(x - waveSize / 2)}px`;
+  wave.style.top = `${String(y - waveSize / 2)}px`;
+  overlay.append(wave);
+  document.body.append(overlay);
+  const spin = element("orbit-mark", HTMLElement).animate(
+    [{ transform: "rotate(0turn)" }, { transform: "rotate(1turn)" }],
+    { duration: 580, easing: "cubic-bezier(.35,0,.2,1)" },
+  );
+  const spread = wave.animate([{ transform: "scale(0)" }, { transform: `scale(${String(radius * 2 / waveSize)})` }],
+    { duration: 340, easing: "cubic-bezier(.35,0,.2,1)", fill: "forwards" });
+  let fade: Animation | undefined;
+  let applied = false;
+  pending.signal.addEventListener("abort", () => {
+    spin.cancel();
+    spread.cancel();
+    fade?.cancel();
+  }, { once: true });
+  const spinFinished = spin.finished.catch(() => undefined);
+  try {
+    await spread.finished;
+    applyTheme();
+    applied = true;
+    fade = wave.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 200, fill: "forwards" });
+    await Promise.all([fade.finished, spinFinished]);
+  } catch {
+    if (!applied) applyTheme();
+  } finally {
+    overlay.remove();
+    root.classList.remove("switching", "mobile-ripple");
+    mobileRipple = undefined;
+  }
+}
+
 function switchTheme() {
-  if (themeTransition) return;
+  if (themeTransition || mobileRipple) return;
   if (reducedMotion.matches || typeof document.startViewTransition !== "function") {
     applyTheme();
     return;
@@ -339,6 +392,10 @@ function switchTheme() {
   const x = mark.left + mark.width / 2;
   const y = mark.top + mark.height / 2;
   const radius = Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y));
+  if (isAndroid) {
+    void switchMobileTheme(x, y, radius);
+    return;
+  }
   root.style.setProperty("--wave-origin", `${String(x)}px ${String(y)}px`);
   root.style.setProperty("--wave-radius", `${String(Math.ceil(radius))}px`);
   root.classList.add("switching");
@@ -353,11 +410,22 @@ function switchTheme() {
   });
 }
 
-window.addEventListener("resize", () => { themeTransition?.skipTransition(); });
-reducedMotion.addEventListener("change", () => { themeTransition?.skipTransition(); });
-homeButton.addEventListener("click", () => {
-  if (home.hidden) showHome();
-  else switchTheme();
+window.addEventListener("resize", finishThemeAnimation);
+reducedMotion.addEventListener("change", finishThemeAnimation);
+homeButton.addEventListener("click", (event) => {
+  if (home.hidden) {
+    lastThemeTap = -Infinity;
+    showHome();
+    return;
+  }
+  if (isAndroid && event.detail > 0) {
+    const now = performance.now();
+    // Ignore a continuous tap burst even if its last taps arrive after the ripple.
+    const repeated = now - lastThemeTap < 500;
+    lastThemeTap = now;
+    if (repeated) return;
+  }
+  switchTheme();
 });
 element("browse", HTMLButtonElement).addEventListener("click", () => {
   showDirectory();
@@ -454,8 +522,18 @@ function renderDirectory() {
   element("close-all", HTMLButtonElement).disabled = !conversations.size;
 }
 
+const attachmentWarning = element("attachment-warning", HTMLParagraphElement);
+let attachmentWarningTimer: number | undefined;
+
+function clearAttachmentWarning() {
+  window.clearTimeout(attachmentWarningTimer);
+  attachmentWarning.hidden = true;
+  attachmentWarning.textContent = "";
+}
+
 function render() {
   if (selected !== renderedContact) {
+    clearAttachmentWarning();
     cancelRecording();
     stopPlayback();
     closePreview();
@@ -922,7 +1000,13 @@ fileForm.addEventListener("submit", (event) => {
     const thread = conversations.get(contact);
     const source = fileInput.files?.[0];
     if (!thread || !source) return;
-    if (source.size > MAX_TRANSFER_FILE_BYTES) throw new Error("Files must be 2 MiB or smaller");
+    clearAttachmentWarning();
+    if (source.size > MAX_TRANSFER_FILE_BYTES) {
+      attachmentWarning.textContent = "Files must be 2 MiB or smaller";
+      attachmentWarning.hidden = false;
+      attachmentWarningTimer = window.setTimeout(clearAttachmentWarning, 3500);
+      return;
+    }
     const file = { name: source.name, bytes: new Uint8Array(await source.arrayBuffer()) };
     if (selected !== contact || conversations.get(contact) !== thread) {
       file.bytes.fill(0);
@@ -956,6 +1040,7 @@ search.addEventListener("input", renderDirectory);
 function togglePanel() {
   if (!selected) return;
   panelOpen = !panelOpen;
+  if (panelOpen) clearAttachmentWarning();
   setPicker(false);
   render();
   if (panelOpen) element("chats-title", HTMLHeadingElement).focus();
