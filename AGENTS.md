@@ -17,6 +17,8 @@
 
 Use Node 22 and the pnpm version in `package.json`. Run `pnpm install --frozen-lockfile`, `pnpm build`, `pnpm typecheck`, `pnpm lint`, and `pnpm test` from the root. Run `pnpm check:licenses` and `pnpm check:secrets` for dependency and secret hygiene.
 
+The root typecheck uses TypeScript build mode. Referenced projects emit declarations for their dependents.
+
 Set `ORBIT_TEST_REDIS_URL` and `ORBIT_TEST_DATABASE_URL` to disposable local services for live tests. Use Redis with persistence off, a positive maxmemory, and noeviction. Put OpenSSL 3.5+ on PATH. Missing dependencies fail in CI and can skip locally. PostgreSQL tests create and drop an isolated schema.
 
 Use `pnpm exec vitest run packages/core/tests/vectors.test.ts packages/relay-protocol/tests/codec.test.ts packages/client-sdk/tests/vault_v1.test.ts` for committed vectors. Run `python3 packages/core/scripts/verify_vectors.py` for the independent cross-check. Run each `model/*.pv` with ProVerif 2.05, save raw output under `model/results`, and record the source Git hash and any relevant uncommitted model edits.
