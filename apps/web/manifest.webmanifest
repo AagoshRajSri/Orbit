@@ -1,0 +1,14 @@
+{
+  "id": "/",
+  "name": "Orbit Messages",
+  "short_name": "Orbit",
+  "description": "Private, end-to-end encrypted messaging.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#fbf9f5",
+  "theme_color": "#fbf9f5",
+  "icons": [
+    { "src": "/orbit.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}
