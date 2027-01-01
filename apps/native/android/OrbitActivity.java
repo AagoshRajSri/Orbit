@@ -62,18 +62,49 @@ public final class OrbitActivity extends Activity {
     private void showSetup() {
         LinearLayout setup = layout();
         int spacing = (int) (18 * getResources().getDisplayMetrics().density);
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        setup.addView(scroll);
         LinearLayout inputs = new LinearLayout(this);
         inputs.setOrientation(LinearLayout.VERTICAL);
         inputs.setPadding(spacing, spacing, spacing, spacing);
-        setup.addView(inputs);
+        scroll.addView(inputs);
         inputs.addView(NativeBrand.create(this));
         Button direct = new Button(this);
         direct.setText("Direct chat");
         inputs.addView(direct);
         direct.setOnClickListener(view -> startActivity(new Intent(this, DirectActivity.class)));
+        Button advanced = new Button(this);
+        advanced.setText("Advanced");
+        inputs.addView(advanced);
+        LinearLayout settings = new LinearLayout(this);
+        settings.setOrientation(LinearLayout.VERTICAL);
+        settings.setVisibility(android.view.View.GONE);
+        inputs.addView(settings);
+        advanced.setOnClickListener(view -> {
+            boolean expand = settings.getVisibility() != android.view.View.VISIBLE;
+            settings.setVisibility(expand ? android.view.View.VISIBLE : android.view.View.GONE);
+            advanced.setText(expand ? "Hide advanced settings" : "Advanced");
+        });
+        Button vault = new Button(this);
+        vault.setText("Open my vault");
+        inputs.addView(vault, 1);
+        vault.setOnClickListener(view -> {
+            try {
+                URI target = httpsOrigin(getPreferences(MODE_PRIVATE).getString("relay", ""));
+                Intent browser = new Intent(Intent.ACTION_VIEW, Uri.parse(target.toString()));
+                Bundle customTab = new Bundle();
+                customTab.putBinder("android.support.customtabs.extra.SESSION", null);
+                browser.putExtras(customTab);
+                startActivity(browser);
+            } catch (IllegalArgumentException | ActivityNotFoundException error) {
+                settings.setVisibility(android.view.View.VISIBLE);
+                advanced.setText("Hide advanced settings");
+                feedbackForSetup(settings);
+            }
+        });
         TextView label = new TextView(this);
         label.setText("HTTPS relay address");
-        inputs.addView(label);
+        settings.addView(label);
         EditText address = new EditText(this);
         address.setId(android.view.View.generateViewId());
         address.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
@@ -81,13 +112,25 @@ public final class OrbitActivity extends Activity {
         address.setText(getPreferences(MODE_PRIVATE).getString("relay", ""));
         label.setLabelFor(address.getId());
         address.setContentDescription("HTTPS relay address");
-        inputs.addView(address);
+        settings.addView(address);
         Button connect = new Button(this);
-        connect.setText("Open relay chat");
-        inputs.addView(connect);
+        connect.setText("Open existing in-app vault");
+        settings.addView(connect);
         TextView feedback = new TextView(this);
         feedback.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        inputs.addView(feedback);
+        settings.addView(feedback);
+        Button save = new Button(this);
+        save.setText("Save address");
+        settings.addView(save);
+        save.setOnClickListener(view -> {
+            try {
+                URI target = httpsOrigin(address.getText().toString());
+                getPreferences(MODE_PRIVATE).edit().putString("relay", target.toString()).apply();
+                feedback.setText("Address saved. Choose Open my vault.");
+            } catch (IllegalArgumentException error) {
+                feedback.setText("Enter a valid HTTPS relay address.");
+            }
+        });
         connect.setOnClickListener(view -> {
             try {
                 origin = httpsOrigin(address.getText().toString());
@@ -97,6 +140,11 @@ public final class OrbitActivity extends Activity {
                 feedback.setText("Enter a valid HTTPS relay address.");
             }
         });
+    }
+
+    private void feedbackForSetup(LinearLayout settings) {
+        android.widget.Toast.makeText(this, "Set your trusted HTTPS address in Advanced to open a browser vault.", android.widget.Toast.LENGTH_LONG).show();
+        settings.requestFocus();
     }
 
     private LinearLayout layout() {

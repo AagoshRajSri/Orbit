@@ -6,7 +6,11 @@ Use a fresh browser profile and made-up messages for this pre-audit test. Your t
 
 1. In a desktop Chromium browser, create a new browser profile. Each tester needs their own profile and one Orbit tab.
 2. Open the address from your test lead. If the browser shows a certificate warning, stop and report it before entering a passphrase.
-3. Enter a new test passphrase of at least 12 characters and choose **Open vault**. Keep the passphrase somewhere private. Wait for **Connected**.
+3. Choose a name and planet color, then select **Get started with a passkey**. Follow the device prompt. Your device's credential manager may sync the passkey. The encrypted recovery file is still needed if you lose your browser vault. If your device cannot use a passkey for vault encryption, choose **Use a passphrase instead** if shown, enter a test passphrase of at least 12 characters and choose **Open vault**. Wait for **Connected**.
+4. Select **Save your recovery file** and choose a separate backup passphrase. Keep that passphrase somewhere private, apart from the downloaded file. To restore, use an empty browser profile on the same Orbit address. After recovery, unlock with the backup passphrase.
+5. Choose **New chat**, create an invite, and select **Show invite QR code**. Your contact can scan it with their camera or open the link. Compare the fingerprint through a trusted channel before adding the contact.
+
+In the Android and Windows launchers, **Open my vault** uses the system browser. For a local beta, set the trusted HTTPS address once under **Advanced** on each device. Both devices need to reach the same address. Existing embedded vaults are accessible through **Open existing in-app vault**. **Direct chat** has its own account-free QR pairing.
 
 If you are hosting the test, build and serve the web client from the [local TLS relay](../README.md#local-browser-client). Use disposable Redis and PostgreSQL services and a certificate trusted by the test browsers.
 

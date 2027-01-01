@@ -6,6 +6,9 @@ import { RelayConnection } from "./connection.js";
 import { IndexedDbTier1Store } from "./indexedStore.js";
 import { bindVoiceRecorder, voiceFilename, voiceMime } from "./voice.js";
 
+import { createPasskey, unlockWithPasskey } from "./passkey.js";
+import { drawInvite } from "./inviteQr.js";
+
 function element<T extends HTMLElement>(id: string, kind: { new(): T }): T {
   const found = document.getElementById(id);
   if (!(found instanceof kind)) throw new Error(`Missing UI element ${id}`);
@@ -702,15 +705,15 @@ function busy(control: HTMLFormElement | HTMLButtonElement, work: () => void | P
   void run();
 }
 
-async function openVault(secret: string, backupFile?: File) {
+async function openVault(secret: string, backupFile?: File, enrollment?: { id?: ArrayBuffer; name: string; planet: string }, expectedCredential?: ArrayBuffer) {
   status.textContent = "Opening vault…";
   let store: IndexedDbTier1Store | undefined;
   let connection: RelayConnection | undefined;
   try {
     const origin = window.location.origin;
     const profile = backupFile && await openBackup(backupFile, secret, origin);
-    store = await IndexedDbTier1Store.open(secret);
-    if (profile) await store.beginRecovery(profile.identity, profile.contacts, profile.bundleSeq);
+    store = await IndexedDbTier1Store.open(secret, enrollment, expectedCredential);
+    if (profile) await store.beginRecovery(profile.identity, profile.contacts, profile.bundleSeq, profile.displayName, profile.planet);
     const directory = new HttpDirectoryClient({ origin, store });
     const client = new OrbitClient({
       relayUrl: origin.replace(/^https:/, "wss:"), relayOrigin: origin, directory, store,
@@ -754,6 +757,10 @@ async function openVault(secret: string, backupFile?: File) {
       status.classList.toggle("connected", state === "Connected");
     });
     unlocked = { client, directory, store, connection };
+    displayName.value = store.getDisplayName();
+    document.body.dataset["planet"] = store.getPlanet();
+    element("home-title", HTMLHeadingElement).textContent = displayName.value ? `Welcome, ${displayName.value}` : "Your orbit";
+    element("recovery-shortcut", HTMLButtonElement).hidden = !enrollment?.name && !(method instanceof ArrayBuffer);
     newChat.hidden = false;
     homeButton.disabled = false;
     element("locked", HTMLElement).hidden = true;
@@ -778,12 +785,69 @@ async function openVault(secret: string, backupFile?: File) {
   }
 }
 
+const passkeyForm = element("passkey-form", HTMLFormElement);
+const profileName = element("profile-name", HTMLInputElement);
+const choosePassphrase = element("choose-passphrase", HTMLButtonElement);
+choosePassphrase.addEventListener("click", () => {
+  unlockForm.hidden = !unlockForm.hidden;
+  choosePassphrase.setAttribute("aria-expanded", String(!unlockForm.hidden));
+  if (!unlockForm.hidden) passphrase.focus();
+});
+let method: Awaited<ReturnType<typeof IndexedDbTier1Store.unlockMethod>>;
+void IndexedDbTier1Store.unlockMethod().then((value) => {
+  method = value;
+  unlockForm.hidden = value !== "passphrase";
+  const help = element("unlock-help", HTMLParagraphElement);
+  help.hidden = false;
+  const available = typeof PublicKeyCredential !== "undefined" && window.isSecureContext;
+  element("profile-setup", HTMLDivElement).hidden = value !== "new";
+  passkeyForm.hidden = value === "passphrase" || !available;
+  if (value instanceof ArrayBuffer) {
+    profileName.disabled = true;
+    element("passkey-action", HTMLButtonElement).textContent = "Unlock Orbit";
+    help.textContent = available
+      ? "Use your passkey to open this vault." : "Open this vault in a passkey-compatible browser.";
+  } else if (value === "new") {
+    element("welcome-title", HTMLHeadingElement).textContent = "Get started";
+    help.textContent = available
+      ? "Confirm with your device. Its credential manager may sync your passkey."
+      : "Choose a vault passphrase of at least 12 characters.";
+    passphrase.autocomplete = "new-password";
+    unlockForm.hidden = available;
+    choosePassphrase.hidden = !available;
+  }
+}).catch(() => { status.textContent = "Browser storage unavailable"; });
+
+function chosenPlanet() {
+  return document.querySelector<HTMLInputElement>("input[name=planet]:checked")?.value ?? "sand";
+}
+element("profile-colors", HTMLFieldSetElement).addEventListener("change", () => { document.body.dataset["planet"] = chosenPlanet(); });
+passkeyForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  busy(passkeyForm, async () => {
+    if (method instanceof ArrayBuffer) return openVault(await unlockWithPasskey(method), undefined, undefined, method);
+    const name = profileName.value.trim();
+    if (!name || method !== "new") throw new Error("Enter a name for your invites.");
+    const { id, secret } = await createPasskey(name);
+    await openVault(secret, undefined, { id, name, planet: chosenPlanet() });
+  });
+});
+
+element("recovery-shortcut", HTMLButtonElement).addEventListener("click", () => {
+  element("browse", HTMLButtonElement).click();
+  const form = element("backup", HTMLFormElement);
+  const details = form.closest("details");
+  if (details) details.open = true;
+  element("backup-password", HTMLInputElement).focus();
+});
+
 unlockForm.addEventListener("submit", (event) => {
   event.preventDefault();
   busy(unlockForm, () => {
     const secret = passphrase.value;
     passphrase.value = "";
-    return openVault(secret);
+    const profile = method === "new" ? { name: profileName.value.trim(), planet: chosenPlanet() } : undefined;
+    return openVault(secret, undefined, profile);
   });
 });
 
@@ -822,6 +886,7 @@ backupForm.addEventListener("submit", (event) => {
       link.download = "orbit-vault.orbitbackup";
       link.click();
       result.textContent = "Encrypted backup downloaded";
+      element("recovery-shortcut", HTMLButtonElement).hidden = true;
     } finally {
       setTimeout(() => { URL.revokeObjectURL(href); }, 1000);
     }
@@ -886,6 +951,10 @@ function readLinkedInvite() {
 readLinkedInvite();
 window.addEventListener("hashchange", readLinkedInvite);
 
+const qrDetails = element("qr-disclosure", HTMLDetailsElement);
+qrDetails.addEventListener("toggle", () => {
+  if (qrDetails.open && inviteOutput.value) drawInvite(element("invite-qr", HTMLCanvasElement), inviteOutput.value);
+});
 makeInvite.addEventListener("submit", (event) => {
   event.preventDefault();
   busy(makeInvite, async () => {
@@ -895,7 +964,9 @@ makeInvite.addEventListener("submit", (event) => {
     const token = randomBytes(32);
     await unlocked.directory.issueDeliveryToken(token);
     const uri = await unlocked.client.createInvite(token, sender);
+    qrDetails.open = false;
     inviteOutput.value = makeInviteLink(uri, window.location.origin);
+    qrDetails.hidden = inviteOutput.value.length > 2953; // Maximum payload of a byte-mode QR at level L.
     const { invite } = readInvite(uri, window.location.origin);
     ownFingerprint.value = formatFingerprint(inviteFingerprint(invite));
     copyLinkStatus.textContent = "";

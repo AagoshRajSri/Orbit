@@ -11,7 +11,7 @@ const saltBytes = 16;
 export const MAX_BACKUP_BYTES = 2 * 1024 * 1024;
 const vault = new XChaChaVault();
 
-type Recovery = { identity: LongTermIdentity; contacts: ClientContact[]; bundleSeq: number };
+type Recovery = { identity: LongTermIdentity; contacts: ClientContact[]; displayName: string; planet: string; bundleSeq: number };
 
 function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid backup record");
@@ -58,6 +58,8 @@ export async function sealBackup(store: IndexedDbTier1Store, password: string, o
   if (!identity || !secrets) throw new Error("Open an initialized vault before making a backup");
   const plain = encoder.encode(JSON.stringify({
     origin,
+    displayName: store.getDisplayName(),
+    planet: store.getPlanet(),
     bundleSeq: secrets.bundleSeq,
     identity: Object.fromEntries(Object.entries(identity).map(([name, value]) =>
       [name, value instanceof Uint8Array ? bytesToHex(value) : value as number])),
@@ -119,7 +121,11 @@ export async function openBackup(file: File, password: string, origin: string): 
       return { contactId: id, inboxId: invite.inboxId, identity: invite.identity,
         deliveryToken: invite.deliveryToken, minBundleSeq: integer(contact["minBundleSeq"]) };
     });
-    return { identity: readIdentity(rec["identity"]), contacts, bundleSeq: integer(rec["bundleSeq"]) };
+    const displayName = rec["displayName"] ?? "";
+    if (typeof displayName !== "string" || displayName.length > 80) throw new Error("Invalid profile name");
+    const planet = rec["planet"] ?? "sand";
+    if (planet !== "sand" && planet !== "sage" && planet !== "lilac") throw new Error("Invalid profile color");
+    return { planet, displayName, identity: readIdentity(rec["identity"]), contacts, bundleSeq: integer(rec["bundleSeq"]) };
   } finally {
     plain.fill(0);
   }

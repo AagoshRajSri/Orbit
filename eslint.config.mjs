@@ -8,6 +8,7 @@ export default tseslint.config(
       "**/dist/**",
       "**/node_modules/**",
       "legacy/**",
+      "apps/web/vendor/qr/**",
       "learning/**",
       "test-results/**",
       "vitest.config.ts",

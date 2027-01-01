@@ -30,10 +30,23 @@
   <main tabindex="-1" id="main">
     <section id="locked" class="welcome">
       <div class="sky" aria-hidden="true"><div class="planet"><i></i><b></b><em></em></div></div>
-      <div class="gate"><h1>Open your vault</h1>
-      <p>Enter your passphrase to unlock Orbit. For a new profile, choose a passphrase of at least 12 characters.</p>
+      <div class="gate"><h1 id="welcome-title">Open your vault</h1>
+      <div id="profile-setup" hidden>
+        <label for="profile-name">What should friends call you?</label>
+        <input id="profile-name" form="passkey-form" maxlength="80" autocomplete="nickname" required>
+        <fieldset id="profile-colors"><legend>Pick your planet</legend>
+          <label><input type="radio" name="planet" value="sand" checked> Sand</label>
+          <label><input type="radio" name="planet" value="sage"> Sage</label>
+          <label><input type="radio" name="planet" value="lilac"> Lilac</label>
+        </fieldset>
+      </div>
+      <form id="passkey-form" hidden>
+        <button id="passkey-action" type="submit">Get started with a passkey</button>
+      </form>
+      <p id="unlock-help" hidden>Enter your passphrase to unlock Orbit.</p>
       <p id="invite-pending" class="invite-notice" hidden>Open your vault to review the invitation.</p>
-      <form id="unlock">
+      <button id="choose-passphrase" type="button" class="secondary" aria-controls="unlock" aria-expanded="false" hidden>Use a passphrase instead</button>
+      <form id="unlock" hidden>
         <label for="passphrase">Vault passphrase</label>
         <input id="passphrase" type="password" minlength="12" required autocomplete="current-password">
         <button type="submit">Open vault</button>
@@ -59,6 +72,7 @@
       <div class="home-copy">
         <h1 id="home-title" tabindex="-1">Your orbit</h1>
         <p id="home-hint"></p>
+        <button type="button" class="secondary" id="recovery-shortcut" hidden>Save your recovery file</button>
         <div class="home-actions">
           <button id="browse" type="button">View contacts <span aria-hidden="true">↗</span></button>
           <button id="join" class="secondary" type="button">Use an invite</button>
@@ -119,6 +133,8 @@
             <button type="submit">Create invite link</button>
           </form>
           <section id="share-card" class="invite-card" aria-label="Your invitation" hidden>
+            <details id="qr-disclosure"><summary>Show invite QR code</summary>
+            <canvas id="invite-qr" role="img" aria-label="Scan this code with your phone camera to review the invite"></canvas></details>
             <label for="invite-output">Your invite link</label>
             <textarea id="invite-output" readonly rows="2" spellcheck="false" aria-describedby="copy-link-status"></textarea>
             <button id="copy-link" type="button">Copy invite link</button>

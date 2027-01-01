@@ -59,6 +59,9 @@ try {
     assert.ok(await page.locator("#lock").evaluate((el) => el.getBoundingClientRect().height >= 44));
   };
   const open = async (page, passphrase) => {
+    const alternative = page.locator("#choose-passphrase");
+    await page.locator("#choose-passphrase:visible, #passphrase:visible").first().waitFor();
+    if (await alternative.isVisible() && !await page.locator("#passphrase").isVisible()) await activate(page, alternative);
     await write(page, page.getByLabel("Vault passphrase"), passphrase);
     await activate(page, page.getByRole("button", { name: "Open vault" }));
     await page.getByRole("status").filter({ hasText: "Connected" }).waitFor({ timeout: 15_000 });

@@ -8,7 +8,7 @@ using Microsoft.Web.WebView2.WinForms;
 internal sealed class OrbitWindow : Form
 {
     private readonly TextBox address = new TextBox { Width = 440, AccessibleName = "HTTPS relay address" };
-    private readonly Button open = new Button { Text = "Open relay chat", AutoSize = true };
+    private readonly Button open = new Button { Text = "Open existing in-app vault", AutoSize = true };
     private readonly Button direct = new Button { Text = "Direct chat", AutoSize = true };
     private readonly Label feedback = new Label { AutoSize = true };
     private readonly Panel surface = new Panel { Dock = DockStyle.Fill };
@@ -24,14 +24,25 @@ internal sealed class OrbitWindow : Form
         Size = new Size(1100, 760);
         MinimumSize = new Size(420, 480);
         var bar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(10), WrapContents = true };
-        bar.Controls.Add(new Label { Text = "HTTPS relay address", AutoSize = true, Margin = new Padding(3, 8, 8, 3) });
-        bar.Controls.Add(address);
-        bar.Controls.Add(open);
+        var vault = new Button { Text = "Open my vault", AutoSize = true };
+        bar.Controls.Add(vault);
         bar.Controls.Add(direct);
+        var advanced = new Button { Text = "Advanced", AutoSize = true };
+        bar.Controls.Add(advanced);
+        var settings = new FlowLayoutPanel { AutoSize = true, Visible = false };
+        bar.Controls.Add(settings);
+        advanced.Click += (sender, args) => {
+            settings.Visible = !settings.Visible;
+            advanced.Text = settings.Visible ? "Hide advanced settings" : "Advanced";
+            AcceptButton = settings.Visible ? open : direct;
+        };
+        settings.Controls.Add(new Label { Text = "HTTPS relay address", AutoSize = true, Margin = new Padding(3, 8, 8, 3) });
+        settings.Controls.Add(address);
+        settings.Controls.Add(open);
         bar.Controls.Add(feedback);
         Controls.Add(surface);
         Controls.Add(bar);
-        AcceptButton = open;
+        AcceptButton = direct;
         var preferences = Path.Combine(profile, "relay.txt");
         try
         {
@@ -41,6 +52,33 @@ internal sealed class OrbitWindow : Form
         {
             feedback.Text = "Enter the relay address to continue.";
         }
+        var save = new Button { Text = "Save address", AutoSize = true };
+        settings.Controls.Add(save);
+        save.Click += (sender, args) => {
+            Uri target;
+            if (!TryOrigin(address.Text, out target)) {
+                feedback.Text = "Enter a valid HTTPS relay address.";
+                return;
+            }
+            try {
+                Directory.CreateDirectory(profile);
+                File.WriteAllText(preferences, target.AbsoluteUri);
+                feedback.Text = "Address saved. Choose Open my vault.";
+            } catch (IOException) { feedback.Text = "Could not save the address."; }
+        };
+        vault.Click += (sender, args) => {
+            Uri target;
+            if (!TryOrigin(address.Text, out target)) {
+                settings.Visible = true;
+                advanced.Text = "Hide advanced settings";
+                feedback.Text = "Set your trusted HTTPS address to open a browser vault.";
+                address.Focus();
+                return;
+            }
+            try {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(target.AbsoluteUri) { UseShellExecute = true });
+            } catch (System.ComponentModel.Win32Exception) { feedback.Text = "Could not open your browser."; }
+        };
         connectionTimeout.Tick += (sender, args) =>
         {
             connectionTimeout.Stop();
@@ -59,6 +97,7 @@ internal sealed class OrbitWindow : Form
     {
         feedback.Text = message;
         open.Enabled = true;
+        direct.Enabled = true;
         browser.Visible = false;
     }
 

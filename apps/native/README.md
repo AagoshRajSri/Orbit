@@ -1,6 +1,6 @@
 # Orbit native clients
 
-The Android launcher starts an Android activity with a WebView. The Windows installer creates a per-user WinForms application with a Start menu shortcut and a WebView2 profile. Both clients accept an HTTPS relay origin and use the device’s normal TLS trust checks. Enter an address reachable from that device. The Windows installer targets x64 and requires the Evergreen WebView2 Runtime.
+The Android and Windows launchers put the HTTPS relay address under **Advanced**. **Open my vault** uses the browser’s passkey support, with a Custom Tab on supported Android browsers. **Open existing in-app vault** uses the launcher’s original WebView storage. These browser profiles have separate vaults. Both use the device’s normal TLS trust checks. The Windows installer targets x64 and requires the Evergreen WebView2 Runtime for its embedded views.
 
 ## Direct chat
 
