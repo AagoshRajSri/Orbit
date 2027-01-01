@@ -48,13 +48,19 @@ try {
   $image.Dispose()
 }
 
-Invoke-BuildTool $compiler @('/nologo','/target:winexe','/platform:x64',"/out:$payload/Orbit.exe",
+$assets = @("index.html", "direct.css", "direct.js") | ForEach-Object {
+  "/resource:$PSScriptRoot/../direct/$_,Orbit.Direct.$_"
+}
+$assets += @("app.css", "orbit.png") | ForEach-Object {
+  "/resource:$PSScriptRoot/../../web/$_,Orbit.Direct.$_"
+}
+Invoke-BuildTool $compiler (@('/nologo','/target:winexe','/platform:x64',"/out:$payload/Orbit.exe",
   "/win32icon:$payload/Orbit.ico",'/r:System.Windows.Forms.dll','/r:System.Drawing.dll',
   "/r:$payload/Microsoft.Web.WebView2.Core.dll","/r:$payload/Microsoft.Web.WebView2.WinForms.dll",
   "/r:$payload/zxing.dll",
   (Join-Path $PSScriptRoot "OrbitWindow.cs"),
   (Join-Path $PSScriptRoot "DirectWindow.cs"),
-  (Join-Path $PSScriptRoot "DirectSession.cs"))
+  (Join-Path $PSScriptRoot "DirectSession.cs")) + $assets)
 Invoke-BuildTool $SignTool @('sign','/fd','sha256','/sha1',$SigningThumbprint,"$payload/Orbit.exe")
 $files = 'Orbit.exe','Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll','WebView2Loader.dll',
   'WebView2-License.txt','WebView2-Notice.txt','zxing.dll','Orbit-Third-Party.txt'

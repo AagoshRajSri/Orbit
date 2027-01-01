@@ -8,7 +8,7 @@ For **same Wi-Fi**, open **Direct chat** in both native apps. On Windows, select
 
 For **different networks**, select **Different networks** on Windows. Choose the Windows address to listen on, enter the reachable IPv4 or IPv6 address the phone should dial and choose a TCP port. A typical IPv4 router needs to forward that port to the selected Windows address. With reachable IPv6, allow the port through the applicable firewalls. Orbit changes no router or firewall settings. Share the QR image or pairing code privately, then compare both screens' fingerprints over a separate trusted channel before approving. If the phone cannot reach the port, the connection fails.
 
-Only live text is supported in direct mode. Keep both apps open. When either device disconnects, the conversation clears. Direct chats use no Orbit relay, directory or vault. Keep the one-time invite private. See the [direct Wi-Fi specification](../../docs/spec/ORBIT_DIRECT_WIFI.md) for the protocol and storage boundaries.
+After pairing, both native apps open the bundled Orbit conversation layout. Direct mode supports live text. Keep both apps open. When either device disconnects or you choose **Close & wipe**, the conversation view is destroyed and the chat clears. Direct chats use no Orbit relay, directory or vault, so there is no relay address to enter. Keep the one-time invite private. See the [direct Wi-Fi specification](../../docs/spec/ORBIT_DIRECT_WIFI.md) for the protocol and storage boundaries.
 
 ## What Orbit stores in relay mode
 

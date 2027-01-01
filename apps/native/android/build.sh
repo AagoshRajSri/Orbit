@@ -18,6 +18,9 @@ javac --release 8 -cp "$ANDROID_JAR:$ORBIT_ZXING_JAR" -d "$work/classes" "$works
 jar cf "$work/classes.jar" -C "$work/classes" .
 "$ANDROID_BUILD_TOOLS/d8" --release --min-api 26 --lib "$ANDROID_JAR" --output "$work/dex" "$work/classes.jar" "$ORBIT_ZXING_JAR"
 jar uf "$work/base.apk" -C "$work/dex" classes.dex
+mkdir -p "$work/assets/direct"
+cp "$workspace/apps/native/direct/"* "$workspace/apps/web/app.css" "$workspace/apps/web/orbit.png" "$work/assets/direct/"
+jar uf "$work/base.apk" -C "$work" assets
 jar uf "$work/base.apk" -C "$workspace/apps/native" THIRD-PARTY.txt
 "$ANDROID_BUILD_TOOLS/zipalign" -f -p 4 "$work/base.apk" "$work/aligned.apk"
 "$ANDROID_BUILD_TOOLS/apksigner" sign --ks "$ORBIT_ANDROID_KEYSTORE" --ks-key-alias orbit   --ks-pass "file:$ORBIT_ANDROID_PASSWORD_FILE" --out "$output/Orbit-Android.apk" "$work/aligned.apk"

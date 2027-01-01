@@ -18,12 +18,11 @@ import android.view.SurfaceView;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowManager;
+import android.webkit.WebView;
 import android.view.inputmethod.EditorInfo;
-import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
-import android.widget.ListView;
 import android.widget.TextView;
 import com.google.zxing.BinaryBitmap;
 import com.google.zxing.PlanarYUVLuminanceSource;
@@ -47,8 +46,8 @@ public final class DirectActivity extends Activity {
     private Camera camera;
     private LinearLayout layout;
     private TextView status;
-    private ArrayAdapter<String> messages;
-    private EditText draft;
+    private WebView chat;
+    private boolean sending;
     private SurfaceView preview;
     private boolean scanning;
     private boolean closed;
@@ -260,10 +259,12 @@ public final class DirectActivity extends Activity {
             try {
                 peer.connect(network, invite);
                 connected = true;
-                runOnUiThread(() -> { if (session == peer && !closed) showChat(peer); });
+                java.util.concurrent.CountDownLatch ready = new java.util.concurrent.CountDownLatch(1);
+                runOnUiThread(() -> { if (session == peer && !closed) showChat(peer, ready); });
+                if (!ready.await(12, java.util.concurrent.TimeUnit.SECONDS)) throw new IOException("Chat view unavailable");
                 while (!Thread.currentThread().isInterrupted()) {
                     String text = peer.receive();
-                    runOnUiThread(() -> { if (session == peer && !closed) append("Windows: " + text); });
+                    runOnUiThread(() -> { if (session == peer && !closed) append(text, false); });
                 }
             } catch (Exception error) {
                 final String message = connected ? "Session ended. Messages cleared."
@@ -279,65 +280,94 @@ public final class DirectActivity extends Activity {
         });
     }
 
-    private void showChat(DirectPeer peer) {
-        screen("Connected directly · Chat clears when the session ends");
-        messages = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1);
-        ListView transcript = new ListView(this);
-        transcript.setAdapter(messages);
-        transcript.setSaveEnabled(false);
-        transcript.setTranscriptMode(ListView.TRANSCRIPT_MODE_ALWAYS_SCROLL);
-        layout.addView(transcript, new LinearLayout.LayoutParams(-1, 0, 1));
-        draft = new EditText(this);
-        draft.setSaveEnabled(false);
-        draft.setSingleLine(true);
-        draft.setImeOptions(EditorInfo.IME_ACTION_SEND | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
-        draft.setHint("Direct message");
-        draft.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-            | android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
-        draft.setFilters(new InputFilter[] {new InputFilter.LengthFilter(DirectPeer.MAX_BYTES)});
-        layout.addView(draft);
-        Button send = button("Send", view -> {
-            String text = draft.getText().toString();
-            if (text.trim().isEmpty()) return;
-            if (text.getBytes(StandardCharsets.UTF_8).length > DirectPeer.MAX_BYTES) {
-                status.setText("Use at most 4096 UTF-8 bytes.");
-                return;
+    private static final String LOCAL_CHAT = "https://chat.orbit.invalid/index.html";
+
+    private void showChat(DirectPeer peer, java.util.concurrent.CountDownLatch ready) {
+        screen("");
+        layout.removeAllViews();
+        final WebView view = new WebView(this) {
+            @Override public android.view.inputmethod.InputConnection onCreateInputConnection(EditorInfo attributes) {
+                android.view.inputmethod.InputConnection connection = super.onCreateInputConnection(attributes);
+                attributes.imeOptions |= EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
+                return connection;
             }
-            view.setEnabled(false);
-            workers.execute(() -> {
-                try {
-                    peer.send(text);
-                    runOnUiThread(() -> {
-                        if (session != peer || closed) return;
-                        append("You: " + text);
-                        if (draft.getText().toString().equals(text)) draft.setText("");
-                        view.setEnabled(true);
-                    });
-                } catch (Exception error) {
-                    runOnUiThread(() -> { if (session == peer && !closed) showPairing("Could not deliver. Session cleared."); });
+        };
+        chat = view;
+        view.setSaveEnabled(false);
+        view.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+        view.getSettings().setJavaScriptEnabled(true);
+        view.getSettings().setAllowFileAccess(false);
+        view.getSettings().setAllowContentAccess(false);
+        view.getSettings().setDomStorageEnabled(false);
+        view.getSettings().setCacheMode(android.webkit.WebSettings.LOAD_NO_CACHE);
+        view.getSettings().setSaveFormData(false);
+        view.setWebViewClient(new android.webkit.WebViewClient() {
+            @Override public boolean shouldOverrideUrlLoading(WebView ignored, android.webkit.WebResourceRequest request) {
+                return true;
+            }
+
+            @Override public android.webkit.WebResourceResponse shouldInterceptRequest(WebView ignored, android.webkit.WebResourceRequest request) {
+                android.net.Uri url = request.getUrl();
+                String path = url.getPath();
+                if ("GET".equals(request.getMethod()) && "https".equals(url.getScheme())
+                        && "chat.orbit.invalid".equals(url.getAuthority()) && path != null
+                        && path.matches("/(index\\.html|app\\.css|direct\\.css|direct\\.js|orbit\\.png)")) {
+                    String mime = path.endsWith(".html") ? "text/html" : path.endsWith(".css") ? "text/css"
+                        : path.endsWith(".js") ? "text/javascript" : "image/png";
+                    try {
+                        return new android.webkit.WebResourceResponse(mime, "UTF-8", getAssets().open("direct" + path));
+                    } catch (IOException ignoredError) {}
                 }
-            });
+                return new android.webkit.WebResourceResponse("text/plain", "UTF-8", 403, "Blocked",
+                    java.util.Collections.emptyMap(), new java.io.ByteArrayInputStream(new byte[0]));
+            }
         });
-        draft.setOnEditorActionListener((view, action, event) -> {
-            if (action != EditorInfo.IME_ACTION_SEND &&
-                (event == null || event.getKeyCode() != android.view.KeyEvent.KEYCODE_ENTER)) return false;
-            if (event == null || event.getAction() == android.view.KeyEvent.ACTION_UP) send.performClick();
-            return true;
-        });
-        button("End session", view -> showPairing("Session ended. Messages cleared."));
+        view.addJavascriptInterface(new Object() {
+            @android.webkit.JavascriptInterface public void post(String value) {
+                runOnUiThread(() -> {
+                    if (chat != view || session != peer || closed || !LOCAL_CHAT.equals(view.getUrl())) return;
+                    if ("ready".equals(value)) ready.countDown();
+                    else if ("end".equals(value)) showPairing("Session ended. Messages cleared.");
+                    else if (value != null && value.startsWith("send:") && !sending && value.length() <= DirectPeer.MAX_BYTES + 5) {
+                        String message = value.substring(5);
+                        if (message.trim().isEmpty() || message.getBytes(StandardCharsets.UTF_8).length > DirectPeer.MAX_BYTES) return;
+                        sending = true;
+                        workers.execute(() -> {
+                            try {
+                                peer.send(message);
+                                runOnUiThread(() -> {
+                                    if (session != peer || closed) return;
+                                    sending = false;
+                                    append(message, true);
+                                });
+                            } catch (Exception error) {
+                                runOnUiThread(() -> { if (session == peer && !closed) showPairing("Could not deliver. Session cleared."); });
+                            }
+                        });
+                    }
+                });
+            }
+        }, "OrbitDirect");
+        layout.addView(view, new LinearLayout.LayoutParams(-1, -1));
+        view.loadUrl(LOCAL_CHAT);
     }
 
-    private void append(String text) {
-        if (messages.getCount() == 128) messages.remove(messages.getItem(0));
-        messages.add(text);
+    private void append(String text, boolean outgoing) {
+        if (chat == null) return;
+        String encoded = android.util.Base64.encodeToString(text.getBytes(StandardCharsets.UTF_8), android.util.Base64.NO_WRAP);
+        chat.evaluateJavascript("window.directMessage('" + encoded + "'," + outgoing + ")", null);
     }
 
     private void clearSession() {
         if (session != null) { session.close(); session = null; }
-        if (messages != null) { messages.clear(); messages = null; }
-        if (draft != null) { draft.setText(""); draft = null; }
+        sending = false;
+        if (chat != null) {
+            chat.removeJavascriptInterface("OrbitDirect");
+            ((android.view.ViewGroup) chat.getParent()).removeView(chat);
+            chat.destroy();
+            chat = null;
+        }
     }
-
     @Override public void onBackPressed() {
         if (session != null || scanning) {
             stopScanner();

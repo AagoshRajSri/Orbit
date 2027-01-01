@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Orbit Direct</title>
+<link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/direct.css">
+<script defer src="/direct.js"></script>
+</head>
+<body>
+<section class="conversation" aria-label="Direct conversation">
+  <header class="chat-head">
+    <img src="/orbit.png" alt="" width="44" height="44">
+    <div><h2>Direct chat</h2><small>Fingerprint verified</small></div>
+    <div class="chat-actions"><button class="secondary caution" id="end" type="button">Close &amp; wipe</button></div>
+  </header>
+  <div id="first-message"><div class="planet" aria-hidden="true"><i></i><b></b><em></em></div><h3>Say hello</h3><p>Messages go straight to your contact.</p></div>
+  <ul id="messages" aria-label="Messages" role="log" hidden></ul>
+  <div class="dock"><form id="send">
+    <label for="text">Message</label><div class="compose">
+      <input id="text" required autocomplete="off" spellcheck="false" autocorrect="off" enterkeyhint="send" placeholder="Write a message…">
+      <button id="send-button" type="submit" aria-label="Send">↑</button>
+    </div>
+  </form></div>
+  <p class="notice" role="status" id="chat-status">Direct connection · Closing clears this chat</p>
+</section>
+</body>
+</html>
