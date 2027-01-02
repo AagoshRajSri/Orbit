@@ -67,6 +67,14 @@ public final class OrbitActivity extends Activity {
         }
     }
 
+    private android.graphics.drawable.GradientDrawable launcherSurface(int fill, int border) {
+        android.graphics.drawable.GradientDrawable shape = new android.graphics.drawable.GradientDrawable();
+        shape.setColor(fill);
+        shape.setCornerRadius(20 * getResources().getDisplayMetrics().density);
+        shape.setStroke(Math.max(1, Math.round(getResources().getDisplayMetrics().density)), border);
+        return shape;
+    }
+
     private void showSetup() {
         LinearLayout setup = layout();
         int spacing = (int) (18 * getResources().getDisplayMetrics().density);
@@ -75,8 +83,17 @@ public final class OrbitActivity extends Activity {
         LinearLayout inputs = new LinearLayout(this);
         inputs.setOrientation(LinearLayout.VERTICAL);
         inputs.setPadding(spacing, spacing, spacing, spacing);
+        setup.setBackgroundColor(0xfffbf9f5);
+        inputs.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
+        inputs.setPadding(spacing, spacing * 3, spacing, spacing);
         scroll.addView(inputs);
         inputs.addView(NativeBrand.create(this));
+        TextView intro = new TextView(this);
+        intro.setText("Pick up a chat or start something new.");
+        intro.setTextColor(0xff4d453f);
+        intro.setTextSize(16);
+        intro.setPadding(0, spacing, 0, spacing);
+        inputs.addView(intro);
         Button direct = new Button(this);
         direct.setText("Direct chat");
         Button newChat = new Button(this);
@@ -145,6 +162,23 @@ public final class OrbitActivity extends Activity {
                 feedback.setText("Enter a valid HTTPS relay address.");
             }
         });
+        for (Button button : new Button[] {vault, newChat, direct, advanced, save, connect}) {
+            boolean primary = button == vault;
+            button.setAllCaps(false);
+            button.setTextColor(primary ? 0xffffffff : 0xff332a21);
+            button.setMinHeight(Math.round(48 * getResources().getDisplayMetrics().density));
+            int fill = primary ? 0xff332a21 : 0xffffffff;
+            button.setBackground(new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(primary ? 0x40ffffff : 0x22332a21),
+                launcherSurface(fill, primary ? fill : 0xffd0c5bc), null));
+            boolean inSettings = button == save || button == connect;
+            LinearLayout.LayoutParams buttonSize = new LinearLayout.LayoutParams(inSettings ? -1 : spacing * 16, -2);
+            buttonSize.topMargin = spacing / 2;
+            button.setLayoutParams(buttonSize);
+        }
+        label.setTextColor(0xff332a21);
+        address.setTextColor(0xff332a21);
+        feedback.setTextColor(0xff4d453f);
         connect.setOnClickListener(view -> {
             try {
                 origin = httpsOrigin(address.getText().toString());

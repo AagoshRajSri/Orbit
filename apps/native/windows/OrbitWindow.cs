@@ -23,7 +23,22 @@ internal sealed class OrbitWindow : Form
         Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         Size = new Size(1100, 760);
         MinimumSize = new Size(420, 480);
-        var bar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(10), WrapContents = true };
+        var paper = Color.FromArgb(251, 249, 245);
+        var ink = Color.FromArgb(51, 42, 33);
+        BackColor = surface.BackColor = paper;
+        ForeColor = ink;
+        Font = new Font("Segoe UI", 11);
+        var bar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown,
+            Padding = new Padding(0, 56, 0, 24), WrapContents = false, BackColor = paper };
+        bar.SizeChanged += (sender, args) => {
+            int left = Math.Max(20, (bar.ClientSize.Width - 350) / 2);
+            if (bar.Padding.Left != left) bar.Padding = new Padding(left, 56, 20, 24);
+        };
+        var mark = new PictureBox { Width = 48, Height = 48, SizeMode = PictureBoxSizeMode.Zoom, Image = Icon.ToBitmap() };
+        FormClosed += (sender, args) => mark.Image.Dispose();
+        bar.Controls.Add(mark);
+        bar.Controls.Add(new Label { Text = "Orbit", Font = new Font(Font.FontFamily, 27, FontStyle.Bold), AutoSize = true });
+        bar.Controls.Add(new Label { Text = "Pick up a chat or start something new.", AutoSize = true, Margin = new Padding(3, 0, 0, 18) });
         var vault = new Button { Text = "Open my vault", AutoSize = true };
         bar.Controls.Add(vault);
         var newChat = new Button { Text = "New chat", AutoSize = true };
@@ -33,7 +48,8 @@ internal sealed class OrbitWindow : Form
         newChat.Click += (sender, args) => direct.Visible = !direct.Visible;
         var advanced = new Button { Text = "Advanced", AutoSize = true };
         bar.Controls.Add(advanced);
-        var settings = new FlowLayoutPanel { AutoSize = true, Visible = false };
+        var settings = new FlowLayoutPanel { AutoSize = true, Visible = false, FlowDirection = FlowDirection.TopDown, WrapContents = false };
+        address.Width = 320;
         bar.Controls.Add(settings);
         advanced.Click += (sender, args) => {
             settings.Visible = !settings.Visible;
@@ -58,6 +74,17 @@ internal sealed class OrbitWindow : Form
         }
         var save = new Button { Text = "Save address", AutoSize = true };
         settings.Controls.Add(save);
+        foreach (var button in new[] { vault, newChat, direct, advanced, open, save })
+        {
+            button.AutoSize = false;
+            button.Size = new Size(320, 44);
+            button.Margin = new Padding(3, 4, 3, 4);
+            button.UseVisualStyleBackColor = false;
+            button.FlatStyle = FlatStyle.Flat;
+            button.BackColor = button == vault ? ink : Color.White;
+            button.ForeColor = button == vault ? Color.White : ink;
+            button.FlatAppearance.BorderColor = button == vault ? ink : Color.FromArgb(208, 197, 188);
+        }
         save.Click += (sender, args) => {
             Uri target;
             if (!TryOrigin(address.Text, out target)) {
