@@ -35,6 +35,14 @@ public final class OrbitActivity extends Activity {
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
         showSetup();
+        if (saved == null && isDirectLink(getIntent().getDataString())) {
+            startActivity(new Intent(this, DirectActivity.class));
+            finish();
+        }
+    }
+
+    private static boolean isDirectLink(String value) {
+        return "orbit-direct://pair".equals(value) || "orbit-direct://pair/".equals(value);
     }
 
     private static URI httpsOrigin(String value) {
@@ -59,21 +67,75 @@ public final class OrbitActivity extends Activity {
         }
     }
 
+    private android.graphics.drawable.GradientDrawable launcherSurface(int fill, int border) {
+        android.graphics.drawable.GradientDrawable shape = new android.graphics.drawable.GradientDrawable();
+        shape.setColor(fill);
+        shape.setCornerRadius(20 * getResources().getDisplayMetrics().density);
+        shape.setStroke(Math.max(1, Math.round(getResources().getDisplayMetrics().density)), border);
+        return shape;
+    }
+
     private void showSetup() {
         LinearLayout setup = layout();
         int spacing = (int) (18 * getResources().getDisplayMetrics().density);
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        setup.addView(scroll);
         LinearLayout inputs = new LinearLayout(this);
         inputs.setOrientation(LinearLayout.VERTICAL);
         inputs.setPadding(spacing, spacing, spacing, spacing);
-        setup.addView(inputs);
+        setup.setBackgroundColor(0xfffbf9f5);
+        inputs.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
+        inputs.setPadding(spacing, spacing * 3, spacing, spacing);
+        scroll.addView(inputs);
         inputs.addView(NativeBrand.create(this));
+        TextView intro = new TextView(this);
+        intro.setText("Pick up a chat or start something new.");
+        intro.setTextColor(0xff4d453f);
+        intro.setTextSize(16);
+        intro.setPadding(0, spacing, 0, spacing);
+        inputs.addView(intro);
         Button direct = new Button(this);
         direct.setText("Direct chat");
+        Button newChat = new Button(this);
+        newChat.setText("New chat");
+        inputs.addView(newChat);
         inputs.addView(direct);
+        direct.setVisibility(android.view.View.GONE);
+        newChat.setOnClickListener(view -> direct.setVisibility(direct.getVisibility() == android.view.View.VISIBLE
+            ? android.view.View.GONE : android.view.View.VISIBLE));
         direct.setOnClickListener(view -> startActivity(new Intent(this, DirectActivity.class)));
+        Button advanced = new Button(this);
+        advanced.setText("Advanced");
+        inputs.addView(advanced);
+        LinearLayout settings = new LinearLayout(this);
+        settings.setOrientation(LinearLayout.VERTICAL);
+        settings.setVisibility(android.view.View.GONE);
+        inputs.addView(settings);
+        advanced.setOnClickListener(view -> {
+            boolean expand = settings.getVisibility() != android.view.View.VISIBLE;
+            settings.setVisibility(expand ? android.view.View.VISIBLE : android.view.View.GONE);
+            advanced.setText(expand ? "Hide advanced settings" : "Advanced");
+        });
+        Button vault = new Button(this);
+        vault.setText("Open my vault");
+        inputs.addView(vault, 1);
+        vault.setOnClickListener(view -> {
+            try {
+                URI target = httpsOrigin(getPreferences(MODE_PRIVATE).getString("relay", ""));
+                Intent browser = new Intent(Intent.ACTION_VIEW, Uri.parse(target.toString()));
+                Bundle customTab = new Bundle();
+                customTab.putBinder("android.support.customtabs.extra.SESSION", null);
+                browser.putExtras(customTab);
+                startActivity(browser);
+            } catch (IllegalArgumentException | ActivityNotFoundException error) {
+                settings.setVisibility(android.view.View.VISIBLE);
+                advanced.setText("Hide advanced settings");
+                feedbackForSetup(settings);
+            }
+        });
         TextView label = new TextView(this);
         label.setText("HTTPS relay address");
-        inputs.addView(label);
+        settings.addView(label);
         EditText address = new EditText(this);
         address.setId(android.view.View.generateViewId());
         address.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
@@ -81,13 +143,42 @@ public final class OrbitActivity extends Activity {
         address.setText(getPreferences(MODE_PRIVATE).getString("relay", ""));
         label.setLabelFor(address.getId());
         address.setContentDescription("HTTPS relay address");
-        inputs.addView(address);
+        settings.addView(address);
         Button connect = new Button(this);
-        connect.setText("Open relay chat");
-        inputs.addView(connect);
+        connect.setText("Open existing in-app vault");
+        settings.addView(connect);
         TextView feedback = new TextView(this);
         feedback.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        inputs.addView(feedback);
+        settings.addView(feedback);
+        Button save = new Button(this);
+        save.setText("Save address");
+        settings.addView(save);
+        save.setOnClickListener(view -> {
+            try {
+                URI target = httpsOrigin(address.getText().toString());
+                getPreferences(MODE_PRIVATE).edit().putString("relay", target.toString()).apply();
+                feedback.setText("Address saved. Choose Open my vault.");
+            } catch (IllegalArgumentException error) {
+                feedback.setText("Enter a valid HTTPS relay address.");
+            }
+        });
+        for (Button button : new Button[] {vault, newChat, direct, advanced, save, connect}) {
+            boolean primary = button == vault;
+            button.setAllCaps(false);
+            button.setTextColor(primary ? 0xffffffff : 0xff332a21);
+            button.setMinHeight(Math.round(48 * getResources().getDisplayMetrics().density));
+            int fill = primary ? 0xff332a21 : 0xffffffff;
+            button.setBackground(new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(primary ? 0x40ffffff : 0x22332a21),
+                launcherSurface(fill, primary ? fill : 0xffd0c5bc), null));
+            boolean inSettings = button == save || button == connect;
+            LinearLayout.LayoutParams buttonSize = new LinearLayout.LayoutParams(inSettings ? -1 : spacing * 16, -2);
+            buttonSize.topMargin = spacing / 2;
+            button.setLayoutParams(buttonSize);
+        }
+        label.setTextColor(0xff332a21);
+        address.setTextColor(0xff332a21);
+        feedback.setTextColor(0xff4d453f);
         connect.setOnClickListener(view -> {
             try {
                 origin = httpsOrigin(address.getText().toString());
@@ -97,6 +188,11 @@ public final class OrbitActivity extends Activity {
                 feedback.setText("Enter a valid HTTPS relay address.");
             }
         });
+    }
+
+    private void feedbackForSetup(LinearLayout settings) {
+        android.widget.Toast.makeText(this, "Set your trusted HTTPS address in Advanced to open a browser vault.", android.widget.Toast.LENGTH_LONG).show();
+        settings.requestFocus();
     }
 
     private LinearLayout layout() {
@@ -135,6 +231,10 @@ public final class OrbitActivity extends Activity {
             }
 
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                if (request.isForMainFrame() && request.hasGesture() && isDirectLink(request.getUrl().toString())) {
+                    startActivity(new Intent(OrbitActivity.this, DirectActivity.class));
+                    return true;
+                }
                 return request.isForMainFrame() && !sameOrigin(request.getUrl().toString());
             }
 

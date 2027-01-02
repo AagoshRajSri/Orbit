@@ -9,10 +9,13 @@ interface Snapshot {
   contacts: Map<string, ClientContact>;
   sessions: Map<string, ClientSessionRecord>;
   outbox: Map<string, OutboxEntry>;
+  displayName?: string;
+  planet?: string;
   recoveryMinSeq?: number;
 }
 
 interface VaultRecord {
+  credentialId?: ArrayBuffer;
   revision: number;
   salt: Uint8Array;
   sealed: Uint8Array;
@@ -78,9 +81,28 @@ export class IndexedDbTier1Store implements Tier1SecretStore {
     private readonly salt: Uint8Array,
     private revision: number,
     private state: Snapshot,
+    private readonly credentialId?: ArrayBuffer,
   ) {}
 
-  public static async open(passphrase: string): Promise<IndexedDbTier1Store> {
+  public static async unlockMethod(): Promise<"new" | "passphrase" | ArrayBuffer> {
+    const db = await openDatabase();
+    try {
+      return await new Promise((resolve, reject) => {
+        const request = db.transaction("vault").objectStore("vault").get("profile");
+        request.onsuccess = () => {
+          const record = request.result as VaultRecord | undefined;
+          resolve(record ? record.credentialId ?? "passphrase" : "new");
+        };
+        request.onerror = () => { reject(new Error("Cannot read your vault.")); };
+      });
+    } finally { db.close(); }
+  }
+
+  public getPlanet() { return this.state.planet ?? "sand"; }
+
+  public getDisplayName() { return this.state.displayName ?? ""; }
+
+  public static async open(passphrase: string, enrollment?: { id?: ArrayBuffer; name: string; planet: string }, expectedCredential?: ArrayBuffer): Promise<IndexedDbTier1Store> {
     const db = await openDatabase();
     let key: Uint8Array | undefined;
     try {
@@ -89,9 +111,18 @@ export class IndexedDbTier1Store implements Tier1SecretStore {
         request.onsuccess = () => { resolve(request.result as VaultRecord | undefined); };
         request.onerror = () => { reject(new Error(request.error?.message ?? "Could not read the browser vault")); };
       });
+      if (expectedCredential && (!stored?.credentialId ||
+          bytesToHex(new Uint8Array(stored.credentialId)) !== bytesToHex(new Uint8Array(expectedCredential)))) {
+        throw new Error("The vault changed during unlock. Reload to continue.");
+      }
+      if (stored && enrollment) throw new Error("This browser already has a vault.");
       const salt = stored?.salt ?? crypto.getRandomValues(new Uint8Array(16));
       key = await deriveBrowserVaultKey(passphrase, salt);
       let state: Snapshot = { identity: null, secrets: null, contacts: new Map(), sessions: new Map(), outbox: new Map() };
+      if (enrollment) {
+        state.displayName = enrollment.name;
+        state.planet = enrollment.planet;
+      }
       if (stored) {
         const plain = new XChaChaVault().openRecord(key, stored.sealed, aad(stored.revision));
         try {
@@ -100,7 +131,7 @@ export class IndexedDbTier1Store implements Tier1SecretStore {
           plain.fill(0);
         }
       }
-      return new IndexedDbTier1Store(db, key, salt, stored?.revision ?? 0, state);
+      return new IndexedDbTier1Store(db, key, salt, stored?.revision ?? 0, state, stored?.credentialId ?? enrollment?.id);
     } catch (error) {
       key?.fill(0);
       db.close();
@@ -136,6 +167,7 @@ export class IndexedDbTier1Store implements Tier1SecretStore {
             return;
           }
           const record: VaultRecord = { revision, salt: this.salt, sealed };
+          if (this.credentialId) record.credentialId = this.credentialId;
           records.put(record, "profile");
         };
         tx.oncomplete = () => { resolve(); };
@@ -148,11 +180,13 @@ export class IndexedDbTier1Store implements Tier1SecretStore {
     return pending;
   }
 
-  public beginRecovery(identity: LongTermIdentity, contacts: ClientContact[], sequence: number) {
+  public beginRecovery(identity: LongTermIdentity, contacts: ClientContact[], sequence: number, displayName = "", planet = "sand") {
     return this.update((state) => {
       if (state.identity) throw new Error("Restore requires an empty browser vault");
       state.identity = structuredClone(identity);
       state.contacts = new Map(contacts.map((contact) => [contact.contactId, structuredClone(contact)]));
+      state.displayName = displayName;
+      state.planet = planet;
       state.recoveryMinSeq = sequence;
     });
   }

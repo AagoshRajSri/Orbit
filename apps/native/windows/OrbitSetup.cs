@@ -26,6 +26,7 @@ internal static class OrbitSetup
                 // The launcher and binaries belong to Setup. The vault profile is retained.
                 foreach (string file in Files) File.Delete(Path.Combine(program, file));
                 File.Delete(launcher);
+                Registry.CurrentUser.DeleteSubKeyTree(@"Software\Classes\orbit-direct", false);
                 Registry.CurrentUser.DeleteSubKey(uninstall, false);
                 return 0;
             }
@@ -39,6 +40,13 @@ internal static class OrbitSetup
                     payload.CopyTo(output);
             }
             var executable = Path.Combine(program, "Orbit.exe");
+            using (var protocol = Registry.CurrentUser.CreateSubKey(@"Software\Classes\orbit-direct"))
+            {
+                protocol.SetValue("", "URL:Orbit Direct");
+                protocol.SetValue("URL Protocol", "");
+                using (var command = protocol.CreateSubKey(@"shell\open\command"))
+                    command.SetValue("", "\""+executable+"\" \"%1\"");
+            }
             string setup = Path.Combine(program, "OrbitSetup.exe");
             if (!String.Equals(Assembly.GetExecutingAssembly().Location, setup, StringComparison.OrdinalIgnoreCase))
                 File.Copy(Assembly.GetExecutingAssembly().Location, setup, true);

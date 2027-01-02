@@ -13,6 +13,7 @@
   "scripts": {
     "build": "tsc -b && pnpm bundle",
     "bundle": "node bundle.mjs",
+    "test:onboarding": "node onboarding-smoke.mjs",
     "test:browser": "node browser-smoke.mjs",
     "typecheck": "tsc --noEmit"
   },

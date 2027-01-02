@@ -1,0 +1,3 @@
+html, body { height: 100%; }
+.chat-head img { flex: none; }
+.chat-actions button { white-space: nowrap; }

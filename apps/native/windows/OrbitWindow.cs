@@ -8,7 +8,7 @@ using Microsoft.Web.WebView2.WinForms;
 internal sealed class OrbitWindow : Form
 {
     private readonly TextBox address = new TextBox { Width = 440, AccessibleName = "HTTPS relay address" };
-    private readonly Button open = new Button { Text = "Open relay chat", AutoSize = true };
+    private readonly Button open = new Button { Text = "Open existing in-app vault", AutoSize = true };
     private readonly Button direct = new Button { Text = "Direct chat", AutoSize = true };
     private readonly Label feedback = new Label { AutoSize = true };
     private readonly Panel surface = new Panel { Dock = DockStyle.Fill };
@@ -23,15 +23,46 @@ internal sealed class OrbitWindow : Form
         Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         Size = new Size(1100, 760);
         MinimumSize = new Size(420, 480);
-        var bar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(10), WrapContents = true };
-        bar.Controls.Add(new Label { Text = "HTTPS relay address", AutoSize = true, Margin = new Padding(3, 8, 8, 3) });
-        bar.Controls.Add(address);
-        bar.Controls.Add(open);
+        var paper = Color.FromArgb(251, 249, 245);
+        var ink = Color.FromArgb(51, 42, 33);
+        BackColor = surface.BackColor = paper;
+        ForeColor = ink;
+        Font = new Font("Segoe UI", 11);
+        var bar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown,
+            Padding = new Padding(0, 56, 0, 24), WrapContents = false, BackColor = paper };
+        bar.SizeChanged += (sender, args) => {
+            int left = Math.Max(20, (bar.ClientSize.Width - 350) / 2);
+            if (bar.Padding.Left != left) bar.Padding = new Padding(left, 56, 20, 24);
+        };
+        var mark = new PictureBox { Width = 48, Height = 48, SizeMode = PictureBoxSizeMode.Zoom, Image = Icon.ToBitmap() };
+        FormClosed += (sender, args) => mark.Image.Dispose();
+        bar.Controls.Add(mark);
+        bar.Controls.Add(new Label { Text = "Orbit", Font = new Font(Font.FontFamily, 27, FontStyle.Bold), AutoSize = true });
+        bar.Controls.Add(new Label { Text = "Pick up a chat or start something new.", AutoSize = true, Margin = new Padding(3, 0, 0, 18) });
+        var vault = new Button { Text = "Open my vault", AutoSize = true };
+        bar.Controls.Add(vault);
+        var newChat = new Button { Text = "New chat", AutoSize = true };
+        bar.Controls.Add(newChat);
+        direct.Visible = false;
         bar.Controls.Add(direct);
+        newChat.Click += (sender, args) => direct.Visible = !direct.Visible;
+        var advanced = new Button { Text = "Advanced", AutoSize = true };
+        bar.Controls.Add(advanced);
+        var settings = new FlowLayoutPanel { AutoSize = true, Visible = false, FlowDirection = FlowDirection.TopDown, WrapContents = false };
+        address.Width = 320;
+        bar.Controls.Add(settings);
+        advanced.Click += (sender, args) => {
+            settings.Visible = !settings.Visible;
+            advanced.Text = settings.Visible ? "Hide advanced settings" : "Advanced";
+            AcceptButton = settings.Visible ? open : vault;
+        };
+        settings.Controls.Add(new Label { Text = "HTTPS relay address", AutoSize = true, Margin = new Padding(3, 8, 8, 3) });
+        settings.Controls.Add(address);
+        settings.Controls.Add(open);
         bar.Controls.Add(feedback);
         Controls.Add(surface);
         Controls.Add(bar);
-        AcceptButton = open;
+        AcceptButton = vault;
         var preferences = Path.Combine(profile, "relay.txt");
         try
         {
@@ -41,6 +72,44 @@ internal sealed class OrbitWindow : Form
         {
             feedback.Text = "Enter the relay address to continue.";
         }
+        var save = new Button { Text = "Save address", AutoSize = true };
+        settings.Controls.Add(save);
+        foreach (var button in new[] { vault, newChat, direct, advanced, open, save })
+        {
+            button.AutoSize = false;
+            button.Size = new Size(320, 44);
+            button.Margin = new Padding(3, 4, 3, 4);
+            button.UseVisualStyleBackColor = false;
+            button.FlatStyle = FlatStyle.Flat;
+            button.BackColor = button == vault ? ink : Color.White;
+            button.ForeColor = button == vault ? Color.White : ink;
+            button.FlatAppearance.BorderColor = button == vault ? ink : Color.FromArgb(208, 197, 188);
+        }
+        save.Click += (sender, args) => {
+            Uri target;
+            if (!TryOrigin(address.Text, out target)) {
+                feedback.Text = "Enter a valid HTTPS relay address.";
+                return;
+            }
+            try {
+                Directory.CreateDirectory(profile);
+                File.WriteAllText(preferences, target.AbsoluteUri);
+                feedback.Text = "Address saved. Choose Open my vault.";
+            } catch (IOException) { feedback.Text = "Could not save the address."; }
+        };
+        vault.Click += (sender, args) => {
+            Uri target;
+            if (!TryOrigin(address.Text, out target)) {
+                settings.Visible = true;
+                advanced.Text = "Hide advanced settings";
+                feedback.Text = "Set your trusted HTTPS address to open a browser vault.";
+                address.Focus();
+                return;
+            }
+            try {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(target.AbsoluteUri) { UseShellExecute = true });
+            } catch (System.ComponentModel.Win32Exception) { feedback.Text = "Could not open your browser."; }
+        };
         connectionTimeout.Tick += (sender, args) =>
         {
             connectionTimeout.Stop();
@@ -59,6 +128,7 @@ internal sealed class OrbitWindow : Form
     {
         feedback.Text = message;
         open.Enabled = true;
+        direct.Enabled = true;
         browser.Visible = false;
     }
 
@@ -144,10 +214,11 @@ internal sealed class OrbitWindow : Form
     }
 
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
-        Application.Run(new OrbitWindow());
+        if (args.Length == 1 && (args[0] == "orbit-direct://pair" || args[0] == "orbit-direct://pair/")) Application.Run(new DirectWindow());
+        else Application.Run(new OrbitWindow());
     }
 }

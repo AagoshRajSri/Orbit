@@ -1,3 +1,4 @@
+.direct-link { color: var(--primary); font-weight: 600; }
 :root {
   color-scheme: light;
   --paper: #fbf9f5; --card: #fff; --well: #f5f3ef; --hover: #efeeea;
@@ -313,3 +314,11 @@ time, .message-state { display: inline-block; margin: .25rem .4rem 0; font-size:
   #file-types button { font-size: .74rem; }
   .brand span { display: none; }
 }
+#invite-qr { display: block; width: min(100%, 24rem); height: auto; margin: .75rem auto; image-rendering: pixelated; }
+#profile-colors { display: flex; flex-wrap: wrap; gap: .5rem; border: 0; padding: 0; margin: 0; }
+#profile-colors[hidden] { display: none; }
+#profile-colors legend { font-size: .875rem; font-weight: 600; margin-bottom: .4rem; }
+#profile-colors label { display: inline-flex; align-items: center; gap: .35rem; min-height: 44px; padding: .3rem .75rem; border: 1px solid var(--line); border-radius: 999px; background: var(--card); cursor: pointer; }
+#profile-colors input { width: 1rem; height: 1rem; min-height: 0; margin: 0; accent-color: var(--primary); }
+body[data-planet="sage"] .planet i { background: radial-gradient(circle at 31% 24%, #edf4e6, #c3cfb3 38%, #768d74 73%, #435747); }
+body[data-planet="lilac"] .planet i { background: radial-gradient(circle at 31% 24%, #f6eef8, #d8c5db 38%, #9b7e9d 73%, #644e68); }

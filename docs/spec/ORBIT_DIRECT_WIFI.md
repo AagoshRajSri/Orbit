@@ -15,6 +15,8 @@ orbit-net:1|<numeric IPv4 or IPv6>|<port>|<SHA-256 of certificate DER in lowerca
 
 The token is a secret. The invite expires after two minutes and permits at most one accepted phone. Use a new QR for a new session. Share a remote QR or its pairing code over a private channel. The two people compare the displayed fingerprints over a separate trusted channel.
 
+The Windows camera invite uses square pixels with a white quiet zone. Android uses the rear camera when available and preserves the preview aspect ratio when rotating. Reading a QR only opens fingerprint review. If a different QR is visible, the scanner keeps looking for an Orbit Direct invite.
+
 Android displays the first 128 bits of the certificate fingerprint in eight groups of four hex digits. Windows displays the same value. The Android user must explicitly approve the match before the socket opens. TLS must match the full SHA-256 fingerprint and the certificate must be within its validity window. The desktop user must approve the incoming phone after TLS and proof of QR possession. A party that obtains the QR can attempt to pair before the intended phone, so keep the QR private and reject unexpected requests.
 
 ## Transport
