@@ -26,7 +26,11 @@ internal sealed class OrbitWindow : Form
         var bar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(10), WrapContents = true };
         var vault = new Button { Text = "Open my vault", AutoSize = true };
         bar.Controls.Add(vault);
+        var newChat = new Button { Text = "New chat", AutoSize = true };
+        bar.Controls.Add(newChat);
+        direct.Visible = false;
         bar.Controls.Add(direct);
+        newChat.Click += (sender, args) => direct.Visible = !direct.Visible;
         var advanced = new Button { Text = "Advanced", AutoSize = true };
         bar.Controls.Add(advanced);
         var settings = new FlowLayoutPanel { AutoSize = true, Visible = false };
@@ -34,7 +38,7 @@ internal sealed class OrbitWindow : Form
         advanced.Click += (sender, args) => {
             settings.Visible = !settings.Visible;
             advanced.Text = settings.Visible ? "Hide advanced settings" : "Advanced";
-            AcceptButton = settings.Visible ? open : direct;
+            AcceptButton = settings.Visible ? open : vault;
         };
         settings.Controls.Add(new Label { Text = "HTTPS relay address", AutoSize = true, Margin = new Padding(3, 8, 8, 3) });
         settings.Controls.Add(address);
@@ -42,7 +46,7 @@ internal sealed class OrbitWindow : Form
         bar.Controls.Add(feedback);
         Controls.Add(surface);
         Controls.Add(bar);
-        AcceptButton = direct;
+        AcceptButton = vault;
         var preferences = Path.Combine(profile, "relay.txt");
         try
         {
@@ -183,10 +187,11 @@ internal sealed class OrbitWindow : Form
     }
 
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
-        Application.Run(new OrbitWindow());
+        if (args.Length == 1 && (args[0] == "orbit-direct://pair" || args[0] == "orbit-direct://pair/")) Application.Run(new DirectWindow());
+        else Application.Run(new OrbitWindow());
     }
 }

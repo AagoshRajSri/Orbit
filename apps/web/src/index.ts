@@ -772,8 +772,8 @@ async function openVault(secret: string, backupFile?: File, enrollment?: { id?: 
       linkedInvite = undefined;
       reviewInvite(uri);
     } else {
-      if (profile) element("chats-title", HTMLHeadingElement).focus();
-      else showHome();
+      showDirectory();
+      element("chats-title", HTMLHeadingElement).focus();
     }
 
   } catch (error) {
@@ -834,7 +834,7 @@ passkeyForm.addEventListener("submit", (event) => {
 });
 
 element("recovery-shortcut", HTMLButtonElement).addEventListener("click", () => {
-  element("browse", HTMLButtonElement).click();
+  showDirectory();
   const form = element("backup", HTMLFormElement);
   const details = form.closest("details");
   if (details) details.open = true;

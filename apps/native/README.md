@@ -4,7 +4,7 @@ The Android and Windows launchers put the HTTPS relay address under **Advanced**
 
 ## Direct chat
 
-For **same Wi-Fi**, open **Direct chat** in both native apps. On Windows, select the Wi-Fi adapter's private address and create a QR invite. On Android, scan it and compare the displayed fingerprint with Windows before approving. Windows asks you to accept the phone. Local firewalls or Wi-Fi client isolation may prevent pairing.
+For **same Wi-Fi**, choose **New chat → Direct chat** on both devices. On Windows, select the Wi-Fi adapter's private address and create a QR invite. On Android, scan it and compare the displayed fingerprint with Windows before approving. Windows asks you to accept the phone. Local firewalls or Wi-Fi client isolation may prevent pairing.
 
 For **different networks**, select **Different networks** on Windows. Choose the Windows address to listen on, enter the reachable IPv4 or IPv6 address the phone should dial and choose a TCP port. A typical IPv4 router needs to forward that port to the selected Windows address. With reachable IPv6, allow the port through the applicable firewalls. Orbit changes no router or firewall settings. Share the QR image or pairing code privately, then compare both screens' fingerprints over a separate trusted channel before approving. If the phone cannot reach the port, the connection fails.
 

@@ -35,6 +35,14 @@ public final class OrbitActivity extends Activity {
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
         showSetup();
+        if (saved == null && isDirectLink(getIntent().getDataString())) {
+            startActivity(new Intent(this, DirectActivity.class));
+            finish();
+        }
+    }
+
+    private static boolean isDirectLink(String value) {
+        return "orbit-direct://pair".equals(value) || "orbit-direct://pair/".equals(value);
     }
 
     private static URI httpsOrigin(String value) {
@@ -71,7 +79,13 @@ public final class OrbitActivity extends Activity {
         inputs.addView(NativeBrand.create(this));
         Button direct = new Button(this);
         direct.setText("Direct chat");
+        Button newChat = new Button(this);
+        newChat.setText("New chat");
+        inputs.addView(newChat);
         inputs.addView(direct);
+        direct.setVisibility(android.view.View.GONE);
+        newChat.setOnClickListener(view -> direct.setVisibility(direct.getVisibility() == android.view.View.VISIBLE
+            ? android.view.View.GONE : android.view.View.VISIBLE));
         direct.setOnClickListener(view -> startActivity(new Intent(this, DirectActivity.class)));
         Button advanced = new Button(this);
         advanced.setText("Advanced");
@@ -183,6 +197,10 @@ public final class OrbitActivity extends Activity {
             }
 
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                if (request.isForMainFrame() && request.hasGesture() && isDirectLink(request.getUrl().toString())) {
+                    startActivity(new Intent(OrbitActivity.this, DirectActivity.class));
+                    return true;
+                }
                 return request.isForMainFrame() && !sameOrigin(request.getUrl().toString());
             }
 

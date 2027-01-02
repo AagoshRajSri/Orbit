@@ -30,7 +30,7 @@ try {
   await page.getByLabel("What should friends call you?").fill("Luna");
   await page.getByRole("radio", {name:"Sage"}).check();
   await page.getByRole("button", { name: "Get started with a passkey" }).click();
-  await page.locator("#home:visible").waitFor();
+  await page.locator("#chats-title:visible").waitFor();
   await page.getByRole("button", { name: "Save your recovery file" }).click();
   const recoveryCode = "test only backup password";
   await page.locator("#backup-password").fill(recoveryCode);
@@ -41,10 +41,12 @@ try {
   assert.ok(!backup.includes("Luna"));
   await page.reload();
   await page.getByRole("button", { name: "Unlock Orbit" }).click();
-  await page.locator("#home:visible").waitFor();
+  await page.locator("#chats-title:visible").waitFor();
+  await page.locator("#home-button").click();
   await page.getByRole("button", { name: "Switch to dark theme" }).click();
   await page.locator("html.dark:not(.switching)").waitFor();
   await page.getByRole("button", { name: "New chat" }).click();
+  assert.equal(await page.getByRole("link",{name:"Direct chat"}).getAttribute("href"), "orbit-direct://pair");
   assert.equal(await page.locator("#display-name").inputValue(), "Luna");
   await page.getByRole("button", { name: "Create invite link" }).click();
   await page.getByText("Show invite QR code").click();

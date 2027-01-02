@@ -72,7 +72,6 @@
       <div class="home-copy">
         <h1 id="home-title" tabindex="-1">Your orbit</h1>
         <p id="home-hint"></p>
-        <button type="button" class="secondary" id="recovery-shortcut" hidden>Save your recovery file</button>
         <div class="home-actions">
           <button id="browse" type="button">View contacts <span aria-hidden="true">↗</span></button>
           <button id="join" class="secondary" type="button">Use an invite</button>
@@ -87,6 +86,7 @@
           <h1 id="chats-title" tabindex="-1">Chats &amp; contacts</h1>
           <button id="panel-hide" type="button" class="secondary" aria-label="Hide chats and contacts" hidden>‹</button>
         </div>
+        <button type="button" class="secondary" id="recovery-shortcut" hidden>Save your recovery file</button>
         <p id="recovery-notice" class="form-note" role="status" hidden>Vault restored. Send a fresh message to reopen a conversation.</p>
         <p id="first-chat" hidden>Share an invite or add a contact using a link you received.</p>
         <label class="visually-hidden" for="search">Search contacts</label>
@@ -132,6 +132,7 @@
             <input id="display-name" maxlength="80" required autocomplete="nickname">
             <button type="submit">Create invite link</button>
           </form>
+          <p><a class="direct-link" href="orbit-direct://pair">Direct chat</a> · Connect live with the installed app.</p>
           <section id="share-card" class="invite-card" aria-label="Your invitation" hidden>
             <details id="qr-disclosure"><summary>Show invite QR code</summary>
             <canvas id="invite-qr" role="img" aria-label="Scan this code with your phone camera to review the invite"></canvas></details>

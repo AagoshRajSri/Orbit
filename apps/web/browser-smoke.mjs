@@ -93,6 +93,8 @@ try {
   assert.ok(await focused(alice.getByRole("main")));
   await open(alice, alicePassword);
 
+  await alice.locator("#chats-title:visible").waitFor();
+  await alice.locator("#home-button").click();
   const themeButton = alice.locator("#home-button");
   const themeReady = (page) => page.locator("html:not(.switching)").waitFor();
   await alice.getByRole("button", { name: "Switch to dark theme" }).click();
@@ -366,7 +368,7 @@ try {
   await bob.getByRole("button", { name: "Open vault" }).click();
   await bob.getByRole("alert").waitFor({ timeout: 10_000 });
   await open(bob, bobPassword);
-  await bob.getByRole("button", { name: "View contacts" }).click();
+  await bob.locator("#chats-title:visible").waitFor();
   await bob.getByRole("button", { name: "Open chat with Alice" }).click();
   await bob.getByRole("button", { name: "Orbit home" }).click();
   await bob.locator("#satellites button").click();

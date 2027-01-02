@@ -15,6 +15,8 @@ import android.os.Bundle;
 import android.text.InputFilter;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
+import android.view.Surface;
+import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowManager;
@@ -22,9 +24,11 @@ import android.webkit.WebView;
 import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import com.google.zxing.BinaryBitmap;
+import com.google.zxing.DecodeHintType;
 import com.google.zxing.PlanarYUVLuminanceSource;
 import com.google.zxing.ReaderException;
 import com.google.zxing.RGBLuminanceSource;
@@ -34,6 +38,7 @@ import java.nio.charset.StandardCharsets;
 import java.io.InputStream;
 import java.io.IOException;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -48,7 +53,6 @@ public final class DirectActivity extends Activity {
     private TextView status;
     private WebView chat;
     private boolean sending;
-    private SurfaceView preview;
     private boolean scanning;
     private boolean closed;
 
@@ -159,50 +163,101 @@ public final class DirectActivity extends Activity {
     }
 
     private void showScanner() {
-        screen("Point the camera at Orbit's Windows pairing QR.");
+        screen("Keep the whole QR in view, including its white border.");
         scanning = true;
-        preview = new SurfaceView(this);
-        layout.addView(preview, new LinearLayout.LayoutParams(-1, 0, 1));
+        FrameLayout viewport = new FrameLayout(this);
+        viewport.setBackgroundColor(android.graphics.Color.BLACK);
+        SurfaceView preview = new SurfaceView(this);
+        viewport.addView(preview, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
+        layout.addView(viewport, new LinearLayout.LayoutParams(-1, 0, 1));
         button("Cancel scan", view -> { stopScanner(); showPairing(""); });
         preview.getHolder().addCallback(new SurfaceHolder.Callback() {
+            private Camera owner;
+            private final Camera.CameraInfo info = new Camera.CameraInfo();
+            private int orientation = -1;
+
             @Override public void surfaceCreated(SurfaceHolder holder) {
                 if (!scanning) return;
                 try {
-                    camera = Camera.open();
-                    camera.setDisplayOrientation(90);
-                    camera.setPreviewDisplay(holder);
-                    Camera.Parameters parameters = camera.getParameters();
-                    if (parameters.getSupportedFocusModes() != null && parameters.getSupportedFocusModes().contains(Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE)) {
-                        parameters.setFocusMode(Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE);
-                        camera.setParameters(parameters);
+                    int id = 0;
+                    for (int candidate = 0; candidate < Camera.getNumberOfCameras(); candidate++) {
+                        Camera.getCameraInfo(candidate, info);
+                        if (info.facing == Camera.CameraInfo.CAMERA_FACING_BACK) {
+                            id = candidate;
+                            break;
+                        }
                     }
-                    camera.startPreview();
-                    scanFrame();
+                    Camera.getCameraInfo(id, info);
+                    owner = camera = Camera.open(id);
+                    Camera.Parameters parameters = owner.getParameters();
+                    java.util.List<String> modes = parameters.getSupportedFocusModes();
+                    if (modes != null && modes.contains(Camera.Parameters.FOCUS_MODE_CONTINUOUS_VIDEO)) {
+                        parameters.setFocusMode(Camera.Parameters.FOCUS_MODE_CONTINUOUS_VIDEO);
+                        owner.setParameters(parameters);
+                    } else if (modes != null && modes.contains(Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE)) {
+                        parameters.setFocusMode(Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE);
+                        owner.setParameters(parameters);
+                    }
+                    owner.setPreviewDisplay(holder);
+                    updatePreview();
+                    viewport.addOnLayoutChangeListener((view, l, t, r, b, oldL, oldT, oldR, oldB) -> updatePreview());
+                    owner.startPreview();
+                    scanFrame(owner, preview, owner.getParameters().getPreviewSize());
                 } catch (Exception error) {
                     stopScanner();
                     showPairing("Camera unavailable. You can enter the pairing code instead.");
                 }
             }
-            @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {}
-            @Override public void surfaceDestroyed(SurfaceHolder holder) { stopScanner(); }
+
+            private void updatePreview() {
+                if (owner == null || owner != camera || !scanning) return;
+                int rotation = getWindowManager().getDefaultDisplay().getRotation();
+                int degrees = rotation == Surface.ROTATION_90 ? 90 : rotation == Surface.ROTATION_180 ? 180
+                    : rotation == Surface.ROTATION_270 ? 270 : 0;
+                int angle = info.facing == Camera.CameraInfo.CAMERA_FACING_FRONT
+                    ? (360 - (info.orientation + degrees) % 360) % 360
+                    : (info.orientation - degrees + 360) % 360;
+                if (orientation != angle) {
+                    owner.setDisplayOrientation(angle);
+                    orientation = angle;
+                }
+                if (viewport.getWidth() <= 0 || viewport.getHeight() <= 0) return;
+                Camera.Size size = owner.getParameters().getPreviewSize();
+                int frameWidth = angle % 180 == 0 ? size.width : size.height;
+                int frameHeight = angle % 180 == 0 ? size.height : size.width;
+                float scale = Math.min((float) viewport.getWidth() / frameWidth, (float) viewport.getHeight() / frameHeight);
+                int width = Math.max(1, Math.round(frameWidth * scale));
+                int height = Math.max(1, Math.round(frameHeight * scale));
+                if (preview.getLayoutParams().width != width || preview.getLayoutParams().height != height)
+                    preview.setLayoutParams(new FrameLayout.LayoutParams(width, height, Gravity.CENTER));
+            }
+
+            @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) { updatePreview(); }
+            @Override public void surfaceDestroyed(SurfaceHolder holder) { if (owner == camera) stopScanner(); }
         });
     }
 
-    private void scanFrame() {
-        if (!scanning || camera == null) return;
-        camera.setOneShotPreviewCallback((data, source) -> {
-            Camera.Size size = source.getParameters().getPreviewSize();
+    private void scanFrame(Camera source, SurfaceView preview, Camera.Size size) {
+        if (!scanning || camera != source) return;
+        source.setOneShotPreviewCallback((data, callbackCamera) -> {
+            if (!scanning || camera != callbackCamera) return;
+            if (data == null || data.length < size.width * size.height) {
+                preview.postDelayed(() -> scanFrame(source, preview, size), 75);
+                return;
+            }
             scanner.execute(() -> {
                 String result = null;
                 try {
                     PlanarYUVLuminanceSource luminance = new PlanarYUVLuminanceSource(data, size.width, size.height, 0, 0,
                         size.width, size.height, false);
-                    result = new QRCodeReader().decode(new BinaryBitmap(new HybridBinarizer(luminance))).getText();
+                    String value = new QRCodeReader().decode(new BinaryBitmap(new HybridBinarizer(luminance)),
+                        Collections.singletonMap(DecodeHintType.TRY_HARDER, Boolean.TRUE)).getText();
+                    if (value.startsWith("orbit-wifi:1:") || value.startsWith("orbit-net:1|")) result = value;
                 } catch (ReaderException ignored) {}
                 final String decoded = result;
                 runOnUiThread(() -> {
                     if (!scanning || camera != source) return;
-                    if (decoded == null) preview.postDelayed(this::scanFrame, 100);
+                    if (decoded == null) preview.postDelayed(() -> scanFrame(source, preview, size), 75);
                     else { stopScanner(); showPairing(""); reviewInvite(decoded); }
                 });
             });

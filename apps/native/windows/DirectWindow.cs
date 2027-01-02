@@ -26,7 +26,8 @@ internal sealed class DirectWindow : Form
     private const string ChatUrl = "https://chat.orbit.invalid/index.html";
     private readonly Label status = new Label { Text = "Same Wi-Fi · Keep both apps open", Dock = DockStyle.Top, Height = 46, Padding = new Padding(10, 6, 0, 0) };
     private readonly Label fingerprint = new Label { Dock = DockStyle.Top, Height = 32, Visible = false, TextAlign = ContentAlignment.MiddleCenter, Font = new Font("Consolas", 13) };
-    private readonly PictureBox qr = new PictureBox { Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom, Visible = false, AccessibleName = "Orbit pairing QR" };
+    private readonly PictureBox qr = new PictureBox { Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.CenterImage,
+        BackColor = Color.White, Visible = false, AccessibleName = "Orbit pairing QR" };
     private WebView2 chat;
     private bool sending;
     private DirectSession session;
@@ -52,6 +53,7 @@ internal sealed class DirectWindow : Form
         };
         UpdateNetworkMode();
         create.Click += StartSession;
+        qr.SizeChanged += (s, e) => { if (qr.Visible && session != null) DrawInvite(session); };
         end.Click += (s, e) => ClearSession("Session ended. Messages cleared.");
         showCode.Click += (s, e) =>
         {
@@ -102,12 +104,10 @@ internal sealed class DirectWindow : Form
             if (closed) return;
             session = current;
             end.Enabled = true;
-            var writer = new BarcodeWriter { Format = BarcodeFormat.QR_CODE,
-                Options = new QrCodeEncodingOptions { Width = 420, Height = 420, Margin = 4 } };
-            qr.Image = writer.Write(current.Invite);
             qr.Visible = fingerprint.Visible = true;
             showCode.Visible = true;
             fingerprint.Text = current.Fingerprint;
+            DrawInvite(current);
             status.Text = routed.Checked
                 ? "Share this QR privately and compare fingerprints via a trusted channel. Invite expires in two minutes."
                 : "Scan on Android, then compare the fingerprint. Invite expires in two minutes.";
@@ -235,6 +235,17 @@ internal sealed class DirectWindow : Form
         fingerprint.Text = "";
         showCode.Visible = pairingCode.Visible = false;
         pairingCode.Clear();
+    }
+
+    private void DrawInvite(DirectSession current)
+    {
+        int side = Math.Min(qr.ClientSize.Width, qr.ClientSize.Height);
+        if (side <= 0 || (qr.Image != null && qr.Image.Width == side)) return;
+        var writer = new BarcodeWriter { Format = BarcodeFormat.QR_CODE,
+            Options = new QrCodeEncodingOptions { Width = side, Height = side, Margin = 4 } };
+        var previous = qr.Image;
+        qr.Image = writer.Write(current.Invite);
+        if (previous != null) previous.Dispose();
     }
 
     private void ClearSession(string message)
